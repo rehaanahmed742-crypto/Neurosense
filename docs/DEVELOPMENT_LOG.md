@@ -1,0 +1,48 @@
+# NeuroSense X — Development Log
+
+A factual record of what was done, the commands run, and what actually happened.
+No result is recorded as passing unless it was observed.
+
+---
+
+## 2026-11-19 — Session 1 — Environment inspection & Phase 1 start
+
+### Commands run (environment inspection)
+- `uname -a`, `cat /etc/os-release` → Arch Linux x86_64, kernel 7.2.11-arch1-1.
+- `git --version` → 2.56.0. Repo exists at `/home/irfan/Projects/neurosense-x`
+  on branch `master`, **no commits yet**. Git identity is configured locally.
+- `python3 --version` → 3.14.8; `pip3` → 26.2.2; `venv` usable.
+- `python3 -c "import importlib.util..."` → `numpy` present; `pytest` absent;
+  `fastapi` absent.
+- `g++ --version` → GCC 16.2.1; `clang++` → Homebrew Clang 23.1.3;
+  `cmake` → 4.4.4; `make` → 4.4.1; `ninja` → **absent**.
+- `node --version` → 26.12.1; `npm` → 12.2.1; `npx` → 12.2.1.
+- `flutter --version`, `dart --version` → **not found**.
+- `ANDROID_HOME` / `ANDROID_SDK_ROOT` → unset; `adb` → not found;
+  `java -version` → not found.
+- `df -h` → 70 GB filesystem, 61 GB used, **5.3 GB available (93%)**.
+
+### Findings / constraints
+- Verifiable now: Python, C++, JavaScript, Git, Node, CMake.
+- Missing and required later: Flutter SDK, Dart, Android SDK, JDK, `adb`.
+- Disk headroom is small; multi-GB SDK installs require explicit approval.
+
+### Work done
+- Created the full repository directory structure (103 directories).
+- Added `.gitignore` covering Python/Node/C++/Flutter/secrets/user data.
+- Added empty-directory placeholders (`.gitkeep`).
+- Wrote `docs/architecture/PROJECT_ARCHITECTURE.md`.
+- Wrote `docs/DEVELOPMENT_ROADMAP.md` and this log.
+
+### Verification
+- Pending: `scripts/check_environment.sh` to be created and executed in this phase.
+
+### Decisions (my calls, stated plainly)
+- **Offline-first:** the backend is optional; core features must not need network.
+- **MLP first:** a correct, tested MLP before any CNN/RNN/transformer work.
+- **Pure-stdlib Python engine core:** no mandatory heavy dependency to run tests;
+  numpy remains optional. This keeps the project runnable on a tight disk.
+- **No SDK downloads yet:** due to disk constraints and the rule to ask before
+  expensive changes.
+
+---

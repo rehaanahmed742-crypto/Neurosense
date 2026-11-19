@@ -1,0 +1,103 @@
+# NeuroSense X — root .gitignore
+# Generated: 2026-11-19
+
+# ---- OS / editor ----
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+*.iml
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.coverage.*
+venv/
+.venv/
+env/
+.python-version
+
+# ---- Node / JavaScript ----
+node_modules/
+npm-debug.log*
+yarn-error.log*
+.npm/
+coverage/
+
+# ---- C++ / CMake ----
+build/
+cmake-build-*/
+out/
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+CMakeUserPresets.json
+
+# ---- Flutter / Dart ----
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+*.freezed.dart
+*.g.dart
+*.mocks.dart
+coverage/
+android/.gradle/
+android/local.properties
+android/key.properties
+android/app/build/
+linux/build/
+windows/build/
+macos/build/
+macos/Flutter/GeneratedPluginRegistrant.swift
+ios/Flutter/GeneratedPluginRegistrant.m
+
+# ---- Env / secrets (NEVER commit real values) ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+google-services.json
+GoogleService-Info.plist
+
+# ---- Data / models / recordings (privacy: never commit user data) ----
+*.db
+*.sqlite
+*.sqlite3
+*.log
+models/weights/*
+!models/weights/.gitkeep
+models/manifests/generated/*
+datasets/raw/
+datasets/processed/
+datasets/recordings/
+research/experiments/*/artifacts/
+research/reports/generated/
+backend/fastapi/storage/
+
+# ---- Keep placeholder files ----
+!**/.gitkeep

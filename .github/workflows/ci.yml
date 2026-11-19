@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  foundation:
+    name: Foundation checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Environment check
+        run: bash scripts/check_environment.sh
+
+      - name: Repository structure test
+        run: python3 -m unittest discover -s tests/python -v
+
+  # Enabled in Phase 3 when the engines and parity tests exist.
+  # engines:
+  #   name: Neural engines
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - run: cmake -S engines/cpp -B engines/cpp/build && cmake --build engines/cpp/build
+  #     - run: ctest --test-dir engines/cpp/build --output-on-failure
+  #     - run: node --test tests/javascript/

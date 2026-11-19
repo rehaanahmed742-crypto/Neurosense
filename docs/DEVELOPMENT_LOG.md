@@ -34,8 +34,18 @@ No result is recorded as passing unless it was observed.
 - Wrote `docs/architecture/PROJECT_ARCHITECTURE.md`.
 - Wrote `docs/DEVELOPMENT_ROADMAP.md` and this log.
 
-### Verification
-- Pending: `scripts/check_environment.sh` to be created and executed in this phase.
+### Verification (actually executed)
+- `bash scripts/check_environment.sh` → all currently-required tools present;
+  Flutter/Dart/Java/adb reported as optional-missing; disk at 9.6 GB free / 86%
+  (it increased since the first `df` reading).
+- `python3 -m unittest discover -s tests/python -v` → **Ran 3 tests, OK**
+  (layout files, layout directories, no-secrets check).
+- `git commit -m "Initialize NeuroSense X foundation (Phase 1)"` → commit
+  `5373dc6`, 87 files, clean working tree afterwards.
+
+### Complete / remaining for Phase 1
+- Complete: structure, docs, configs, environment check, CI skeleton, layout test, commit.
+- Remaining: none blocking. Flutter SDK + Android SDK still gated on approval.
 
 ### Decisions (my calls, stated plainly)
 - **Offline-first:** the backend is optional; core features must not need network.

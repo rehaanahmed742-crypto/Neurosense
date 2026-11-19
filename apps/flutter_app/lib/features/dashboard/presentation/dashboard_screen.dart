@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../app/providers.dart';
 import '../../../../core/constants/app_strings.dart';
-import '../../../../core/routing/app_router.dart';
 import '../../../../shared/widgets/app_shell.dart';
 
 class DashboardScreen extends ConsumerWidget {

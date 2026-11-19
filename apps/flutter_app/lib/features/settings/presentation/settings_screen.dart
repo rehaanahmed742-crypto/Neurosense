@@ -32,7 +32,7 @@ class _SettingsView extends StatelessWidget {
   final WidgetRef ref;
 
   Future<void> _update(AccessibilitySettings next) =>
-      ref.read(settingsProvider.notifier).update(next);
+      ref.read(settingsProvider.notifier).apply(next);
 
   Future<void> _clearLocalData(BuildContext context) async {
     final confirmed = await showDialog<bool>(

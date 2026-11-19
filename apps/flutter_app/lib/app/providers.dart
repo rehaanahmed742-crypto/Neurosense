@@ -48,7 +48,7 @@ class SettingsNotifier extends AsyncNotifier<AccessibilitySettings> {
     );
   }
 
-  Future<void> update(AccessibilitySettings next) async {
+  Future<void> apply(AccessibilitySettings next) async {
     state = AsyncValue.data(next);
     final prefs = await ref.read(sharedPreferencesProvider.future);
     await prefs.setBool('dark_mode', next.darkMode);

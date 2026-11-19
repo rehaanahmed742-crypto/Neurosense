@@ -87,9 +87,9 @@ class AppShell extends StatelessWidget {
             ),
           ),
           bottomNavigationBar: NavigationBar(
-            selectedIndex: mobileIndices.indexOf(selectedIndex) == -1
-                ? 0
-                : mobileIndices.indexOf(selectedIndex),
+            selectedIndex: mobileIndices.contains(selectedIndex)
+                ? mobileIndices.indexOf(selectedIndex)
+                : 0,
             onDestinationSelected: (index) => navigate(context, mobileIndices[index]),
             destinations: mobileIndices
                 .map((i) => NavigationDestination(icon: Icon(destinations[i].$2), label: destinations[i].$1))

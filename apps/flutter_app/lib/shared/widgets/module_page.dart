@@ -37,7 +37,7 @@ class ModulePage extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: theme.colorScheme.primary.withOpacity(0.14),
+                      color: theme.colorScheme.primary.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: Icon(icon, size: 30, color: theme.colorScheme.primary),

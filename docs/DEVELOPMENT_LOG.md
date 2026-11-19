@@ -282,3 +282,64 @@ STOPPED FOR APPROVAL. No downloads, no installs, no training, no code changes to
 the model format or engines.
 
 ---
+
+## 2026-11-19 — Real HaGRIDv2 baseline (approved milestone)
+
+### Approval conditions handled
+1. Only the official annotations archive downloaded; no images. ✅
+2. Official source verified; size, member count, exact uncompressed size and
+   ZIP CRC integrity checked **before** any conversion/extraction. ✅
+3. Disk checked before download (7.3 GB free) and after (6.7 GB). The 3.96 GiB
+   archive was **not extracted**; JSON is streamed from the ZIP. ✅
+4. No ML frameworks or new dependencies installed. ✅
+5. CC BY-SA 4.0 obligations documented in `datasets/documentation/HAGRIDV2_LICENSING.md`;
+   no commercial-use clearance claimed. ✅
+6. Loader implemented and converted valid samples to the documented JSONL. ✅
+7. Invalid/empty/unsupported samples filtered and counted in
+   `datasets/documentation/hagrid_preparation_stats.json`. ✅
+8. Signer-independent split verified: zero signer overlap between splits. ✅
+9. Trained with the existing pipeline. ✅
+10. Real train/val/test metrics, per-class metrics and confusion matrix recorded. ✅
+11. Exported to the existing shared JSON format (v1). ✅
+12. Python/C++/JS parity verified on the real exported model. ✅
+13. No fabricated results; no architectural changes. ✅
+14. Tests run, docs updated, committed. ✅
+
+### TDD
+`tests/python/test_hagrid_loader.py` written first; RED =
+`ModuleNotFoundError: neurosense_train.hagrid`; two GREEN-stage failures fixed
+(empty-landmark ordering, a `.get(..., 0)` test expectation); GREEN = 5 tests OK.
+
+### Verification (actually executed)
+- Download: 719,041,314 bytes, exact match to HTTP `Content-Length`.
+- ZIP: 121 members; 4,248,754,505 bytes (3.96 GiB) uncompressed; CRC test passed.
+- Preparation: 231,160 entries seen; 6,600 written; 3,525 signers; 11 balanced
+  classes; exclusions documented (class cap 193,584; signer cap 27,893; empty
+  2,613; ambiguous 469; no matching hand 1).
+- Validation: `VALID: 6600 samples, 3525 signers`.
+- Training: 4,533 train / 1,116 val / 951 test samples; 2,468/529/528 signers;
+  **0 overlap**. Train loss 2.640904 → 0.187201, val loss 2.609156 → 0.235580.
+- **Test accuracy 0.939012, macro-F1 0.939902**; validation accuracy 0.941756,
+  macro-F1 0.942083. Per-class metrics and confusion matrix in
+  `research/evaluation/HAGRID_BASELINE_REPORT.md` and the JSON report.
+- Parity on the real exported model: **max |diff| = 2.029e-09**.
+- Full suite: Python **32 tests OK**; C++ **2/2**; JS **3 pass**; backend **8 OK**.
+
+### Files created
+`engines/python/neurosense_train/hagrid.py`, `scripts/prepare_hagrid.py`,
+`tests/python/test_hagrid_loader.py`,
+`datasets/documentation/{CANDIDATE_DATASETS.md,HAGRIDV2_LICENSING.md,hagrid_preparation_stats.json}`,
+`research/evaluation/{hagridv2-singlehand-mlp-v1.json,HAGRID_BASELINE_REPORT.md}`,
+`models/manifests/hagridv2-singlehand-mlp-v1.json`.
+
+### Files modified
+`research/experiments/hagrid_v2_landmarks_baseline.json` (hyperparameters sized
+for CPU), `engines/python/neurosense_train/__init__.py`, roadmap, this log.
+
+### Limitations
+Generic gestures, not ISL; static and isolated, not continuous signing; no
+on-device latency/battery data; licence obligations need legal review; the
+processed JSONL and raw ZIP are git-ignored, but the manifest and report are
+committed as reproducible artifacts.
+
+---

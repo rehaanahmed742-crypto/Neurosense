@@ -114,4 +114,7 @@ Reasons, in priority order:
 Caveats that must stay visible: CC BY-SA 4.0 variant (legal review needed);
 not ISL; estimates for extracted size and training time are unmeasured.
 
-**Awaiting explicit approval before any download.**
+**Approval status:** approved on 2026-11-19 for annotations only. See
+`HAGRIDV2_LICENSING.md` for the integrity record, licence obligations and the
+"no commercial-use clearance" statement, and
+`hagrid_preparation_stats.json` for exact conversion counts.

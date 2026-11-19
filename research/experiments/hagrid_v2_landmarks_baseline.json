@@ -13,17 +13,17 @@
   "split": { "train": 0.7, "val": 0.15, "test": 0.15, "seed": 42 },
   "preprocessing": { "normalization": "standard" },
   "model": {
-    "hidden_units": [64, 32],
+    "hidden_units": [32, 16],
     "activation": "relu",
     "model_version": "hagridv2-singlehand-mlp-v1"
   },
   "training": {
-    "epochs": 100,
-    "batch_size": 128,
+    "epochs": 40,
+    "batch_size": 64,
     "learning_rate": 0.001,
     "optimizer": "adam",
     "seed": 42,
-    "early_stopping_patience": 10
+    "early_stopping_patience": 6
   },
   "output": {
     "model_path": "models/manifests/hagridv2-singlehand-mlp-v1.json",

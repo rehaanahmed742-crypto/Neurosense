@@ -1,0 +1,42 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../app/providers.dart';
+import '../core/routing/app_router.dart';
+import '../core/theme/app_theme.dart';
+
+class NeuroSenseApp extends ConsumerWidget {
+  const NeuroSenseApp({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final router = ref.watch(routerProvider);
+    final settings = ref.watch(settingsProvider);
+    final current = settings.value ?? const AccessibilitySettings();
+
+    return MaterialApp.router(
+      title: 'NeuroSense X',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.buildTheme(
+        dark: current.darkMode,
+        scale: current.fontScale,
+        highContrast: current.highContrast,
+      ),
+      routerConfig: router,
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('en')],
+      builder: (context, child) {
+        final media = MediaQuery.of(context);
+        return MediaQuery(
+          data: media.copyWith(textScaler: TextScaler.linear(current.fontScale)),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+    );
+  }
+}

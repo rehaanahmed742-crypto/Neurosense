@@ -155,3 +155,28 @@ an omission — it is documented in the architecture doc.
 `docker-compose.yml`, `tests/integration/test_backend.py`.
 
 ---
+
+## 2026-11-19 — Milestone E — Flutter frontend source (Phase 2, not compiled)
+
+### Decisions
+- User's Riverpod choice kept; the Flutter architecture skill's layering was
+  applied in spirit: lean views, state in providers, data via repositories/services.
+- Nine GoRouter routes, responsive shell (rail on desktop, drawer + bottom bar
+  on mobile), dark-first premium design system with light/high-contrast modes.
+- No module screen shows a fake prediction. Screens explain what real data/model
+  each feature needs and route to Research Lab or Settings.
+- Settings controls are functional and persist locally via SharedPreferences.
+
+### Verification
+- **Not compiled or tested:** Flutter/Dart SDK is not installed (approved
+  constraint). `apps/flutter_app/test/widget/navigation_test.dart` was written
+  but NOT run. No claim of a passing Flutter build or test is made.
+
+### Files created
+`lib/main.dart`, `lib/app/{app,providers}.dart`,
+`lib/core/{constants,theme,routing,error,permissions}/…`,
+`lib/shared/widgets/{app_shell,module_page}.dart`,
+nine feature screen files, `test/widget/navigation_test.dart`,
+`docs/privacy/PRIVACY.md`.
+
+---

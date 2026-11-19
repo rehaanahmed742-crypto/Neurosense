@@ -1,0 +1,46 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:neurosense_x/features/biosense/presentation/biosense_screen.dart';
+import 'package:neurosense_x/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_screen.dart';
+import 'package:neurosense_x/features/mindpicture/presentation/mindpicture_screen.dart';
+import 'package:neurosense_x/features/research_lab/presentation/research_lab_screen.dart';
+import 'package:neurosense_x/features/safepath/presentation/safepath_screen.dart';
+import 'package:neurosense_x/features/settings/presentation/settings_screen.dart';
+import 'package:neurosense_x/features/sharedcontext/presentation/sharedcontext_screen.dart';
+import 'package:neurosense_x/features/visualmemory/presentation/visualmemory_screen.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  final screens = <String, Widget>{
+    'Good to see you.': const DashboardScreen(),
+    'GestureMind': const GestureMindScreen(),
+    'MindPicture': const MindPictureScreen(),
+    'SharedContext': const SharedContextScreen(),
+    'SafePath': const SafePathScreen(),
+    'VisualMemory': const VisualMemoryScreen(),
+    'BioSense': const BioSenseScreen(),
+    'Research Lab': const ResearchLabScreen(),
+    'Settings': const SettingsScreen(),
+  };
+
+  for (final entry in screens.entries) {
+    testWidgets('${entry.key} screen renders', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(home: entry.value),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining(entry.key), findsWidgets);
+    });
+  }
+}

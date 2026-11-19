@@ -128,3 +128,30 @@ task; C++/JS are inference targets). This is an intentional scope decision, not
 an omission — it is documented in the architecture doc.
 
 ---
+
+## 2026-11-19 — Milestone D — FastAPI backend + SQLite (Phases 4/14)
+
+### Decisions
+- Layered layout: `api/v1` routes → `services` → SQLAlchemy `db` ← Pydantic `schemas`.
+- Local SQLite by default; PostgreSQL via `DATABASE_URL` in Docker Compose.
+- `X-User-Id` is explicitly documented as a **development scoping placeholder,
+  not authentication** — production must replace it.
+- POST `/v1/gestures/recognize` returns **501** with an explicit "will not invent
+  predictions" message until a real model is wired in.
+- Preferences, visual memory and conversation history are user-scoped and
+  deletable; no raw camera/audio data is stored.
+
+### Verification (actually executed)
+- `python3 -m venv .venv` + `pip install -r backend/fastapi/requirements.txt` →
+  backend dependencies installed (no large/persistent project files added).
+- `.venv/bin/python -m unittest discover -s tests/integration -v` →
+  **Ran 8 tests, OK**: health, preferences CRUD, structured 422, missing header,
+  no-fake-prediction 501, memory CRUD + cross-user isolation, conversation flow,
+  empty experiments list. Fixed a SQLite ResourceWarning by disposing the engine.
+
+### Files created
+`backend/fastapi/app/{main,schemas,services}.py`, `app/core/{config,logging,errors}.py`,
+`app/db/{base,models}.py`, `app/api/v1/router.py`, `backend/fastapi/Dockerfile`,
+`docker-compose.yml`, `tests/integration/test_backend.py`.
+
+---

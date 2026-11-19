@@ -35,7 +35,7 @@ cross-language parity tests.
 **Exit criteria:** forward/backward/save/load tests pass in all three languages;
 parity test passes from one exported fixture.
 
-## Phase 4 — GestureMind 🟨 (training pipeline built; dataset/model acquisition not approved yet)
+## Phase 4 — GestureMind 🟨 (training pipeline built; candidate dataset researched; acquisition awaiting approval)
 Landmark extraction pipeline, dataset documentation, baseline MLP training on
 properly sourced data, recognition, text + TTS output, confidence and correction.
 

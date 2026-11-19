@@ -235,3 +235,50 @@ No real dataset was downloaded or trained on. Reports flag synthetic data with
 `data_is_synthetic: true`. No accuracy may be quoted as a research finding.
 
 ---
+
+## 2026-11-19 — Dataset research and compatibility analysis (approval checkpoint)
+
+### Audit performed
+- `git status` clean; latest commit `7b5ce53`; 168 tracked files; 7.3 GB free.
+- Re-read architecture, roadmap, dataset format doc, training pipeline modules,
+  shared model format and existing tests. Checked skill directories: installed
+  AI/ML, CV, Python, backend and C++ skills confirmed. Of the Flutter skills
+  named in the continuation prompt, only `flutter-apply-architecture-best-practices`
+  actually exists; the others (`flutter-build-responsive-layout`,
+  `flutter-setup-declarative-routing`, `flutter-add-widget-test`,
+  `dart-add-unit-test`, `dart-setup-ffi-assets`, `dart-use-ffigen`) are NOT installed.
+
+### Research method
+Web search returned HTTP 402, so official project pages were fetched directly.
+Verified HaGRIDv2 facts from its official README and `download.py`; checked
+archive size with an HTTP HEAD request (no dataset bytes downloaded). Checked
+WLASL README/homepage and MS-ASL official page. Attempted DNS/HEAD checks on
+the HaGRID v1 host (no response; host no longer resolves).
+
+### Verified findings
+- HaGRIDv2: 33 gesture classes + no_gesture, 65,977 signers, 1,086,158 images,
+  1,308,352 hands with MediaPipe landmarks, official split by `user_id`,
+  variant of CC BY-SA 4.0. Annotation archive = 719,041,314 bytes (~686 MiB);
+  images are NOT needed for a landmark-only baseline.
+- HaGRID v1 host DNS no longer resolves → unusable.
+- WLASL: C-UDA licence, explicitly no commercial use, video-based → rejected.
+- MS-ASL: video-based, licence not stated on the official page → deferred.
+- Sign Language MNIST / ASL Alphabet: no signer IDs → cannot satisfy
+  signer-independent evaluation → rejected.
+
+### Verification executed
+- Planned config parses as valid JSON.
+- `PYTHONPATH=engines/python python3 -m neurosense_train.cli run --config research/experiments/hagrid_v2_landmarks_baseline.json --root .`
+  → `[no_dataset] dataset file not found: datasets/processed/hagridv2_singlehand.jsonl`,
+  exit 1. No dataset was downloaded and no artifacts were written.
+
+### Files created
+`datasets/documentation/CANDIDATE_DATASETS.md`,
+`research/experiments/HAGRID_BASELINE_PLAN.md`,
+`research/experiments/hagrid_v2_landmarks_baseline.json`.
+
+### Status
+STOPPED FOR APPROVAL. No downloads, no installs, no training, no code changes to
+the model format or engines.
+
+---

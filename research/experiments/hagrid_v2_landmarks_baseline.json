@@ -1,0 +1,32 @@
+{
+  "experiment_id": "hagridv2-singlehand-mlp-baseline",
+  "dataset": {
+    "format": "jsonl",
+    "path": "datasets/processed/hagridv2_singlehand.jsonl",
+    "source": "HaGRIDv2 annotations (https://github.com/hukenovs/hagrid, branch Hagrid_v2-1M); licence: variant of CC BY-SA 4.0, see license/en_us.pdf. Landmarks are MediaPipe-generated; images are NOT downloaded. NOT ISL vocabulary.",
+    "source_archive": "https://rndml-team-cv.obs.ru-moscow-1.hc.sbercloud.ru/datasets/hagrid_v2/annotations_with_landmarks/annotations.zip",
+    "signer_column": "signer_id",
+    "label_column": "label",
+    "features_key": "landmarks",
+    "preparation_script": "scripts/prepare_hagrid_annotations.py (to be implemented after approval)"
+  },
+  "split": { "train": 0.7, "val": 0.15, "test": 0.15, "seed": 42 },
+  "preprocessing": { "normalization": "standard" },
+  "model": {
+    "hidden_units": [64, 32],
+    "activation": "relu",
+    "model_version": "hagridv2-singlehand-mlp-v1"
+  },
+  "training": {
+    "epochs": 100,
+    "batch_size": 128,
+    "learning_rate": 0.001,
+    "optimizer": "adam",
+    "seed": 42,
+    "early_stopping_patience": 10
+  },
+  "output": {
+    "model_path": "models/manifests/hagridv2-singlehand-mlp-v1.json",
+    "report_path": "research/evaluation/hagridv2-singlehand-mlp-v1.json"
+  }
+}

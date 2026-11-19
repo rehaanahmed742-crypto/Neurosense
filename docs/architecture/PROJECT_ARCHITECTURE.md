@@ -129,7 +129,12 @@ simple optimizer, serialization, load, predict, evaluate.
 Rules:
 - `metrics` are `null` until a real training run writes them. No fabricated numbers.
 - Parity tests load the *same* JSON in all three engines and assert predictions
-  agree within a small numeric tolerance (e.g. `1e-6`).
+  agree within a small numeric tolerance (e.g. `1e-6`). Verified 2026-11-19:
+  Python, C++ and JS outputs match to at least 1e-9 on the shared fixture.
+- Training (backpropagation, optimizers) is implemented in **Python only** by
+  design. C++ and JavaScript are inference targets. This keeps the research
+  loop in one auditable place; do not add training to the other engines without
+  a concrete need and equivalent tests.
 
 ### 4.3 FastAPI backend (optional)
 

@@ -180,3 +180,16 @@ nine feature screen files, `test/widget/navigation_test.dart`,
 `docs/privacy/PRIVACY.md`.
 
 ---
+
+## 2026-11-19 — Full verification run
+
+Executed from the repository root:
+- `python3 -m unittest discover -s tests/python` → **12 tests, OK**.
+- `ctest --test-dir engines/cpp/build --output-on-failure` → **2/2 passed**.
+- `node --test tests/javascript/` → **3 passed, 0 failed**.
+- `.venv/bin/python -m unittest discover -s tests/integration` → **8 tests, OK**.
+
+Also updated: roadmap statuses, architecture note that training is Python-only,
+and `docs/setup/COMMANDS.md` with every exact command.
+
+---

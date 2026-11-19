@@ -13,7 +13,7 @@
 
 ---
 
-## Phase 1 — Foundation 🟨
+## Phase 1 — Foundation ✅
 Inspect environment, create structure, initialise Git, configure Python/C++/JS,
 define coding standards, write architecture docs, add an environment check
 script and a CI skeleton.
@@ -21,14 +21,14 @@ script and a CI skeleton.
 **Exit criteria:** repo structure present; docs written; `scripts/check_environment.sh`
 runs; at least one real test executes and passes.
 
-## Phase 2 — UI ⬜
+## Phase 2 — UI 🟨
 Design system, dashboard, GoRouter navigation, all nine screens, responsive
 mobile/desktop layouts, settings and accessibility controls.
 
 **Blocked for full verification by:** Flutter SDK installation (see constraints).
 Dart source can be authored and statically reviewed before the SDK is present.
 
-## Phase 3 — Neural Network Engine ⬜
+## Phase 3 — Neural Network Engine ✅ (MLP + parity; training research continues in Phase 4)
 MLP in Python, C++ and JavaScript; shared JSON model format; unit tests;
 cross-language parity tests.
 

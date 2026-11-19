@@ -1,0 +1,98 @@
+{
+  "format_version": 1,
+  "model_version": "parity-fixture-0001",
+  "name": "parity-fixture",
+  "architecture": "MLP",
+  "input": {
+    "name": "landmarks",
+    "size": 3,
+    "normalization": {
+      "mean": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "std": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  },
+  "layers": [
+    {
+      "type": "dense",
+      "units": 4,
+      "activation": "relu",
+      "weights": [
+        [
+          0.15,
+          -0.4,
+          0.55,
+          -0.1
+        ],
+        [
+          -0.25,
+          0.7,
+          0.1,
+          0.45
+        ],
+        [
+          0.35,
+          0.05,
+          -0.65,
+          0.2
+        ]
+      ],
+      "biases": [
+        0.05,
+        -0.02,
+        0.1,
+        0.0
+      ]
+    },
+    {
+      "type": "dense",
+      "units": 2,
+      "activation": "softmax",
+      "weights": [
+        [
+          0.6,
+          -0.2
+        ],
+        [
+          -0.3,
+          0.45
+        ],
+        [
+          0.25,
+          0.35
+        ],
+        [
+          0.1,
+          -0.55
+        ]
+      ],
+      "biases": [
+        0.02,
+        -0.01
+      ]
+    }
+  ],
+  "output": {
+    "activation": "softmax",
+    "labels": [
+      "class_a",
+      "class_b"
+    ]
+  },
+  "training": {
+    "loss": "cross_entropy",
+    "optimizer": "sgd",
+    "learning_rate": 0.01
+  },
+  "metrics": {
+    "note": "Fixed-weight fixture for parity testing. NOT a trained model.",
+    "accuracy": null
+  }
+}

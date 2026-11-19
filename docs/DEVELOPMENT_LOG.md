@@ -56,3 +56,29 @@ No result is recorded as passing unless it was observed.
   expensive changes.
 
 ---
+
+## 2026-11-19 — Milestone A — Python reference NN engine (Phase 3)
+
+### Decisions
+- Dependency-free core (nested lists + small linalg layer) so C++/JS can mirror it.
+- Shared JSON model format v1: architecture, layer dims, activations, weights,
+  biases, normalization, labels, version, metrics (null until a real run).
+- Fixed-weight parity fixture is explicitly labelled "NOT a trained model".
+- Bugs found and fixed during testing: transposed fixture weights; `evaluate`
+  compared string labels to int indices; macro-F1 expectation in the test was
+  wrong (engine value 0.7333 was correct); `train()` did not record initial loss.
+
+### Verification (actually executed)
+- `python3 scripts/export_parity_fixture.py` → wrote `tests/fixtures/*.json`;
+  predictions printed (e.g. 0.60300457 / 0.39699543).
+- `python3 -m unittest discover -s tests/python -v` → **Ran 12 tests, OK**.
+  Covers manual forward pass, softmax, shape validation, backprop loss decrease
+  on XOR, all three optimizers, save/load round-trip, version rejection,
+  metrics, parity fixture, and the Phase 1 layout checks.
+
+### Files created
+`engines/python/neurosense_nn/{linalg,activations,losses,layers,optimizers,model,metrics,serialization}.py`,
+`scripts/export_parity_fixture.py`, `tests/python/test_nn_engine.py`,
+`tests/fixtures/{model,inputs,expected}_parity.json`.
+
+---

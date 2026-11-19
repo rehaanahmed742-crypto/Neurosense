@@ -105,3 +105,26 @@ No result is recorded as passing unless it was observed.
 `tests/cpp/test_engine.cpp`.
 
 ---
+
+## 2026-11-19 — Milestone C — JavaScript engine and three-way parity (Phase 3)
+
+### Decisions
+- Built on Node built-ins only (`node:fs`, `node:test`); no npm packages installed.
+- The same normalization + layer math is applied in all three engines.
+
+### Verification (actually executed)
+- `node --test tests/javascript/` → **3 tests, all passed**.
+- C++ CLI vs JS CLI on the same fixture produced byte-identical output:
+  `0.60300457 0.39699543` / `0.47648611 0.52351389` / `0.50696830 0.49303170`.
+
+### Files created
+`engines/javascript/src/index.js`, `engines/javascript/tools/infer.js`,
+`tests/javascript/test_engine.test.js`.
+
+### Status
+Cross-language parity is demonstrated for forward inference. Backpropagation
+and optimizer training remain Python-only by design (training is a research
+task; C++/JS are inference targets). This is an intentional scope decision, not
+an omission — it is documented in the architecture doc.
+
+---

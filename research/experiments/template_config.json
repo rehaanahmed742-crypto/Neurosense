@@ -1,0 +1,26 @@
+{
+  "experiment_id": "isl-mlp-baseline",
+  "dataset": {
+    "format": "csv",
+    "path": "datasets/raw/your_dataset.csv",
+    "source": "REPLACE: dataset name, URL, licence, and known limitations",
+    "signer_column": "signer_id",
+    "label_column": "label",
+    "feature_prefix": "f"
+  },
+  "split": { "train": 0.6, "val": 0.2, "test": 0.2, "seed": 42 },
+  "preprocessing": { "normalization": "standard" },
+  "model": { "hidden_units": [32], "activation": "relu", "model_version": "isl-mlp-baseline-v1" },
+  "training": {
+    "epochs": 100,
+    "batch_size": 16,
+    "learning_rate": 0.001,
+    "optimizer": "adam",
+    "seed": 42,
+    "early_stopping_patience": 10
+  },
+  "output": {
+    "model_path": "models/manifests/isl-mlp-baseline-v1.json",
+    "report_path": "research/evaluation/isl-mlp-baseline-v1.json"
+  }
+}

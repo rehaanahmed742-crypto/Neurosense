@@ -193,3 +193,45 @@ Also updated: roadmap statuses, architecture note that training is Python-only,
 and `docs/setup/COMMANDS.md` with every exact command.
 
 ---
+
+## 2026-11-19 — Milestone F — Reproducible training pipeline (Phase 4)
+
+### Skills read before implementation
+`ai-ml-development` (+ best-practices reference), `scikit-learn-best-practices`,
+`test-driven-development` (+ writing-good-tests reference), and the
+`flutter-apply-architecture-best-practices` skill from the previous milestone.
+Key applied rules: split before preprocessing, group-aware splitting, fit
+scalers on train only, set seeds, write the test first and watch it fail.
+
+### TDD cycles (RED then GREEN, both observed)
+- Cycle 1 `tests/python/test_training_foundation.py`: RED = `ModuleNotFoundError:
+  neurosense_train`; GREEN = 9 tests OK after implementing config, dataset
+  validation and signer-grouped splitting.
+- Cycle 2 `tests/python/test_training_pipeline.py`: RED = `ModuleNotFoundError:
+  neurosense_train.pipeline`; one GREEN failure exposed a missing `json` import
+  in `pipeline.py`, fixed; GREEN = 6 tests OK.
+
+### Verification (actually executed)
+- Full suite: Python **27 tests OK**; C++ **2/2**; JavaScript **3 pass, 0 fail**;
+  backend **8 tests OK**.
+- CLI smoke test on SYNTHETIC TEST DATA ONLY:
+  `PYTHONPATH=engines/python python3 -m neurosense_train.cli validate ...` →
+  `VALID: 30 samples, 5 signers`; `... run ...` → status `ok`, trained on 18
+  samples from 3 signers with 1.0 accuracy **on separable synthetic data —
+  this is a pipeline smoke test, NOT a research result**.
+- `python3 scripts/verify_exported_model.py <exported-model>` →
+  `parity OK: Python, C++ and JS agree (max |diff| = 2.378e-18)`.
+- Missing-dataset path returns `no_dataset` and writes no artifacts (tested).
+
+### Files created
+`engines/python/neurosense_train/{__init__,config,dataset,splitting,preprocessing,trainer,evaluation,export,pipeline,cli}.py`,
+`tests/python/test_training_foundation.py`, `tests/python/test_training_pipeline.py`,
+`scripts/verify_exported_model.py`, `datasets/documentation/DATASET_FORMAT.md`,
+`research/experiments/template_config.json`, `research/README.md`.
+Updated: architecture doc, roadmap, COMMANDS.md.
+
+### Limitations
+No real dataset was downloaded or trained on. Reports flag synthetic data with
+`data_is_synthetic: true`. No accuracy may be quoted as a research finding.
+
+---

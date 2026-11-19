@@ -136,6 +136,20 @@ Rules:
   loop in one auditable place; do not add training to the other engines without
   a concrete need and equivalent tests.
 
+#### Training pipeline (`engines/python/neurosense_train/`)
+
+`config → dataset validation → signer-grouped split → train-fitted normalization
+→ training loop → held-out evaluation → export → cross-language check`.
+
+Why this order: normalization statistics are fitted **only on the training
+split**, and all samples from one signer stay in one split. Both prevent
+leakage; without them a reported accuracy would be misleading. The test split
+is evaluated once at the end. Reports and manifests record the dataset source,
+full config, seed, signer groups and loss history. If no dataset file exists,
+`run_experiment` returns status `no_dataset` and writes nothing — it does not
+invent results.
+
+
 ### 4.3 FastAPI backend (optional)
 
 - Layered like the app: `api/v1` routes → `services` (business logic) →

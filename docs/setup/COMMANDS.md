@@ -13,6 +13,22 @@ python3 scripts/export_parity_fixture.py
 python3 -m unittest discover -s tests/python -v
 ```
 
+## Training pipeline (no dataset is bundled)
+
+The engine package is not installed into the system Python; set `PYTHONPATH`,
+or run `pip install -e engines/python` if you prefer an editable install.
+
+```bash
+PYTHONPATH=engines/python python3 -m neurosense_train.cli validate --config research/experiments/your_config.json
+PYTHONPATH=engines/python python3 -m neurosense_train.cli run --config research/experiments/your_config.json --root .
+python3 scripts/verify_exported_model.py models/manifests/your-model.json
+python3 -m unittest discover -s tests/python -p 'test_training_*.py' -v
+```
+
+`validate` checks the dataset; `run` does nothing but report `no_dataset` when
+the configured file is missing. Copy `research/experiments/template_config.json`
+and fill in a documented, licensed dataset before running a real experiment.
+
 ## C++ engine
 ```bash
 cmake -S engines/cpp -B engines/cpp/build -DCMAKE_BUILD_TYPE=Release

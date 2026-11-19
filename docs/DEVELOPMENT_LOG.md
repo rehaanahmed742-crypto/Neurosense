@@ -82,3 +82,26 @@ No result is recorded as passing unless it was observed.
 `tests/fixtures/{model,inputs,expected}_parity.json`.
 
 ---
+
+## 2026-11-19 — Milestone B — C++ inference engine (Phase 3)
+
+### Decisions
+- Standard-library-only JSON reader (`include/json.hpp`) instead of downloading
+  a dependency: no network/large install, and the format is small.
+- Static library `neurosense_nn` + `infer` CLI + standalone test binary via CTest.
+- Fixed during build: mutable `operator[]` missing in the JSON wrapper; two
+  C++ initializer-list deduction errors in the test fixture.
+
+### Verification (actually executed)
+- `cmake -S engines/cpp -B engines/cpp/build -DCMAKE_BUILD_TYPE=Release` → configured.
+- `cmake --build engines/cpp/build -j2` → built with `-Wall -Wextra -Wpedantic`, no warnings.
+- `ctest --test-dir engines/cpp/build --output-on-failure` → **2/2 tests passed**.
+- `./engines/cpp/build/test_engine` → 13 checks OK, including parity values
+  0.603005 / 0.396995 matching the Python fixture to 1e-9.
+
+### Files created
+`engines/cpp/include/{json.hpp,nn.hpp}`, `engines/cpp/src/nn.cpp`,
+`engines/cpp/tools/infer.cpp`, `engines/cpp/CMakeLists.txt`,
+`tests/cpp/test_engine.cpp`.
+
+---

@@ -51,6 +51,19 @@ void main() {
     expect(b.dy, a.dy);
   });
 
+  test('previewRect uses the same cover-fit as landmark mapping', () {
+    final transform = PreviewTransform.fit(
+      frameSize: frameSize,
+      rotationDegrees: 0,
+      viewSize: viewSize,
+      mirror: false,
+    );
+    expect(
+      transform.previewRect(viewSize),
+      Rect.fromLTWH(0, 0, viewSize.width, viewSize.height),
+    );
+  });
+
   test('preview aspect ratio inverts in portrait', () {
     expect(previewAspectRatio(1.5, DeviceOrientation.portraitUp), closeTo(1 / 1.5, 1e-9));
     expect(previewAspectRatio(1.5, DeviceOrientation.landscapeLeft), closeTo(1.5, 1e-9));

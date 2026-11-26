@@ -96,6 +96,15 @@ class PreviewTransform {
   final double offsetX;
   final double offsetY;
 
+  /// The rectangle the camera preview occupies inside the view box, using the
+  /// same cover-fit arithmetic as landmark mapping.
+  Rect previewRect(Size viewSize) => Rect.fromLTWH(
+        offsetX,
+        offsetY,
+        uprightSize.width * scale,
+        uprightSize.height * scale,
+      );
+
   Offset map(double x, double y) {
     final (rotatedX, rotatedY) = switch (quarterTurns) {
       1 => (1 - y, x),

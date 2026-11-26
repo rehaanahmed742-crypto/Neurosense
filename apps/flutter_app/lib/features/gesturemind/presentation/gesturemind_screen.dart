@@ -5,9 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:mediapipe_vision/mediapipe_vision.dart';
+import 'package:permission_handler/permission_handler.dart';
 
+import '../../../../app/providers.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/inference/mlp_engine.dart';
+import '../../../../core/theme/app_tokens.dart';
+import '../../../../shared/widgets/app_button.dart';
+import '../../../../shared/widgets/confidence_meter.dart';
+import '../../../../shared/widgets/status_pill.dart';
+import '../../../../shared/widgets/state_view.dart';
 import 'gesturemind_controller.dart';
 import 'preview_transform.dart';
 
@@ -44,7 +51,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   Future<void> _speak() async {
     final prediction = _controller.prediction;
     if (prediction == null || prediction.unknown) return;
-    await _tts.setSpeechRate(0.5);
+    final rate = ref.read(settingsProvider).value?.speechRate ?? 1.0;
+    await _tts.setSpeechRate(rate);
     await _tts.speak(prediction.label);
   }
 
@@ -88,11 +96,14 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               ],
             ),
           ),
-          FilledButton(
+          PrimaryAction(
+            label: buttonLabel,
+            icon: status == GestureMindStatus.running ? Icons.stop : Icons.play_arrow,
             onPressed: !enabled
                 ? null
-                : () => status == GestureMindStatus.running ? _controller.stop() : _controller.start(),
-            child: Text(buttonLabel),
+                : () => status == GestureMindStatus.running
+                    ? _controller.stop()
+                    : _controller.start(),
           ),
         ],
       ),
@@ -108,28 +119,30 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         body: _controller.errorMessage ?? 'GestureMind camera recognition is Android-only in this build.',
       );
     }
+    if (status == GestureMindStatus.error && _controller.errorCode == 'permission') {
+      return PermissionState(
+        title: 'Camera permission needed',
+        message: _controller.errorMessage ?? 'GestureMind needs camera access to detect gestures.',
+        onRequest: _controller.start,
+        onOpenSettings: openAppSettings,
+      );
+    }
     if (status == GestureMindStatus.error) {
-      return _statusCard(
-        theme,
-        icon: Icons.error_outline,
-        title: 'Camera unavailable',
-        body: _controller.errorMessage ?? 'The camera pipeline failed to start.',
+      return ErrorState(
+        message: _controller.errorMessage ?? 'The camera pipeline failed to start.',
+        onRetry: _controller.start,
       );
     }
     if (status == GestureMindStatus.starting) {
-      return _statusCard(
-        theme,
-        icon: Icons.hourglass_empty,
-        title: 'Starting camera…',
-        body: 'Requesting permission and loading the hand detection model.',
-      );
+      return const LoadingState(message: 'Preparing camera and hand detection…');
     }
     if (camera == null || !camera.value.isInitialized) {
-      return _statusCard(
-        theme,
+      return EmptyState(
         icon: Icons.videocam_outlined,
-        title: 'Camera preview',
-        body: 'Press “Start camera”. The app asks for permission first and never records or uploads frames.',
+        title: 'Ready when you are',
+        message: 'Start the camera to see gestures. Frames are processed on this device and never uploaded.',
+        actionLabel: 'Start camera',
+        onAction: _controller.start,
       );
     }
 
@@ -182,64 +195,68 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   Widget _preview(ThemeData theme, CameraController camera) {
     final frame = _controller.frameSize ?? const Size(640, 480);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceS),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // Cover-fit the camera frame into the whole preview box so the
-            // preview fills the available screen instead of being letterboxed.
-            FittedBox(
-              fit: BoxFit.cover,
-              child: SizedBox(
-                width: frame.width,
-                height: frame.height,
-                child: CameraPreview(camera),
-              ),
-            ),
-            if (_controller.overlayLandmarks != null && _controller.frameSize != null)
-              CustomPaint(
-                painter: _LandmarksPainter(
-                  landmarks: _controller.overlayLandmarks!,
-                  frameSize: _controller.frameSize!,
-                  rotationDegrees: _controller.frameRotation,
-                  mirror: _controller.frameMirrored,
+        borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final viewSize = constraints.biggest;
+            // One cover-fit calculation drives BOTH the preview placement and
+            // the landmark overlay, so they cannot drift apart.
+            final transform = PreviewTransform.fit(
+              frameSize: frame,
+              rotationDegrees: _controller.frameRotation,
+              viewSize: viewSize,
+              mirror: _controller.frameMirrored,
+            );
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                Positioned.fromRect(
+                  rect: transform.previewRect(viewSize),
+                  child: CameraPreview(camera),
                 ),
-              ),
-            Positioned(
-              right: 12,
-              top: 12,
-              child: Material(
-                color: Colors.black54,
-                shape: const CircleBorder(),
-                child: IconButton(
-                  onPressed: _controller.canSwitchCamera ? _controller.switchCamera : null,
-                  icon: const Icon(Icons.cameraswitch, color: Colors.white),
-                  tooltip: 'Switch front / back camera',
+                if (_controller.overlayLandmarks != null && _controller.frameSize != null)
+                  CustomPaint(
+                    painter: _LandmarksPainter(
+                      landmarks: _controller.overlayLandmarks!,
+                      transform: transform,
+                    ),
+                  ),
+                Positioned(
+                  right: AppTokens.spaceM,
+                  top: AppTokens.spaceM,
+                  child: IconAction(
+                    icon: Icons.cameraswitch,
+                    label: 'Switch front or back camera',
+                    onPressed: _controller.canSwitchCamera ? _controller.switchCamera : null,
+                  ),
                 ),
-              ),
-            ),
-            Positioned(
-              left: 12,
-              bottom: 12,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.65),
-                  borderRadius: BorderRadius.circular(10),
+                Positioned(
+                  left: AppTokens.spaceM,
+                  bottom: AppTokens.spaceM,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppTokens.spaceM,
+                      vertical: AppTokens.spaceS,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+                    ),
+                    child: Text(
+                      _controller.handCount == 1
+                          ? '1 hand detected'
+                          : _controller.handCount == 0
+                              ? 'No hand detected'
+                              : 'Two hands detected — single-hand gestures only',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                    ),
+                  ),
                 ),
-                child: Text(
-                  _controller.handCount == 1
-                      ? '1 hand detected'
-                      : _controller.handCount == 0
-                          ? 'No hand detected'
-                          : 'Two hands detected — single-hand gestures only',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-          ],
+              ],
+            );
+          },
         ),
       ),
     );
@@ -274,16 +291,15 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    LinearProgressIndicator(
+                    if (prediction.unknown)
+                      StatusPill(
+                        label: 'Below ${(prediction.threshold * 100).toStringAsFixed(0)}% threshold',
+                        tone: StatusTone.warning,
+                      ),
+                    const SizedBox(height: 10),
+                    ConfidenceMeter(
                       value: prediction.confidence,
-                      minHeight: 10,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Confidence ${(prediction.confidence * 100).toStringAsFixed(1)}%'
-                      '${prediction.unknown ? ' — below the ${(prediction.threshold * 100).toStringAsFixed(0)}% threshold' : ''}',
-                      style: theme.textTheme.bodyMedium,
+                      uncertain: prediction.unknown,
                     ),
                     const SizedBox(height: 12),
                     Text(
@@ -295,15 +311,15 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     const SizedBox(height: 14),
                     Row(
                       children: [
-                        FilledButton.icon(
+                        PrimaryAction(
+                          label: 'Speak',
+                          icon: Icons.volume_up,
                           onPressed: prediction.unknown ? null : _speak,
-                          icon: const Icon(Icons.volume_up),
-                          label: const Text('Speak'),
                         ),
                         const SizedBox(width: 10),
-                        OutlinedButton(
+                        SecondaryAction(
+                          label: 'Threshold ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%',
                           onPressed: _controller.cycleConfidenceThreshold,
-                          child: Text('Threshold ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%'),
                         ),
                       ],
                     ),
@@ -331,15 +347,11 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
 class _LandmarksPainter extends CustomPainter {
   const _LandmarksPainter({
     required this.landmarks,
-    required this.frameSize,
-    required this.rotationDegrees,
-    required this.mirror,
+    required this.transform,
   });
 
   final List<NormalizedLandmark> landmarks;
-  final Size frameSize;
-  final int rotationDegrees;
-  final bool mirror;
+  final PreviewTransform transform;
 
   static const _connections = [
     [0, 1], [1, 2], [2, 3], [3, 4],
@@ -352,12 +364,6 @@ class _LandmarksPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final transform = PreviewTransform.fit(
-      frameSize: frameSize,
-      rotationDegrees: rotationDegrees,
-      viewSize: size,
-      mirror: mirror,
-    );
     final point = <Offset>[for (final lm in landmarks) transform.map(lm.x, lm.y)];
     final paint = Paint()
       ..color = const Color(0xFF34D399)
@@ -373,5 +379,5 @@ class _LandmarksPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LandmarksPainter old) =>
-      old.landmarks != landmarks || old.rotationDegrees != rotationDegrees || old.frameSize != frameSize;
+      old.landmarks != landmarks || old.transform != transform;
 }

@@ -25,7 +25,11 @@ class GestureMindController extends ChangeNotifier {
     Future<List<CameraDescription>> Function()? cameraEnumerator,
     this.confidenceThreshold = 0.6,
   })  : _engine = engine,
-        _enumerateCameras = cameraEnumerator ?? availableCameras;
+        _enumerateCameras = cameraEnumerator ?? availableCameras {
+    _lifecycleListener = AppLifecycleListener(onStateChange: _onLifecycle);
+  }
+
+  late final AppLifecycleListener _lifecycleListener;
 
   final MlpEngine? _engine;
   final Future<List<CameraDescription>> Function() _enumerateCameras;
@@ -33,6 +37,12 @@ class GestureMindController extends ChangeNotifier {
   double confidenceThreshold;
   GestureMindStatus status = GestureMindStatus.idle;
   String? errorMessage;
+  String? errorCode;
+
+  /// Incremented whenever a new capture session begins or ends. Async result
+  /// callbacks from an older session are ignored.
+  int _generation = 0;
+  DateTime _lastUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
 
   CameraController? _camera;
   List<CameraDescription> _cameras = [];
@@ -75,6 +85,8 @@ class GestureMindController extends ChangeNotifier {
     if (status == GestureMindStatus.starting || status == GestureMindStatus.running) return;
     status = GestureMindStatus.starting;
     errorMessage = null;
+    errorCode = null;
+    _generation++;
     handCount = 0;
     rejectedTwoHands = 0;
     rejectedFrames = 0;
@@ -93,6 +105,7 @@ class GestureMindController extends ChangeNotifier {
       final permission = await Permission.camera.request();
       if (!permission.isGranted) {
         status = GestureMindStatus.error;
+        errorCode = 'permission';
         errorMessage = 'Camera permission was denied. Allow camera access in system settings to use GestureMind.';
         notifyListeners();
         return;
@@ -101,6 +114,7 @@ class GestureMindController extends ChangeNotifier {
       final cameras = await _enumerateCameras();
       if (cameras.isEmpty) {
         status = GestureMindStatus.error;
+        errorCode = 'camera';
         errorMessage = 'No camera was found on this device.';
         notifyListeners();
         return;
@@ -141,6 +155,7 @@ class GestureMindController extends ChangeNotifier {
     } catch (error) {
       await _releaseResources();
       status = GestureMindStatus.error;
+      errorCode = 'camera';
       errorMessage = 'Could not start the camera pipeline: $error';
       notifyListeners();
     }
@@ -177,6 +192,14 @@ class GestureMindController extends ChangeNotifier {
     }
   }
 
+  void _notifyThrottled() {
+    final now = DateTime.now();
+    if (now.difference(_lastUiUpdate) >= const Duration(milliseconds: 100)) {
+      _lastUiUpdate = now;
+      notifyListeners();
+    }
+  }
+
   void _onResult(HandLandmarkerResult result) {
     if (status != GestureMindStatus.running) return;
     final hands = result.handLandmarks;
@@ -185,13 +208,13 @@ class GestureMindController extends ChangeNotifier {
       rejectedTwoHands++;
       prediction = null;
       overlayLandmarks = null;
-      notifyListeners();
+      _notifyThrottled();
       return;
     }
     if (hands.isEmpty) {
       prediction = null;
       overlayLandmarks = null;
-      notifyListeners();
+      _notifyThrottled();
       return;
     }
 
@@ -199,16 +222,18 @@ class GestureMindController extends ChangeNotifier {
     final features = flattenHandLandmarks(hands.first);
     if (features == null) {
       prediction = null;
-      notifyListeners();
+      _notifyThrottled();
       return;
     }
-    // Engine inference is tiny (3 dense layers, 42 inputs) and stays on the
-    // calling isolate; camera frames are dropped by MediaPipe if behind.
+    final generation = _generation;
     _engineCache ??= _loadEngine();
     _engineCache!.then((engine) {
+      if (generation != _generation || status != GestureMindStatus.running) return;
       prediction = engine.classify(features, threshold: confidenceThreshold);
-      notifyListeners();
+      _notifyThrottled();
     }).catchError((Object error) {
+      if (generation != _generation) return;
+      errorCode = 'model';
       errorMessage = 'Inference failed: $error';
       notifyListeners();
     });
@@ -217,6 +242,7 @@ class GestureMindController extends ChangeNotifier {
   void _onResultError(Object error) {
     if (status != GestureMindStatus.running) return;
     status = GestureMindStatus.error;
+    errorCode = 'detector';
     errorMessage = 'Hand detection failed: $error';
     unawaited(stop());
   }
@@ -224,6 +250,7 @@ class GestureMindController extends ChangeNotifier {
   /// Switches between the front and back cameras while inference continues.
   Future<void> switchCamera() async {
     if (!canSwitchCamera || status != GestureMindStatus.running) return;
+    _generation++;
     final old = _camera;
     _camera = null;
     _cameraStarted = false;
@@ -275,6 +302,7 @@ class GestureMindController extends ChangeNotifier {
   Future<void> stop() async {
     if (status == GestureMindStatus.idle || status == GestureMindStatus.stopping) return;
     status = GestureMindStatus.stopping;
+    _generation++;
     notifyListeners();
     await _releaseResources();
     status = GestureMindStatus.idle;
@@ -312,8 +340,19 @@ class GestureMindController extends ChangeNotifier {
     _landmarker = null;
   }
 
+  void _onLifecycle(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      // Never keep a camera stream or MediaPipe task alive in the background.
+      // The user must explicitly start assistance again on return.
+      if (status == GestureMindStatus.running || status == GestureMindStatus.starting) {
+        unawaited(stop());
+      }
+    }
+  }
+
   @override
   void dispose() {
+    _lifecycleListener.dispose();
     unawaited(_releaseResources());
     super.dispose();
   }

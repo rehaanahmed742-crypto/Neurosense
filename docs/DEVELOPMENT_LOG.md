@@ -378,7 +378,39 @@ a file after its temp directory closed was corrected; GREEN = 4 tests OK.
 
 ### Limitations
 BioSense baseline is weak (0.42 accuracy) and experimental only; ESC-50 is
-CC BY-NC 3.0 (non-commercial); no microphone pipeline in the app yet; camera
-fixes compiled and passed widget tests but were not verified on a device.
+CC BY-NC 3.0 (non-commercial); camera fixes compiled and passed widget tests
+but were not verified on a device.
+
+---
+
+## 2026-11-26 — Fulfilling remaining limitations (audio pipeline, release APK)
+
+### TDD
+`test/unit/audio_features_test.dart` written against a synthetic WAV fixture
+exported by `scripts/export_audio_fixture.py`; Dart MFCC matches Python to
+1e-5. `test/unit/biosense_controller_test.dart` written with a fake
+`AudioCapture` and injected permission/path functions; two GREEN-stage
+failures fixed (path_provider unavailable in tests → injected temp path;
+long status text overflow → `Expanded`). GREEN = 33 Flutter tests total.
+
+### Changes
+- Python MFCC switched to a power-of-two FFT so Dart and Python match;
+  dataset regenerated and model retrained: **test accuracy 0.433735,
+  macro-F1 0.430034**; parity max diff 4.920e-09. Report numbers updated.
+- Added `record ^7.2.0`, `RECORD_AUDIO` permission, and the BioSense model
+  manifest as an app asset.
+- Added `AudioCapture` interface + `RecordAudioCapture`, `BioSenseController`
+  (permission, recording, feature extraction, on-device classification,
+  immediate deletion of the recording), and a functional BioSense screen.
+- Release APK built: `app-release.apk`, 113.0 MB, valid APK (unzip -t clean).
+- `flutter analyze`: 0 errors/0 warnings; `flutter test`: 33 passed.
+
+### Honest limitation
+`flutter_tts` 4.2.5 is already the latest published version and still applies
+the Kotlin Gradle Plugin, so Flutter's warning is upstream. Fixing it would
+require replacing the plugin; it is documented rather than hidden.
+
+### Disk
+Final free space 42 MB (below the 2 GB floor) — no further builds attempted.
 
 ---

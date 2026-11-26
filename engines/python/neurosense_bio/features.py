@@ -27,20 +27,20 @@ def _mel_to_hz(mel: float) -> float:
     return 700.0 * (10 ** (mel / 2595.0) - 1.0)
 
 
-def _mel_filterbank(rate: int, frame_size: int, n_mels: int) -> np.ndarray:
-    n_fft = 1 + frame_size // 2
+def _mel_filterbank(rate: int, n_fft: int, n_mels: int) -> np.ndarray:
+    n_freqs = 1 + n_fft // 2
     points = np.linspace(0.0, _hz_to_mel(rate / 2.0), n_mels + 2)
-    bins = [int(math.floor(_mel_to_hz(float(m)) * (frame_size + 1) / rate)) for m in points]
-    bank = np.zeros((n_mels, n_fft), dtype=np.float64)
+    bins = [int(math.floor(_mel_to_hz(float(m)) * n_fft / rate)) for m in points]
+    bank = np.zeros((n_mels, n_freqs), dtype=np.float64)
     for m in range(n_mels):
         # Low sample rates can collapse several mel bands onto one FFT bin;
         # clamp to adjacent bins so the filterbank stays well-formed.
-        left = min(bins[m], n_fft - 2)
-        center = min(max(bins[m + 1], left + 1), n_fft - 1)
-        right = min(max(bins[m + 2], center + 1), n_fft)
-        for k in range(max(0, left), min(n_fft, center)):
+        left = min(bins[m], n_freqs - 2)
+        center = min(max(bins[m + 1], left + 1), n_freqs - 1)
+        right = min(max(bins[m + 2], center + 1), n_freqs)
+        for k in range(max(0, left), min(n_freqs, center)):
             bank[m, k] = (k - left) / (center - left)
-        for k in range(max(0, center), min(n_fft, right)):
+        for k in range(max(0, center), min(n_freqs, right)):
             bank[m, k] = (right - k) / (right - center)
     return bank
 
@@ -62,9 +62,10 @@ def wav_bytes_to_features(data: bytes, n_mels: int = 40, n_mfcc: int = 14) -> li
     hop = max(1, int(rate * 0.010))
     if samples.size <= frame_size:
         raise ValueError("audio is too short for MFCC framing")
+    # Power-of-two FFT length so a plain Dart radix-2 FFT can match exactly.
+    n_fft = 1 << (frame_size - 1).bit_length()
 
-    bank = _mel_filterbank(rate, frame_size, n_mels)
-    n_fft = 1 + frame_size // 2
+    bank = _mel_filterbank(rate, n_fft, n_mels)
     window = np.hamming(frame_size)
     dct = np.array(
         [[math.cos(math.pi * j * (i + 0.5) / n_mels) for j in range(n_mels)] for i in range(n_mfcc)],
@@ -74,7 +75,7 @@ def wav_bytes_to_features(data: bytes, n_mels: int = 40, n_mfcc: int = 14) -> li
     cepstra: list[np.ndarray] = []
     for start in range(0, samples.size - frame_size, hop):
         frame = samples[start : start + frame_size] * window
-        spectrum = np.abs(np.fft.rfft(frame, n=frame_size)) ** 2
+        spectrum = np.abs(np.fft.rfft(frame, n=n_fft)) ** 2
         energy = np.log(np.maximum(spectrum @ bank.T, 1e-10))
         cepstra.append(dct @ energy)
     matrix = np.asarray(cepstra)

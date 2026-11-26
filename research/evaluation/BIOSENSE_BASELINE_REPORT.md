@@ -36,8 +36,8 @@ Exported model: `models/manifests/biosense-esc50-mlp-v1.json`.
 
 | Metric | Validation | Held-out test |
 |---|---|---|
-| Accuracy | not stored separately in summary | **0.421687** |
-| Macro-F1 | see JSON report | **0.428917** |
+| Accuracy | see JSON report | **0.433735** |
+| Macro-F1 | see JSON report | **0.430034** |
 
 Per-class test scores:
 
@@ -55,7 +55,11 @@ Per-class test scores:
 | sheep | 0.429 | 0.600 | 0.500 |
 
 Cross-language parity on the exported model:
-**Python / C++ / JS agree, max absolute difference 4.965e-09.**
+**Python / C++ / JS agree, max absolute difference 4.920e-09.**
+
+The trainer was re-run after changing the FFT length to a power of two so the
+Dart feature extractor can match it exactly; the numbers above are from that
+real re-run, not the earlier attempt.
 
 ## Honest limitations
 

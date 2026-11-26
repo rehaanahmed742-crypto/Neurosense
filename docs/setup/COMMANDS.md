@@ -29,6 +29,17 @@ python3 -m unittest discover -s tests/python -p 'test_training_*.py' -v
 the configured file is missing. Copy `research/experiments/template_config.json`
 and fill in a documented, licensed dataset before running a real experiment.
 
+## Flutter release build
+
+```bash
+flutter build apk --release
+```
+
+Output: `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk`.
+Note: `flutter_tts` 4.2.5 (latest) still applies the Kotlin Gradle Plugin;
+Flutter emits an upstream warning. This cannot be fixed without replacing the
+plugin, so it is documented rather than hidden.
+
 ## BioSense baseline (ESC-50 animal subset)
 
 ```bash

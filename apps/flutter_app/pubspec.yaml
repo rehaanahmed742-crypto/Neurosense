@@ -34,6 +34,7 @@ dependencies:
   flutter_tts: ^4.0.2
   vibration: ^3.0.0
   mediapipe_vision: ^0.4.0
+  record: ^7.2.0
 
   # Networking (optional backend)
   dio: ^5.4.3

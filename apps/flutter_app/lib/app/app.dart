@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/providers.dart';
 import '../core/accessibility/feedback.dart';
+import '../core/accessibility/voice_feedback.dart';
 import '../core/routing/app_router.dart';
 import '../core/theme/app_theme.dart';
 
@@ -16,6 +17,8 @@ class NeuroSenseApp extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final current = settings.value ?? const AccessibilitySettings();
     AppFeedback.enabled = current.hapticsEnabled;
+    AppVoice.enabled = current.voiceFeedbackEnabled;
+    AppVoice.setRate(current.speechRate);
 
     return MaterialApp.router(
       title: 'NeuroSense X',

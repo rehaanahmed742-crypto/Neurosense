@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/accessibility/feedback.dart';
+import '../../../core/accessibility/voice_feedback.dart';
 import '../data/conversation_message.dart';
 import '../data/conversation_store.dart';
 import '../data/speech_service.dart';
@@ -140,6 +141,7 @@ class SharedContextController extends ChangeNotifier {
     messages = List.unmodifiable(updated);
     await _store.save(messages);
     AppFeedback.selection();
+    AppVoice.announce('Message added');
     draft = '';
     notifyListeners();
   }

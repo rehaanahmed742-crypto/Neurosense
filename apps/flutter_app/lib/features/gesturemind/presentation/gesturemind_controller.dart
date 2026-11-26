@@ -8,6 +8,7 @@ import 'package:mediapipe_vision/mediapipe_vision.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/accessibility/feedback.dart';
+import '../../../core/accessibility/voice_feedback.dart';
 import '../../../core/inference/manifest_model.dart';
 import '../../../core/inference/mlp_engine.dart';
 import '../data/camera_frame_conversion.dart';
@@ -232,6 +233,10 @@ class GestureMindController extends ChangeNotifier {
       if (generation != _generation || status != GestureMindStatus.running) return;
       prediction = engine.classify(features, threshold: confidenceThreshold);
       AppFeedback.light();
+      final result = prediction!;
+      AppVoice.announce(
+        result.unknown ? 'Unknown gesture' : 'Gesture ${result.label}',
+      );
       _notifyThrottled();
     }).catchError((Object error) {
       if (generation != _generation) return;

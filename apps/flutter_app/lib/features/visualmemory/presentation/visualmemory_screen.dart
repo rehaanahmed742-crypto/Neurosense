@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_strings.dart';
-import '../../../../shared/widgets/app_shell.dart';
 import '../../../../shared/widgets/module_page.dart';
 
 class VisualMemoryScreen extends StatelessWidget {
@@ -9,18 +8,13 @@ class VisualMemoryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const AppShell(
-      selectedIndex: 5,
-      child: Scaffold(
-        body: ModulePage(
+    return ModulePage(
           title: AppStrings.visualMemory,
           description: 'Save observations you approve, then search them later by voice or text.',
           icon: Icons.psychology_outlined,
           status: 'Local-first storage with delete and clear controls',
           body: _Content(),
-        ),
-      ),
-    );
+        );
   }
 }
 

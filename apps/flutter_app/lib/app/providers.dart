@@ -1,5 +1,8 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/inference/manifest_model.dart';
 
 /// User-controlled accessibility preferences, stored locally only.
 class AccessibilitySettings {
@@ -29,6 +32,55 @@ class AccessibilitySettings {
     );
   }
 }
+
+/// Real model metadata read from the bundled manifests — never hardcoded.
+class ModelInfo {
+  const ModelInfo({
+    required this.name,
+    required this.version,
+    required this.inputSize,
+    required this.labels,
+    required this.accuracy,
+    required this.macroF1,
+    required this.datasetSource,
+  });
+
+  final String name;
+  final String version;
+  final int inputSize;
+  final int labels;
+  final double? accuracy;
+  final double? macroF1;
+  final String datasetSource;
+}
+
+final modelStatusProvider = FutureProvider<List<ModelInfo>>((ref) async {
+  const paths = [
+    'assets/models/hagridv2-singlehand-mlp-v1.json',
+    'assets/models/biosense-esc50-mlp-v1.json',
+  ];
+  final models = <ModelInfo>[];
+  for (final path in paths) {
+    try {
+      final manifest = parseManifestString(await rootBundle.loadString(path));
+      final metadata = manifest.metrics;
+      models.add(
+        ModelInfo(
+          name: manifest.name,
+          version: manifest.modelVersion,
+          inputSize: manifest.inputSize,
+          labels: manifest.labels.length,
+          accuracy: (metadata['accuracy'] as num?)?.toDouble(),
+          macroF1: (metadata['macro_f1'] as num?)?.toDouble(),
+          datasetSource: (metadata['source'] ?? 'Bundled model') as String,
+        ),
+      );
+    } catch (_) {
+      // A missing manifest is surfaced as an empty status, never fabricated.
+    }
+  }
+  return models;
+});
 
 final sharedPreferencesProvider =
     FutureProvider<SharedPreferences>((ref) => SharedPreferences.getInstance());

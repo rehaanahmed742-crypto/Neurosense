@@ -3,7 +3,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/routing/app_router.dart';
-import '../../../../shared/widgets/app_shell.dart';
 import '../../../../shared/widgets/module_page.dart';
 
 class MindPictureScreen extends StatelessWidget {
@@ -11,19 +10,14 @@ class MindPictureScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const AppShell(
-      selectedIndex: 2,
-      child: Scaffold(
-        body: ModulePage(
+    return ModulePage(
           title: AppStrings.mindPicture,
           description: 'Understand your surroundings through object detection, text reading '
               'and spoken descriptions.',
           icon: Icons.visibility_outlined,
           status: 'Descriptions only from objects the model actually observes',
           body: _Content(),
-        ),
-      ),
-    );
+        );
   }
 }
 

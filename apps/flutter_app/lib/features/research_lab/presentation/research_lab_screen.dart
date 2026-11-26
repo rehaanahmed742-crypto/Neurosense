@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_strings.dart';
-import '../../../../shared/widgets/app_shell.dart';
 import '../../../../shared/widgets/module_page.dart';
 
 class ResearchLabScreen extends StatelessWidget {
@@ -9,18 +8,13 @@ class ResearchLabScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const AppShell(
-      selectedIndex: 7,
-      child: Scaffold(
-        body: ModulePage(
+    return ModulePage(
           title: AppStrings.researchLab,
           description: 'Reproducible dataset preparation, training and evaluation workflows.',
           icon: Icons.science_outlined,
           status: 'No experiment has been run in this workspace',
           body: _Content(),
-        ),
-      ),
-    );
+        );
   }
 }
 

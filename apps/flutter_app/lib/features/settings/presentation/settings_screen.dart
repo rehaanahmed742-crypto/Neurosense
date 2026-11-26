@@ -4,7 +4,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../app/providers.dart';
 import '../../../../core/constants/app_strings.dart';
-import '../../../../shared/widgets/app_shell.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -12,15 +11,10 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
-    return AppShell(
-      selectedIndex: 8,
-      child: Scaffold(
-        body: settings.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => Center(child: Text('Could not load settings: $error')),
-          data: (current) => _SettingsView(current: current, ref: ref),
-        ),
-      ),
+    return settings.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (error, _) => Center(child: Text('Could not load settings: $error')),
+      data: (current) => _SettingsView(current: current, ref: ref),
     );
   }
 }

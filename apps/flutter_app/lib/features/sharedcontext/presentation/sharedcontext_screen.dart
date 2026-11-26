@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_strings.dart';
-import '../../../../shared/widgets/app_shell.dart';
 import '../../../../shared/widgets/module_page.dart';
 
 class SharedContextScreen extends StatelessWidget {
@@ -9,19 +8,14 @@ class SharedContextScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const AppShell(
-      selectedIndex: 3,
-      child: Scaffold(
-        body: ModulePage(
+    return ModulePage(
           title: AppStrings.sharedContext,
           description: 'A shared conversation bridge: speech in, text on screen, gesture or '
               'text reply, then speech out for the other person.',
           icon: Icons.forum_outlined,
           status: 'Conversation loop — no model loaded yet',
           body: _Content(),
-        ),
-      ),
-    );
+        );
   }
 }
 

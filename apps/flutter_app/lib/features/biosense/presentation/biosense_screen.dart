@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/app_strings.dart' show AppStrings;
-import '../../../../shared/widgets/app_shell.dart';
 import 'biosense_controller.dart';
 
 class BioSenseScreen extends ConsumerStatefulWidget {
@@ -38,10 +37,7 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
     final theme = Theme.of(context);
     final status = _controller.status;
 
-    return AppShell(
-      selectedIndex: 6,
-      child: Scaffold(
-        body: SingleChildScrollView(
+    return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 28, 24, 48),
           child: Center(
             child: ConstrainedBox(
@@ -113,8 +109,6 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
               ),
             ),
           ),
-        ),
-      ),
     );
   }
 

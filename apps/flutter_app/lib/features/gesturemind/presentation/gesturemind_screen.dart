@@ -8,7 +8,6 @@ import 'package:mediapipe_vision/mediapipe_vision.dart';
 
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/inference/mlp_engine.dart';
-import '../../../../shared/widgets/app_shell.dart';
 import 'gesturemind_controller.dart';
 import 'preview_transform.dart';
 
@@ -55,17 +54,12 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     final status = _controller.status;
     final camera = _controller.camera;
 
-    return AppShell(
-      selectedIndex: 1,
-      child: Scaffold(
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildHeader(theme, status),
-            Expanded(child: _buildContent(theme, status, camera)),
-          ],
-        ),
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildHeader(theme, status),
+        Expanded(child: _buildContent(theme, status, camera)),
+      ],
     );
   }
 

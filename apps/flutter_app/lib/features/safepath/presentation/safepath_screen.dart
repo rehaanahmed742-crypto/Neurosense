@@ -3,7 +3,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/routing/app_router.dart';
-import '../../../../shared/widgets/app_shell.dart';
 import '../../../../shared/widgets/module_page.dart';
 
 class SafePathScreen extends StatelessWidget {
@@ -11,19 +10,14 @@ class SafePathScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const AppShell(
-      selectedIndex: 4,
-      child: Scaffold(
-        body: ModulePage(
+    return ModulePage(
           title: AppStrings.safePath,
           description: 'Supplementary environmental awareness with optional audio and '
               'haptic alerts.',
           icon: Icons.explore_outlined,
           status: 'Supplementary only — never a guaranteed safe path',
           body: _Content(),
-        ),
-      ),
-    );
+        );
   }
 }
 

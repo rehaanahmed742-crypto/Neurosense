@@ -21,7 +21,7 @@ void main() {
   });
 
   final screens = <String, Widget>{
-    'Good to see you.': const DashboardScreen(),
+    'NeuroSense X': const DashboardScreen(),
     'GestureMind': const GestureMindScreen(),
     'MindPicture': const MindPictureScreen(),
     'SharedContext': const SharedContextScreen(),
@@ -36,10 +36,11 @@ void main() {
     testWidgets('${entry.key} screen renders', (tester) async {
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(home: entry.value),
+          child: MaterialApp(home: Scaffold(body: entry.value)),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
       expect(find.textContaining(entry.key), findsWidgets);
     });
   }

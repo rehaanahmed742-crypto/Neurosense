@@ -92,6 +92,10 @@ GoogleService-Info.plist
 models/weights/*
 !models/weights/.gitkeep
 models/manifests/generated/*
+
+# Google's MediaPipe Hand Landmarker binary — reproducible via
+# docs/setup/MEDIAPIPE_MODEL.md; never committed.
+apps/flutter_app/assets/mediapipe/
 datasets/raw/
 datasets/processed/
 datasets/recordings/

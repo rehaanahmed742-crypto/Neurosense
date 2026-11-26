@@ -1,0 +1,30 @@
+{
+  "experiment_id": "biosense-esc50-animal-mlp",
+  "dataset": {
+    "format": "jsonl",
+    "path": "datasets/processed/biosense_esc50.jsonl",
+    "source": "ESC-50 animal subset, official archive https://github.com/karoldvl/ESC-50/archive/master.zip ; licence CC BY-NC 3.0 (non-commercial research only); per-clip attributions in the archive LICENSE. 10 animal sound classes, 400 clips, 26 MFCC statistics per clip. source file id is used as signer_id to prevent leakage from the same original recording.",
+    "signer_column": "signer_id",
+    "label_column": "label",
+    "features_key": "landmarks"
+  },
+  "split": { "train": 0.6, "val": 0.2, "test": 0.2, "seed": 17 },
+  "preprocessing": { "normalization": "standard" },
+  "model": {
+    "hidden_units": [24, 12],
+    "activation": "relu",
+    "model_version": "biosense-esc50-mlp-v1"
+  },
+  "training": {
+    "epochs": 80,
+    "batch_size": 16,
+    "learning_rate": 0.001,
+    "optimizer": "adam",
+    "seed": 17,
+    "early_stopping_patience": 8
+  },
+  "output": {
+    "model_path": "models/manifests/biosense-esc50-mlp-v1.json",
+    "report_path": "research/evaluation/biosense-esc50-mlp-v1.json"
+  }
+}

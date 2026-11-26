@@ -30,7 +30,7 @@ dependencies:
   # Platform integrations (added to native projects in later phases)
   camera: ^0.12.2
   permission_handler: ^13.0.2
-  speech_to_text: ^6.6.0
+  speech_to_text: ^7.5.0
   flutter_tts: ^4.0.2
   vibration: ^3.0.0
   mediapipe_vision: ^0.4.0
@@ -56,3 +56,4 @@ flutter:
     - assets/images/
     - assets/icons/
     - assets/models/
+    - assets/mediapipe/

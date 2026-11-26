@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "com.neurosense.neurosense_x"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler_android compiles against SDK 37; keep in sync.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -19,7 +20,8 @@ android {
         applicationId = "com.neurosense.neurosense_x"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // mediapipe_vision requires Android SDK 28 or higher.
+        minSdk = 28
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)

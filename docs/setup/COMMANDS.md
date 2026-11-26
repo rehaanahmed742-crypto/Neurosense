@@ -29,6 +29,19 @@ python3 -m unittest discover -s tests/python -p 'test_training_*.py' -v
 the configured file is missing. Copy `research/experiments/template_config.json`
 and fill in a documented, licensed dataset before running a real experiment.
 
+## BioSense baseline (ESC-50 animal subset)
+
+```bash
+PYTHONPATH=engines/python python3 scripts/prepare_biosense.py --archive /path/ESC-50-master.zip
+PYTHONPATH=engines/python python3 -m neurosense_train.cli run \
+  --config research/experiments/biosense_esc50_baseline.json --root .
+python3 scripts/verify_exported_model.py models/manifests/biosense-esc50-mlp-v1.json
+python3 -m unittest discover -s tests/python -p 'test_bio_features.py' -v
+```
+
+ESC-50 is CC BY-NC 3.0 — non-commercial research only. No commercial-use
+clearance is claimed.
+
 ## C++ engine
 ```bash
 cmake -S engines/cpp -B engines/cpp/build -DCMAKE_BUILD_TYPE=Release

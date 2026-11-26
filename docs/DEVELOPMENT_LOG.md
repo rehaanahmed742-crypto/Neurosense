@@ -343,3 +343,42 @@ processed JSONL and raw ZIP are git-ignored, but the manifest and report are
 committed as reproducible artifacts.
 
 ---
+
+## 2026-11-26 — BioSense ESC-50 baseline + GestureMind camera fixes
+
+### TDD
+`tests/python/test_bio_features.py` written first; RED =
+`ModuleNotFoundError: neurosense_bio`; one GREEN failure from a collapsed mel
+filterbank at 8 kHz was fixed by clamping to adjacent bins; a test bug reading
+a file after its temp directory closed was corrected; GREEN = 4 tests OK.
+
+### Verification actually executed
+- ESC-50 ZIP: 616 MB, SHA-256 `805afc…7a79ce` recorded (no official checksum
+  published), ZIP CRC passed, 2,000 WAVs, `esc50.csv` 2,000 rows.
+- `prepare_biosense.py`: 400/400 animal clips converted to 26 MFCC statistics;
+  output 214 KB; `src_file` used as `signer_id`.
+- `validate`: 400 samples / 267 signers. `run`: 245/72/83 signer-disjoint
+  split (160/53/54 signers, zero overlap), **test accuracy 0.421687,
+  macro-F1 0.428917**; cat F1=0.0, rooster F1=0.923.
+- Parity on the real exported model: **max |diff| = 4.965e-09**.
+- Camera fixes: `flutter analyze` → 0 errors/0 warnings; `flutter test` →
+  28 tests OK; `flutter build apk --debug` → exit 0; APK 252 MB served over
+  WiFi at `http://192.168.1.2:8000/app-debug.apk` (HTTP 200 verified).
+- Disk: 409 MB → cleaned approved Gradle caches → 5.1 GB → dataset+APK →
+  4.5 GB (later 409 MB after rebuild); never deleted protected files.
+
+### Files created
+`engines/python/neurosense_bio/{__init__,features}.py`,
+`tests/python/test_bio_features.py`, `scripts/prepare_biosense.py`,
+`research/experiments/biosense_esc50_baseline.json`,
+`research/evaluation/{biosense-esc50-mlp-v1.json,BIOSENSE_BASELINE_REPORT.md}`,
+`models/manifests/biosense-esc50-mlp-v1.json`,
+`datasets/documentation/BIOSENSE_DATASET_PLAN.md`,
+`docs/setup/MEDIAPIPE_MODEL.md`, GestureMind Dart camera files.
+
+### Limitations
+BioSense baseline is weak (0.42 accuracy) and experimental only; ESC-50 is
+CC BY-NC 3.0 (non-commercial); no microphone pipeline in the app yet; camera
+fixes compiled and passed widget tests but were not verified on a device.
+
+---

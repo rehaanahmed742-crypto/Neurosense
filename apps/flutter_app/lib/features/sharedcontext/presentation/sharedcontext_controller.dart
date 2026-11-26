@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../../core/accessibility/feedback.dart';
 import '../data/conversation_message.dart';
 import '../data/conversation_store.dart';
 import '../data/speech_service.dart';
@@ -138,6 +139,7 @@ class SharedContextController extends ChangeNotifier {
     final updated = List<ConversationMessage>.from(messages)..add(message);
     messages = List.unmodifiable(updated);
     await _store.save(messages);
+    AppFeedback.selection();
     draft = '';
     notifyListeners();
   }

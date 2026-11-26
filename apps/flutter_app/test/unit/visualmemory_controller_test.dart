@@ -1,9 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:neurosense_x/core/accessibility/feedback.dart';
+
 import 'package:neurosense_x/features/visualmemory/data/observation_store.dart';
 import 'package:neurosense_x/features/visualmemory/presentation/visualmemory_controller.dart';
 
 void main() {
+  setUp(() => AppFeedback.enabled = false);
   test('observations are stored, searched, deleted and cleared', () async {
     final store = InMemoryObservationStore();
     final controller = VisualMemoryController(store: store);

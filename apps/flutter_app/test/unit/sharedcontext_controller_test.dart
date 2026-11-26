@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:neurosense_x/core/accessibility/feedback.dart';
+
 import 'package:neurosense_x/features/sharedcontext/data/conversation_store.dart';
 import 'package:neurosense_x/features/sharedcontext/data/speech_service.dart';
 import 'package:neurosense_x/features/sharedcontext/presentation/sharedcontext_controller.dart';
@@ -76,6 +78,7 @@ SharedContextController build(FakeRecognizer recognizer, FakeSynthesizer speaker
     );
 
 void main() {
+  setUp(() => AppFeedback.enabled = false);
   test('speech transcript updates the editable draft', () async {
     final recognizer = FakeRecognizer();
     final controller = build(recognizer, FakeSynthesizer(), InMemoryConversationStore(), () async => true);

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../../core/accessibility/feedback.dart';
 import '../../../core/inference/manifest_model.dart';
 import '../../../core/inference/mlp_engine.dart';
 import '../data/audio_capture.dart';
@@ -113,6 +114,7 @@ class BioSenseController extends ChangeNotifier {
       final engine = await _engineCache!;
       prediction = engine.classify(features, threshold: 0.5);
       status = BioSenseStatus.result;
+      AppFeedback.medium();
       notifyListeners();
     } catch (error) {
       status = BioSenseStatus.error;

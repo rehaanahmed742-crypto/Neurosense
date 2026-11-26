@@ -11,24 +11,32 @@ class AccessibilitySettings {
     this.highContrast = false,
     this.fontScale = 1.0,
     this.speechRate = 1.0,
+    this.hapticsEnabled = true,
+    this.voiceFeedbackEnabled = false,
   });
 
   final bool darkMode;
   final bool highContrast;
   final double fontScale;
   final double speechRate;
+  final bool hapticsEnabled;
+  final bool voiceFeedbackEnabled;
 
   AccessibilitySettings copyWith({
     bool? darkMode,
     bool? highContrast,
     double? fontScale,
     double? speechRate,
+    bool? hapticsEnabled,
+    bool? voiceFeedbackEnabled,
   }) {
     return AccessibilitySettings(
       darkMode: darkMode ?? this.darkMode,
       highContrast: highContrast ?? this.highContrast,
       fontScale: fontScale ?? this.fontScale,
       speechRate: speechRate ?? this.speechRate,
+      hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
+      voiceFeedbackEnabled: voiceFeedbackEnabled ?? this.voiceFeedbackEnabled,
     );
   }
 }
@@ -97,6 +105,8 @@ class SettingsNotifier extends AsyncNotifier<AccessibilitySettings> {
       highContrast: prefs.getBool('high_contrast') ?? false,
       fontScale: prefs.getDouble('font_scale') ?? 1.0,
       speechRate: prefs.getDouble('speech_rate') ?? 1.0,
+      hapticsEnabled: prefs.getBool('haptics_enabled') ?? true,
+      voiceFeedbackEnabled: prefs.getBool('voice_feedback_enabled') ?? false,
     );
   }
 
@@ -107,5 +117,7 @@ class SettingsNotifier extends AsyncNotifier<AccessibilitySettings> {
     await prefs.setBool('high_contrast', next.highContrast);
     await prefs.setDouble('font_scale', next.fontScale);
     await prefs.setDouble('speech_rate', next.speechRate);
+    await prefs.setBool('haptics_enabled', next.hapticsEnabled);
+    await prefs.setBool('voice_feedback_enabled', next.voiceFeedbackEnabled);
   }
 }

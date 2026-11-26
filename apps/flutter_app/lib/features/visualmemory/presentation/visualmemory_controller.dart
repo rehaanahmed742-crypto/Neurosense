@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../core/accessibility/feedback.dart';
 import '../data/observation.dart';
 import '../data/observation_store.dart';
 
@@ -54,6 +55,7 @@ class VisualMemoryController extends ChangeNotifier {
     final updated = List<Observation>.from(_all)..add(observation);
     _all = List.unmodifiable(updated);
     await _store.save(_all);
+    AppFeedback.selection();
     notifyListeners();
   }
 

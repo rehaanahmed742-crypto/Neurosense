@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../app/providers.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../../../shared/widgets/accessible_controls.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -53,6 +54,8 @@ class _SettingsView extends StatelessWidget {
       prefs.remove('high_contrast'),
       prefs.remove('font_scale'),
       prefs.remove('speech_rate'),
+      prefs.remove('haptics_enabled'),
+      prefs.remove('voice_feedback_enabled'),
     ]);
     ref.invalidate(settingsProvider);
   }
@@ -118,6 +121,25 @@ class _SettingsView extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               Card(
+                child: Column(
+                  children: [
+                    AccessibleToggle(
+                      title: 'Haptic feedback',
+                      subtitle: 'A short vibration on important actions.',
+                      value: current.hapticsEnabled,
+                      onChanged: (value) => _update(current.copyWith(hapticsEnabled: value)),
+                    ),
+                    AccessibleToggle(
+                      title: 'Spoken feedback',
+                      subtitle: 'Announce key results aloud when supported.',
+                      value: current.voiceFeedbackEnabled,
+                      onChanged: (value) => _update(current.copyWith(voiceFeedbackEnabled: value)),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              Card(
                 child: Padding(
                   padding: const EdgeInsets.all(20),
                   child: Column(
@@ -137,8 +159,28 @@ class _SettingsView extends StatelessWidget {
                   ),
                 ),
               ),
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('About & safety', style: Theme.of(context).textTheme.titleLarge),
+                      const SizedBox(height: 8),
+                      Text(AppStrings.disclaimer, style: Theme.of(context).textTheme.bodySmall),
+                      const SizedBox(height: 8),
+                      Text(
+                        'GestureMind uses a HaGRIDv2 model for 11 generic single-hand '
+                        'gestures — not ISL. BioSense uses ESC-50 animal sounds under '
+                        'CC BY-NC 3.0. Both run offline from bundled manifests.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               const SizedBox(height: 20),
-              Text(AppStrings.disclaimer, style: Theme.of(context).textTheme.bodySmall),
             ],
           ),
         ),

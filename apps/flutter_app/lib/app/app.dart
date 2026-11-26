@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/providers.dart';
+import '../core/accessibility/feedback.dart';
 import '../core/routing/app_router.dart';
 import '../core/theme/app_theme.dart';
 
@@ -14,6 +15,7 @@ class NeuroSenseApp extends ConsumerWidget {
     final router = ref.watch(routerProvider);
     final settings = ref.watch(settingsProvider);
     final current = settings.value ?? const AccessibilitySettings();
+    AppFeedback.enabled = current.hapticsEnabled;
 
     return MaterialApp.router(
       title: 'NeuroSense X',

@@ -7,6 +7,7 @@ import '../app/providers.dart';
 import '../core/accessibility/feedback.dart';
 import '../core/accessibility/voice_feedback.dart';
 import '../core/routing/app_router.dart';
+import '../core/sensors/background_shake_service.dart';
 import '../core/sensors/shake_detector.dart';
 import '../core/theme/app_theme.dart';
 
@@ -19,12 +20,14 @@ class NeuroSenseApp extends ConsumerStatefulWidget {
 
 class _NeuroSenseAppState extends ConsumerState<NeuroSenseApp> {
   late final ShakeDetector _shakeDetector;
+  final BackgroundShakeService _backgroundShake = BackgroundShakeService();
 
   @override
   void initState() {
     super.initState();
     _shakeDetector = ShakeDetector(accelerometerEvents);
     _shakeDetector.start(_onShake);
+    _backgroundShake.onShake(_onShake);
   }
 
   @override

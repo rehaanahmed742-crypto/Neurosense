@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../app/providers.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../../../core/sensors/background_shake_service.dart';
 import '../../../../shared/widgets/accessible_controls.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -56,6 +58,7 @@ class _SettingsView extends StatelessWidget {
       prefs.remove('speech_rate'),
       prefs.remove('haptics_enabled'),
       prefs.remove('voice_feedback_enabled'),
+      prefs.remove('background_shake_enabled'),
     ]);
     ref.invalidate(settingsProvider);
   }
@@ -134,6 +137,21 @@ class _SettingsView extends StatelessWidget {
                       subtitle: 'Announce key results aloud when supported.',
                       value: current.voiceFeedbackEnabled,
                       onChanged: (value) => _update(current.copyWith(voiceFeedbackEnabled: value)),
+                    ),
+                    AccessibleToggle(
+                      title: 'Background shake to open',
+                      subtitle: 'Shake the phone to open GestureMind, even from the lock screen.',
+                      value: current.backgroundShakeEnabled,
+                      onChanged: (value) async {
+                        if (value) {
+                          final status = await Permission.notification.request();
+                          if (!status.isGranted) return;
+                          await BackgroundShakeService().start();
+                        } else {
+                          await BackgroundShakeService().stop();
+                        }
+                        await _update(current.copyWith(backgroundShakeEnabled: value));
+                      },
                     ),
                   ],
                 ),

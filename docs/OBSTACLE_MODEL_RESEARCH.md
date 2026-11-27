@@ -15,6 +15,10 @@ Goal: for blind users, vibrate when an object is nearby. **Not implemented.**
    Detector / EfficientDet-Lite0, Apache-2.0 model). Detects what is in frame,
    but **not distance**. Can support "object detected left/right/front"
    descriptions with a confidence score, not proximity alerts.
+   Official pinned asset (from `mediapipe_task_vision/lib/models.dart`):
+   `https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float32/1/efficientdet_lite0.tflite`
+   SHA-256 `40338edf5ec70d43e318b0a716a84d4564cd180275bf64e605e6c43796dbf58`.
+   Not downloaded yet.
 2. **Monocular depth model** (e.g. a licensed depth-estimation TFLite model).
    Needed for genuine proximity/distance estimates. Size and licence must be
    reviewed; inference cost on phone hardware must be measured.

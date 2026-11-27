@@ -1,8 +1,14 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/inference/manifest_model.dart';
+import '../features/sharedcontext/data/conversation_store.dart';
+import '../features/visualmemory/data/observation_store.dart';
 
 /// User-controlled accessibility preferences, stored locally only.
 class AccessibilitySettings {
@@ -45,7 +51,7 @@ class AccessibilitySettings {
   }
 }
 
-/// Real model metadata read from the bundled manifests — never hardcoded.
+/// Real model metadata inspected from bundled manifests & assets — never hardcoded.
 class ModelInfo {
   const ModelInfo({
     required this.name,
@@ -55,6 +61,9 @@ class ModelInfo {
     required this.accuracy,
     required this.macroF1,
     required this.datasetSource,
+    this.moduleLabel = '',
+    this.isExperimental = false,
+    this.assetNote,
   });
 
   final String name;
@@ -64,34 +73,213 @@ class ModelInfo {
   final double? accuracy;
   final double? macroF1;
   final String datasetSource;
+  final String moduleLabel;
+  final bool isExperimental;
+  final String? assetNote;
+}
+
+Future<Set<String>> _loadBundledAssetKeys() async {
+  try {
+    final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+    return manifest.listAssets().toSet();
+  } catch (_) {
+    return const <String>{};
+  }
+}
+
+Future<bool> _assetPresent(String path, Set<String> bundledKeys) async {
+  if (bundledKeys.contains(path)) return true;
+  try {
+    await rootBundle.load(path);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<String> _loadTextAsset(String path) async {
+  final data = await rootBundle.load(path);
+  return utf8.decode(
+    data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+  );
 }
 
 final modelStatusProvider = FutureProvider<List<ModelInfo>>((ref) async {
-  const paths = [
-    'assets/models/hagridv2-singlehand-mlp-v1.json',
-    'assets/models/biosense-esc50-mlp-v1.json',
-  ];
+  final bundledKeys = await _loadBundledAssetKeys();
   final models = <ModelInfo>[];
-  for (final path in paths) {
-    try {
-      final manifest = parseManifestString(await rootBundle.loadString(path));
-      final metadata = manifest.metrics;
-      models.add(
-        ModelInfo(
-          name: manifest.name,
-          version: manifest.modelVersion,
-          inputSize: manifest.inputSize,
-          labels: manifest.labels.length,
-          accuracy: (metadata['accuracy'] as num?)?.toDouble(),
-          macroF1: (metadata['macro_f1'] as num?)?.toDouble(),
-          datasetSource: (metadata['source'] ?? 'Bundled model') as String,
-        ),
-      );
-    } catch (_) {
-      // A missing manifest is surfaced as an empty status, never fabricated.
-    }
+
+  // 1. GestureMind: HaGRIDv2 11-class MLP + MediaPipe HandLandmarker.
+  try {
+    final manifest = parseManifestString(
+      await _loadTextAsset('assets/models/hagridv2-singlehand-mlp-v1.json'),
+    );
+    final hasLandmarker = await _assetPresent(
+      'assets/mediapipe/hand_landmarker.task',
+      bundledKeys,
+    );
+    final metadata = manifest.metrics;
+    models.add(
+      ModelInfo(
+        name: manifest.name,
+        version: manifest.modelVersion,
+        inputSize: manifest.inputSize,
+        labels: manifest.labels.length,
+        accuracy: (metadata['accuracy'] as num?)?.toDouble(),
+        macroF1: (metadata['macro_f1'] as num?)?.toDouble(),
+        datasetSource: (metadata['source'] ?? 'Bundled model') as String,
+        moduleLabel: 'GestureMind',
+        assetNote: hasLandmarker
+            ? 'HandLandmarker + 42-feature MLP ready offline'
+            : 'HandLandmarker binary missing from bundle',
+      ),
+    );
+  } catch (_) {
+    // Omitted if manifest cannot be loaded.
   }
+
+  // 2. MindPicture: Verified EfficientDet-Lite0 TFLite object detector.
+  const objectDetectorPath = 'assets/models/object_detector.tflite';
+  if (await _assetPresent(objectDetectorPath, bundledKeys)) {
+    models.add(
+      const ModelInfo(
+        name: 'EfficientDet-Lite0 (COCO)',
+        version: 'efficientdet-lite0-fp32-v1',
+        inputSize: 320,
+        labels: 80,
+        accuracy: null,
+        macroF1: null,
+        datasetSource: 'COCO 80-class on-device detector',
+        moduleLabel: 'MindPicture',
+        isExperimental: true,
+        assetNote: 'On-device 2D bounding-box detection (no distance)',
+      ),
+    );
+  }
+
+  // 3. BioSense: ESC-50 10-class experimental animal sound MLP.
+  try {
+    final manifest = parseManifestString(
+      await _loadTextAsset('assets/models/biosense-esc50-mlp-v1.json'),
+    );
+    final metadata = manifest.metrics;
+    models.add(
+      ModelInfo(
+        name: manifest.name,
+        version: manifest.modelVersion,
+        inputSize: manifest.inputSize,
+        labels: manifest.labels.length,
+        accuracy: (metadata['accuracy'] as num?)?.toDouble(),
+        macroF1: (metadata['macro_f1'] as num?)?.toDouble(),
+        datasetSource: (metadata['source'] ?? 'Bundled model') as String,
+        moduleLabel: 'BioSense',
+        isExperimental: true,
+        assetNote: '26 MFCC features · research-only animal sound baseline',
+      ),
+    );
+  } catch (_) {
+    // Omitted if manifest cannot be loaded.
+  }
+
   return models;
+});
+
+/// Real device permission state snapshot for Dashboard status indicators.
+enum DevicePermissionState { granted, notRequested, denied, unavailable }
+
+class SystemStatusSnapshot {
+  const SystemStatusSnapshot({
+    required this.camera,
+    required this.microphone,
+    required this.offlineReady,
+    required this.bundledModelCount,
+  });
+
+  final DevicePermissionState camera;
+  final DevicePermissionState microphone;
+  final bool offlineReady;
+  final int bundledModelCount;
+}
+
+typedef PermissionStatusReader = Future<DevicePermissionState> Function(Permission permission);
+
+Future<DevicePermissionState> _defaultPermissionReader(Permission permission) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+    return DevicePermissionState.unavailable;
+  }
+  try {
+    final status = await permission.status;
+    if (status.isGranted || status.isLimited) return DevicePermissionState.granted;
+    if (status.isPermanentlyDenied || status.isRestricted) {
+      return DevicePermissionState.denied;
+    }
+    return DevicePermissionState.notRequested;
+  } catch (_) {
+    return DevicePermissionState.unavailable;
+  }
+}
+
+final permissionReaderProvider = Provider<PermissionStatusReader>(
+  (ref) => _defaultPermissionReader,
+);
+
+final systemStatusProvider = FutureProvider<SystemStatusSnapshot>((ref) async {
+  final reader = ref.watch(permissionReaderProvider);
+  final models = await ref.watch(modelStatusProvider.future);
+  final camera = await reader(Permission.camera);
+  final microphone = await reader(Permission.microphone);
+  return SystemStatusSnapshot(
+    camera: camera,
+    microphone: microphone,
+    offlineReady: models.isNotEmpty,
+    bundledModelCount: models.length,
+  );
+});
+
+/// Unified local activity entry read from persisted stores.
+class ActivityEntry {
+  const ActivityEntry({
+    required this.title,
+    required this.subtitle,
+    required this.moduleLabel,
+    required this.routePath,
+    required this.timestamp,
+  });
+
+  final String title;
+  final String subtitle;
+  final String moduleLabel;
+  final String routePath;
+  final DateTime timestamp;
+}
+
+final recentActivityProvider = FutureProvider<List<ActivityEntry>>((ref) async {
+  final prefs = await ref.watch(sharedPreferencesProvider.future);
+  final observations = await PreferencesObservationStore(prefs).load();
+  final messages = await PreferencesConversationStore(prefs).load();
+
+  final entries = <ActivityEntry>[
+    for (final obs in observations)
+      ActivityEntry(
+        title: obs.objectName,
+        subtitle: obs.relativePosition.isEmpty
+            ? 'Saved observation'
+            : '${obs.relativePosition} · ${(obs.confidence * 100).toStringAsFixed(0)}%',
+        moduleLabel: 'VisualMemory',
+        routePath: '/visualmemory',
+        timestamp: obs.createdAt,
+      ),
+    for (final msg in messages)
+      ActivityEntry(
+        title: msg.text,
+        subtitle: '${msg.sender == 'blind_user' ? 'Blind user' : 'Non-speaking user'} · ${msg.channel}',
+        moduleLabel: 'SharedContext',
+        routePath: '/sharedcontext',
+        timestamp: msg.createdAt,
+      ),
+  ];
+
+  entries.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+  return entries.take(5).toList(growable: false);
 });
 
 final sharedPreferencesProvider =

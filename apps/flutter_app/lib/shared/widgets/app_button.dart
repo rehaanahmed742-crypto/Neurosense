@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_tokens.dart';
 
-/// Primary action — one per screen, named for what it does.
+/// Primary action — one primary CTA per card/panel, sized cleanly for Row/Wrap/Column.
 class PrimaryAction extends StatelessWidget {
   const PrimaryAction({
     super.key,
@@ -19,11 +19,16 @@ class PrimaryAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final child = FilledButton.icon(
-      onPressed: onPressed,
-      icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 20),
-      label: Text(label),
-    );
+    final child = icon == null
+        ? FilledButton(
+            onPressed: onPressed,
+            child: Text(label),
+          )
+        : FilledButton.icon(
+            onPressed: onPressed,
+            icon: Icon(icon, size: 20),
+            label: Text(label),
+          );
     return Semantics(
       button: true,
       enabled: onPressed != null,
@@ -49,11 +54,16 @@ class SecondaryAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final child = OutlinedButton.icon(
-      onPressed: onPressed,
-      icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 20),
-      label: Text(label),
-    );
+    final child = icon == null
+        ? OutlinedButton(
+            onPressed: onPressed,
+            child: Text(label),
+          )
+        : OutlinedButton.icon(
+            onPressed: onPressed,
+            icon: Icon(icon, size: 20),
+            label: Text(label),
+          );
     return Semantics(
       button: true,
       enabled: onPressed != null,
@@ -63,7 +73,7 @@ class SecondaryAction extends StatelessWidget {
   }
 }
 
-/// Icon-only control with a mandatory accessible label and 48px target.
+/// Icon-only control with a mandatory accessible label and >=48px touch target.
 class IconAction extends StatelessWidget {
   const IconAction({
     super.key,
@@ -71,15 +81,18 @@ class IconAction extends StatelessWidget {
     required this.label,
     this.onPressed,
     this.color,
+    this.backgroundColor,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
   final Color? color;
+  final Color? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Semantics(
       button: true,
       enabled: onPressed != null,
@@ -87,11 +100,15 @@ class IconAction extends StatelessWidget {
       child: SizedBox(
         width: AppTokens.minTouchTarget,
         height: AppTokens.minTouchTarget,
-        child: IconButton(
-          onPressed: onPressed,
-          tooltip: label,
-          color: color ?? Theme.of(context).colorScheme.onSurface,
-          icon: Icon(icon, size: 22),
+        child: Material(
+          color: backgroundColor ?? Colors.transparent,
+          borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+          child: IconButton(
+            onPressed: onPressed,
+            tooltip: label,
+            color: color ?? theme.colorScheme.onSurface,
+            icon: Icon(icon, size: 22),
+          ),
         ),
       ),
     );

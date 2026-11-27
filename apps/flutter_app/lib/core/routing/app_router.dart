@@ -11,8 +11,10 @@ import '../../features/safepath/presentation/safepath_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/sharedcontext/presentation/sharedcontext_screen.dart';
 import '../../features/visualmemory/presentation/visualmemory_screen.dart';
-
+import '../../shared/widgets/app_button.dart';
 import '../../shared/widgets/app_shell.dart';
+import '../../shared/widgets/state_view.dart';
+import '../theme/app_tokens.dart';
 
 abstract final class AppRoutes {
   static const dashboard = '/';
@@ -26,6 +28,29 @@ abstract final class AppRoutes {
   static const settings = '/settings';
 }
 
+/// Smooth opaque transition anchored on the theme ground so route switches
+/// never flash an empty white window.
+CustomTransitionPage<void> _shellPage(GoRouterState state, Widget child) {
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    transitionDuration: AppTokens.motionFast,
+    reverseTransitionDuration: AppTokens.motionFast,
+    child: Builder(
+      builder: (context) => ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: child,
+      ),
+    ),
+    transitionsBuilder: (context, animation, secondaryAnimation, page) {
+      final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+      return FadeTransition(
+        opacity: Tween<double>(begin: 0.88, end: 1.0).animate(curved),
+        child: page,
+      );
+    },
+  );
+}
+
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: AppRoutes.dashboard,
@@ -35,30 +60,69 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state, child) {
           final path = state.uri.path;
           return AppShell(
-            child: child,
             selectedIndex: AppNavigation.selectedIndex(path),
             currentPath: path,
+            child: child,
           );
         },
         routes: [
-          GoRoute(path: AppRoutes.dashboard, builder: (_, __) => const DashboardScreen()),
-          GoRoute(path: AppRoutes.gestureMind, builder: (_, __) => const GestureMindScreen()),
-          GoRoute(path: AppRoutes.mindPicture, builder: (_, __) => const MindPictureScreen()),
-          GoRoute(path: AppRoutes.sharedContext, builder: (_, __) => const SharedContextScreen()),
-          GoRoute(path: AppRoutes.safePath, builder: (_, __) => const SafePathScreen()),
-          GoRoute(path: AppRoutes.visualMemory, builder: (_, __) => const VisualMemoryScreen()),
-          GoRoute(path: AppRoutes.bioSense, builder: (_, __) => const BioSenseScreen()),
-          GoRoute(path: AppRoutes.researchLab, builder: (_, __) => const ResearchLabScreen()),
-          GoRoute(path: AppRoutes.settings, builder: (_, __) => const SettingsScreen()),
+          GoRoute(
+            path: AppRoutes.dashboard,
+            pageBuilder: (_, state) => _shellPage(state, const DashboardScreen()),
+          ),
+          GoRoute(
+            path: AppRoutes.gestureMind,
+            pageBuilder: (_, state) => _shellPage(state, const GestureMindScreen()),
+          ),
+          GoRoute(
+            path: AppRoutes.mindPicture,
+            pageBuilder: (_, state) => _shellPage(state, const MindPictureScreen()),
+          ),
+          GoRoute(
+            path: AppRoutes.sharedContext,
+            pageBuilder: (_, state) => _shellPage(state, const SharedContextScreen()),
+          ),
+          GoRoute(
+            path: AppRoutes.safePath,
+            pageBuilder: (_, state) => _shellPage(state, const SafePathScreen()),
+          ),
+          GoRoute(
+            path: AppRoutes.visualMemory,
+            pageBuilder: (_, state) => _shellPage(state, const VisualMemoryScreen()),
+          ),
+          GoRoute(
+            path: AppRoutes.bioSense,
+            pageBuilder: (_, state) => _shellPage(state, const BioSenseScreen()),
+          ),
+          GoRoute(
+            path: AppRoutes.researchLab,
+            pageBuilder: (_, state) => _shellPage(state, const ResearchLabScreen()),
+          ),
+          GoRoute(
+            path: AppRoutes.settings,
+            pageBuilder: (_, state) => _shellPage(state, const SettingsScreen()),
+          ),
         ],
       ),
     ],
     errorBuilder: (context, state) => Scaffold(
-      appBar: AppBar(title: const Text('Page not found')),
-      body: Center(
-        child: FilledButton(
-          onPressed: () => context.go(AppRoutes.dashboard),
-          child: const Text('Back to dashboard'),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(AppTokens.spaceXL),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              ErrorState(
+                message: 'The requested destination (${state.uri}) could not be opened.',
+              ),
+              const SizedBox(height: AppTokens.spaceL),
+              PrimaryAction(
+                label: 'Back to dashboard',
+                icon: Icons.home_outlined,
+                onPressed: () => context.go(AppRoutes.dashboard),
+              ),
+            ],
+          ),
         ),
       ),
     ),

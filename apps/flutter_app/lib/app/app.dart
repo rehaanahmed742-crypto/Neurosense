@@ -25,7 +25,7 @@ class _NeuroSenseAppState extends ConsumerState<NeuroSenseApp> {
   @override
   void initState() {
     super.initState();
-    _shakeDetector = ShakeDetector(accelerometerEvents);
+    _shakeDetector = ShakeDetector.userAccelerometer(userAccelerometerEventStream());
     _shakeDetector.start(_onShake);
     _backgroundShake.onShake(_onShake);
   }
@@ -57,7 +57,7 @@ class _NeuroSenseAppState extends ConsumerState<NeuroSenseApp> {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.buildTheme(
         dark: current.darkMode,
-        scale: current.fontScale,
+        scale: 1.0,
         highContrast: current.highContrast,
       ),
       routerConfig: router,

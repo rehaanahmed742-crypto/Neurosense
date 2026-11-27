@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_tokens.dart';
 
-/// Central theme built from [AppTokens]. The public API is unchanged so the
-/// existing app bootstrap does not need to know about the redesign.
+/// Central theme built from [AppTokens].
 abstract final class AppTheme {
   static ThemeData buildTheme({
     required bool dark,
@@ -12,57 +11,75 @@ abstract final class AppTheme {
   }) {
     final tokens = AppTokens.of(dark: dark, highContrast: highContrast);
     final text = AppTypography.build(scale);
-    final colorScheme = ColorScheme.dark(
-      primary: tokens.accent,
-      onPrimary: tokens.background,
-      secondary: tokens.accentAlt,
-      onSecondary: tokens.background,
-      surface: tokens.surface,
-      onSurface: tokens.ink,
-      error: tokens.negative,
-      onError: tokens.background,
-      outline: tokens.divider,
-      surfaceTint: tokens.surface,
-      inverseSurface: tokens.raised,
-      onInverseSurface: tokens.ink,
-    );
-    final lightScheme = ColorScheme.light(
-      primary: tokens.accent,
-      onPrimary: Colors.white,
-      secondary: tokens.accentAlt,
-      onSecondary: Colors.white,
-      surface: tokens.surface,
-      onSurface: tokens.ink,
-      error: tokens.negative,
-      onError: Colors.white,
-      outline: tokens.divider,
-      surfaceTint: tokens.surface,
-      inverseSurface: tokens.raised,
-      onInverseSurface: tokens.ink,
-    );
+    final colorScheme = dark
+        ? ColorScheme.dark(
+            primary: tokens.accent,
+            onPrimary: tokens.background,
+            secondary: tokens.accentAlt,
+            onSecondary: tokens.background,
+            surface: tokens.surface,
+            onSurface: tokens.ink,
+            onSurfaceVariant: tokens.muted,
+            error: tokens.negative,
+            onError: tokens.background,
+            outline: tokens.divider,
+            outlineVariant: tokens.divider,
+            surfaceTint: Colors.transparent,
+            inverseSurface: tokens.raised,
+            onInverseSurface: tokens.ink,
+          )
+        : ColorScheme.light(
+            primary: tokens.accent,
+            onPrimary: Colors.white,
+            secondary: tokens.accentAlt,
+            onSecondary: Colors.white,
+            surface: tokens.surface,
+            onSurface: tokens.ink,
+            onSurfaceVariant: tokens.muted,
+            error: tokens.negative,
+            onError: Colors.white,
+            outline: tokens.divider,
+            outlineVariant: tokens.divider,
+            surfaceTint: Colors.transparent,
+            inverseSurface: tokens.raised,
+            onInverseSurface: tokens.ink,
+          );
 
     final buttonShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AppTokens.radiusControl),
     );
 
+    // Bounded minimum width prevents infinite-width layout crashes when buttons
+    // are placed directly inside unbounded Row or Wrap widgets.
+    const buttonMinSize = Size(AppTokens.minTouchTarget, AppTokens.primaryButtonHeight);
+    const compactMinSize = Size(AppTokens.minTouchTarget, AppTokens.minTouchTarget);
+
     return ThemeData(
       useMaterial3: true,
-      colorScheme: dark ? colorScheme : lightScheme,
+      brightness: dark ? Brightness.dark : Brightness.light,
+      colorScheme: colorScheme,
       scaffoldBackgroundColor: tokens.background,
-      textTheme: text,
+      textTheme: text.apply(
+        bodyColor: tokens.ink,
+        displayColor: tokens.ink,
+      ),
       cardTheme: CardThemeData(
         color: tokens.surface,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+          side: BorderSide(
+            color: tokens.divider,
+            width: highContrast ? 1.5 : 1.0,
+          ),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: tokens.accent,
           foregroundColor: dark ? tokens.background : Colors.white,
-          minimumSize: Size.fromHeight(AppTokens.primaryButtonHeight),
+          minimumSize: buttonMinSize,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           shape: buttonShape,
           textStyle: text.labelLarge,
@@ -72,7 +89,7 @@ abstract final class AppTheme {
         style: ElevatedButton.styleFrom(
           backgroundColor: tokens.accent,
           foregroundColor: dark ? tokens.background : Colors.white,
-          minimumSize: Size.fromHeight(AppTokens.primaryButtonHeight),
+          minimumSize: buttonMinSize,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           shape: buttonShape,
           textStyle: text.labelLarge,
@@ -81,9 +98,9 @@ abstract final class AppTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: tokens.ink,
-          minimumSize: Size.fromHeight(AppTokens.primaryButtonHeight),
+          minimumSize: buttonMinSize,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          side: BorderSide(color: tokens.divider),
+          side: BorderSide(color: tokens.divider, width: highContrast ? 1.5 : 1.0),
           shape: buttonShape,
           textStyle: text.labelLarge,
         ),
@@ -91,7 +108,7 @@ abstract final class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: tokens.accent,
-          minimumSize: const Size.fromHeight(AppTokens.minTouchTarget),
+          minimumSize: compactMinSize,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           shape: buttonShape,
           textStyle: text.labelLarge,
@@ -110,8 +127,9 @@ abstract final class AppTheme {
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith(
           (states) => TextStyle(
+            fontFamily: 'Roboto',
             fontSize: 12 * scale,
-            color: states.contains(WidgetState.selected) ? tokens.ink : tokens.muted,
+            color: states.contains(WidgetState.selected) ? tokens.accent : tokens.muted,
             fontWeight: states.contains(WidgetState.selected)
                 ? FontWeight.w600
                 : FontWeight.w400,
@@ -120,18 +138,30 @@ abstract final class AppTheme {
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: tokens.surface,
-        indicatorColor: Colors.transparent,
+        indicatorColor: tokens.accent.withValues(alpha: 0.16),
+        selectedIconTheme: IconThemeData(color: tokens.accent),
+        unselectedIconTheme: IconThemeData(color: tokens.muted),
         selectedLabelTextStyle: text.labelMedium?.copyWith(
           color: tokens.ink,
           fontWeight: FontWeight.w600,
         ),
         unselectedLabelTextStyle: text.labelMedium?.copyWith(color: tokens.muted),
-        minWidth: 72,
+        minWidth: 84,
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: tokens.raised,
+        selectedColor: tokens.accent.withValues(alpha: 0.2),
+        side: BorderSide(color: tokens.divider),
+        labelStyle: text.labelMedium?.copyWith(color: tokens.ink),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: tokens.raised,
         hintStyle: text.bodyMedium?.copyWith(color: tokens.faint),
+        labelStyle: text.bodyMedium?.copyWith(color: tokens.muted),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusControl),
@@ -157,17 +187,19 @@ abstract final class AppTheme {
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: tokens.surface,
-        surfaceTintColor: tokens.surface,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusHero),
+          side: BorderSide(color: tokens.divider),
         ),
         titleTextStyle: text.titleLarge?.copyWith(color: tokens.ink),
         contentTextStyle: text.bodyMedium?.copyWith(color: tokens.muted),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: tokens.surface,
-        surfaceTintColor: tokens.surface,
+        surfaceTintColor: Colors.transparent,
         showDragHandle: true,
+        dragHandleColor: tokens.muted.withValues(alpha: 0.4),
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
             top: Radius.circular(AppTokens.radiusHero),
@@ -178,7 +210,7 @@ abstract final class AppTheme {
         activeTrackColor: tokens.accent,
         inactiveTrackColor: tokens.divider,
         thumbColor: tokens.accent,
-        overlayColor: tokens.accent.withValues(alpha: 0.12),
+        overlayColor: tokens.accent.withValues(alpha: 0.14),
         valueIndicatorColor: tokens.accent,
         valueIndicatorTextStyle: text.labelMedium?.copyWith(color: tokens.background),
       ),
@@ -208,6 +240,7 @@ abstract final class AppTheme {
         decoration: BoxDecoration(
           color: tokens.raised,
           borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+          border: Border.all(color: tokens.divider),
         ),
         textStyle: text.labelMedium?.copyWith(color: tokens.ink),
       ),
@@ -217,6 +250,7 @@ abstract final class AppTheme {
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+          side: BorderSide(color: tokens.divider),
         ),
       ),
       visualDensity: VisualDensity.adaptivePlatformDensity,

@@ -10,17 +10,25 @@ class LoadingState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Semantics(
       label: 'Loading: $message',
       liveRegion: true,
       child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: AppTokens.spaceL),
-            Text(message, style: Theme.of(context).textTheme.bodyLarge),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.all(AppTokens.spaceXL),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: AppTokens.spaceL),
+              Text(
+                message,
+                style: theme.textTheme.bodyLarge,
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -54,11 +62,24 @@ class EmptyState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 44, color: theme.colorScheme.primary),
+              Container(
+                padding: const EdgeInsets.all(AppTokens.spaceL),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: theme.colorScheme.primary.withValues(alpha: 0.12),
+                ),
+                child: Icon(icon, size: 34, color: theme.colorScheme.primary),
+              ),
               const SizedBox(height: AppTokens.spaceL),
               Text(title, style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
               const SizedBox(height: AppTokens.spaceS),
-              Text(message, style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
+              Text(
+                message,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
               if (actionLabel != null) ...[
                 const SizedBox(height: AppTokens.spaceL),
                 PrimaryAction(label: actionLabel!, onPressed: onAction),
@@ -95,11 +116,24 @@ class ErrorState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.error_outline, size: 44, color: theme.colorScheme.error),
+              Container(
+                padding: const EdgeInsets.all(AppTokens.spaceL),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: theme.colorScheme.error.withValues(alpha: 0.12),
+                ),
+                child: Icon(Icons.error_outline, size: 34, color: theme.colorScheme.error),
+              ),
               const SizedBox(height: AppTokens.spaceL),
               Text('Something went wrong', style: theme.textTheme.titleLarge),
               const SizedBox(height: AppTokens.spaceS),
-              Text(message, style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
+              Text(
+                message,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
               if (onRetry != null) ...[
                 const SizedBox(height: AppTokens.spaceL),
                 SecondaryAction(label: retryLabel, icon: Icons.refresh, onPressed: onRetry),
@@ -128,6 +162,7 @@ class PermissionState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Semantics(
       label: '$title $message',
       child: Center(
@@ -136,11 +171,24 @@ class PermissionState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.lock_outline, size: 44),
+              Container(
+                padding: const EdgeInsets.all(AppTokens.spaceL),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: theme.colorScheme.primary.withValues(alpha: 0.12),
+                ),
+                child: Icon(Icons.lock_outline, size: 34, color: theme.colorScheme.primary),
+              ),
               const SizedBox(height: AppTokens.spaceL),
-              Text(title, style: Theme.of(context).textTheme.titleLarge),
+              Text(title, style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
               const SizedBox(height: AppTokens.spaceS),
-              Text(message, style: Theme.of(context).textTheme.bodyMedium, textAlign: TextAlign.center),
+              Text(
+                message,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: AppTokens.spaceL),
               PrimaryAction(label: 'Grant permission', icon: Icons.check, onPressed: onRequest),
               if (onOpenSettings != null) ...[

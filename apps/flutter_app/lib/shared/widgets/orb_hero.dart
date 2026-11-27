@@ -4,16 +4,25 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_tokens.dart';
 
-/// A calm, drawn "assistance orb" used as the product's signature element.
-/// It is decorative only; the controls below it are the real actions.
+/// Atmospheric midnight AI hero card with a concentric orbital neural emblem.
+/// Purely decorative visual anchor above real controls passed via [child] and [footer].
 class OrbHero extends StatelessWidget {
-  const OrbHero({super.key, required this.child});
+  const OrbHero({
+    super.key,
+    required this.child,
+    this.badge,
+    this.footer,
+  });
 
   final Widget child;
+  final Widget? badge;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final tokens = AppTokens.of(dark: isDark);
     return Semantics(
       container: true,
       label: 'Assistance options',
@@ -21,41 +30,73 @@ class OrbHero extends StatelessWidget {
         padding: const EdgeInsets.all(AppTokens.spaceXL),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(AppTokens.radiusHero),
+          border: Border.all(
+            color: tokens.accent.withValues(alpha: isDark ? 0.30 : 0.22),
+          ),
           gradient: LinearGradient(
-            colors: [
-              theme.colorScheme.surface,
-              theme.colorScheme.primary.withValues(alpha: 0.08),
-            ],
+            colors: isDark
+                ? [
+                    tokens.surface,
+                    const Color(0xFF0E1D34),
+                    tokens.accent.withValues(alpha: 0.16),
+                  ]
+                : [
+                    tokens.surface,
+                    tokens.raised,
+                    tokens.accent.withValues(alpha: 0.10),
+                  ],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
+          boxShadow: [
+            if (isDark)
+              BoxShadow(
+                color: tokens.accent.withValues(alpha: 0.09),
+                blurRadius: 28,
+                offset: const Offset(0, 10),
+              ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (badge != null) ...[
+              Align(alignment: Alignment.center, child: badge!),
+              const SizedBox(height: AppTokens.spaceM),
+            ],
             SizedBox(
-              height: 150,
+              height: 112,
               child: Center(
                 child: CustomPaint(
-                  size: const Size(150, 150),
-                  painter: _OrbPainter(accent: theme.colorScheme.primary),
+                  size: const Size(124, 112),
+                  painter: _OrbPainter(
+                    accent: tokens.accent,
+                    accentAlt: tokens.accentAlt,
+                    isDark: isDark,
+                  ),
                 ),
               ),
             ),
-            const SizedBox(height: AppTokens.spaceL),
+            const SizedBox(height: AppTokens.spaceM),
             Text(
-              'What would you like to do?',
+              'On-Device Assistive Intelligence',
               style: theme.textTheme.headlineMedium,
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: AppTokens.spaceS),
+            const SizedBox(height: AppTokens.spaceXS),
             Text(
-              'Choose an assistive mode. Everything runs on this device.',
-              style: theme.textTheme.bodyMedium,
+              'Private vision, speech, and gesture tools running offline on this device.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: AppTokens.spaceL),
             child,
+            if (footer != null) ...[
+              const SizedBox(height: AppTokens.spaceM),
+              footer!,
+            ],
           ],
         ),
       ),
@@ -64,48 +105,77 @@ class OrbHero extends StatelessWidget {
 }
 
 class _OrbPainter extends CustomPainter {
-  const _OrbPainter({required this.accent});
+  const _OrbPainter({
+    required this.accent,
+    required this.accentAlt,
+    required this.isDark,
+  });
 
   final Color accent;
+  final Color accentAlt;
+  final bool isDark;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = size.width * 0.42;
+    final radius = math.min(size.width, size.height) * 0.44;
     final sphere = Rect.fromCircle(center: center, radius: radius);
+
     canvas.drawCircle(
       center,
-      radius,
+      radius * 1.15,
       Paint()
         ..shader = RadialGradient(
-          center: const Alignment(-0.35, -0.35),
           colors: [
-            accent.withValues(alpha: 0.55),
-            accent.withValues(alpha: 0.16),
+            accent.withValues(alpha: isDark ? 0.26 : 0.16),
+            accentAlt.withValues(alpha: isDark ? 0.08 : 0.04),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: center, radius: radius * 1.15)),
+    );
+
+    canvas.drawCircle(
+      center,
+      radius * 0.62,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.32, -0.35),
+          colors: [
+            Colors.white.withValues(alpha: isDark ? 0.48 : 0.7),
+            accent.withValues(alpha: 0.74),
+            accentAlt.withValues(alpha: 0.28),
             Colors.transparent,
           ],
         ).createShader(sphere),
     );
+
     for (var i = 0; i < 4; i++) {
-      final r = radius * (0.55 + i * 0.14);
+      final r = radius * (0.58 + i * 0.15);
+      final start = math.pi * (0.12 + i * 0.22);
+      final sweep = math.pi * (1.18 - i * 0.12);
+      final ringColor = (i.isEven ? accent : accentAlt).withValues(alpha: 0.68 - i * 0.11);
       canvas.drawArc(
         Rect.fromCircle(center: center, radius: r),
-        math.pi * (0.15 + i * 0.13),
-        math.pi * 1.05,
+        start,
+        sweep,
         false,
         Paint()
-          ..color = accent.withValues(alpha: 0.5 - i * 0.09)
+          ..color = ringColor
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6,
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = i == 0 ? 2.0 : 1.5,
       );
+
+      final nodeAngle = start + sweep;
+      final nodePos = Offset(
+        center.dx + r * math.cos(nodeAngle),
+        center.dy + r * math.sin(nodeAngle),
+      );
+      canvas.drawCircle(nodePos, 3.0, Paint()..color = ringColor.withValues(alpha: 0.95));
     }
-    canvas.drawCircle(
-      center + const Offset(-16, -18),
-      10,
-      Paint()..color = Colors.white.withValues(alpha: 0.35),
-    );
   }
 
   @override
-  bool shouldRepaint(_OrbPainter old) => old.accent != accent;
+  bool shouldRepaint(_OrbPainter old) =>
+      old.accent != accent || old.accentAlt != accentAlt || old.isDark != isDark;
 }

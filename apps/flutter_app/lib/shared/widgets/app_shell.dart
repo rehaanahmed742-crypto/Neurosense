@@ -8,16 +8,61 @@ import 'app_sheet.dart';
 
 /// Single source of truth for the nine destinations and their route paths.
 abstract final class AppNavigation {
-  static const List<({String label, IconData icon, String path})> destinations = [
-    (label: AppStrings.dashboard, icon: Icons.grid_view_outlined, path: AppRoutes.dashboard),
-    (label: AppStrings.gestureMind, icon: Icons.back_hand_outlined, path: AppRoutes.gestureMind),
-    (label: AppStrings.mindPicture, icon: Icons.visibility_outlined, path: AppRoutes.mindPicture),
-    (label: AppStrings.sharedContext, icon: Icons.forum_outlined, path: AppRoutes.sharedContext),
-    (label: AppStrings.safePath, icon: Icons.explore_outlined, path: AppRoutes.safePath),
-    (label: AppStrings.visualMemory, icon: Icons.psychology_outlined, path: AppRoutes.visualMemory),
-    (label: AppStrings.bioSense, icon: Icons.graphic_eq_outlined, path: AppRoutes.bioSense),
-    (label: AppStrings.researchLab, icon: Icons.science_outlined, path: AppRoutes.researchLab),
-    (label: AppStrings.settings, icon: Icons.settings_outlined, path: AppRoutes.settings),
+  static const List<({String label, String subtitle, IconData icon, String path})> destinations = [
+    (
+      label: AppStrings.dashboard,
+      subtitle: 'Platform overview & system status',
+      icon: Icons.grid_view_rounded,
+      path: AppRoutes.dashboard,
+    ),
+    (
+      label: AppStrings.gestureMind,
+      subtitle: '11 generic static gestures — not ISL',
+      icon: Icons.back_hand_outlined,
+      path: AppRoutes.gestureMind,
+    ),
+    (
+      label: AppStrings.mindPicture,
+      subtitle: 'On-device object detection & speech',
+      icon: Icons.visibility_outlined,
+      path: AppRoutes.mindPicture,
+    ),
+    (
+      label: AppStrings.sharedContext,
+      subtitle: 'Speech & text dialogue bridge',
+      icon: Icons.forum_outlined,
+      path: AppRoutes.sharedContext,
+    ),
+    (
+      label: AppStrings.safePath,
+      subtitle: 'Planned environmental awareness',
+      icon: Icons.explore_outlined,
+      path: AppRoutes.safePath,
+    ),
+    (
+      label: AppStrings.visualMemory,
+      subtitle: 'Local object location notes',
+      icon: Icons.psychology_outlined,
+      path: AppRoutes.visualMemory,
+    ),
+    (
+      label: AppStrings.bioSense,
+      subtitle: 'Experimental animal sound research',
+      icon: Icons.graphic_eq_outlined,
+      path: AppRoutes.bioSense,
+    ),
+    (
+      label: AppStrings.researchLab,
+      subtitle: 'Verified training metrics & reports',
+      icon: Icons.science_outlined,
+      path: AppRoutes.researchLab,
+    ),
+    (
+      label: AppStrings.settings,
+      subtitle: 'Theme, speech rate, contrast & shake',
+      icon: Icons.settings_outlined,
+      path: AppRoutes.settings,
+    ),
   ];
 
   static const primaryMobilePaths = [
@@ -35,8 +80,8 @@ abstract final class AppNavigation {
     return 0;
   }
 
-  /// Secondary routes select "More" in the bottom bar, never Dashboard.
-  /// The centre mic position represents SharedContext.
+  /// Bottom navigation slot for mobile:
+  /// 0 Dashboard | 1 GestureMind | 2 SharedContext (center Speak) | 3 MindPicture | 4 More.
   static int bottomIndex(String path) {
     if (path == AppRoutes.dashboard) return 0;
     if (path == AppRoutes.gestureMind) return 1;
@@ -46,7 +91,8 @@ abstract final class AppNavigation {
   }
 }
 
-/// Router-level shell. Screens provide body content only.
+/// Router-level shell. Protects status-bar/cutout safe areas, handles Android Back
+/// back to Dashboard, and renders responsive NavigationRail or Midnight Bottom Bar.
 class AppShell extends StatelessWidget {
   const AppShell({
     super.key,
@@ -66,48 +112,61 @@ class AppShell extends StatelessWidget {
   }
 
   void _openMore(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     showAppSheet<void>(
       context: context,
       title: 'All destinations',
       children: [
         for (var i = 0; i < AppNavigation.destinations.length; i++)
-          Semantics(
+          _MoreDestinationTile(
+            destination: AppNavigation.destinations[i],
             selected: i == selectedIndex,
-            button: true,
-            child: ListTile(
-              leading: Icon(AppNavigation.destinations[i].icon),
-              title: Text(AppNavigation.destinations[i].label),
-              selected: i == selectedIndex,
-              onTap: () {
-                Navigator.of(context).pop();
-                navigate(context, i);
-              },
-            ),
+            accent: AppTokens.moduleAccent(AppNavigation.destinations[i].path, dark: isDark),
+            onTap: () {
+              Navigator.of(context).pop();
+              navigate(context, i);
+            },
           ),
       ],
     );
   }
 
-  Widget _brand() {
+  Widget _brand(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final tokens = AppTokens.of(dark: isDark);
     return Semantics(
-      label: 'NeuroSense X',
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: const Color(0xFF22D3EE).withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+      label: AppStrings.appName,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceM),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    tokens.accent.withValues(alpha: 0.25),
+                    tokens.accentAlt.withValues(alpha: 0.14),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+                border: Border.all(color: tokens.accent.withValues(alpha: 0.4)),
+              ),
+              child: Icon(Icons.auto_awesome, size: 20, color: tokens.accent),
             ),
-            child: const Icon(Icons.auto_awesome, size: 20, color: Color(0xFF22D3EE)),
-          ),
-          const SizedBox(width: AppTokens.spaceM),
-          const Text(
-            'NeuroSense X',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-          ),
-        ],
+            const SizedBox(width: AppTokens.spaceM),
+            Text(
+              AppStrings.appName,
+              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -115,112 +174,380 @@ class AppShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth >= 1000) {
-          return Scaffold(
-            body: Row(
-              children: [
-                NavigationRail(
-                  selectedIndex: selectedIndex,
-                  onDestinationSelected: (index) => navigate(context, index),
-                  labelType: NavigationRailLabelType.all,
-                  minWidth: 96,
-                  extended: constraints.maxWidth >= 1300,
-                  leading: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceL),
-                    child: _brand(),
-                  ),
-                  destinations: [
-                    for (final destination in AppNavigation.destinations)
-                      NavigationRailDestination(
-                        icon: Icon(destination.icon),
-                        label: Text(destination.label),
+    final isRoot = currentPath == AppRoutes.dashboard;
+
+    return PopScope(
+      canPop: isRoot,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !isRoot) {
+          context.go(AppRoutes.dashboard);
+        }
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 900) {
+            return Scaffold(
+              body: SafeArea(
+                child: Row(
+                  children: [
+                    NavigationRail(
+                      selectedIndex: selectedIndex,
+                      onDestinationSelected: (index) => navigate(context, index),
+                      labelType: constraints.maxWidth >= 1240
+                          ? NavigationRailLabelType.none
+                          : NavigationRailLabelType.all,
+                      minWidth: 92,
+                      extended: constraints.maxWidth >= 1240,
+                      leading: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceL),
+                        child: constraints.maxWidth >= 1240
+                            ? _brand(context)
+                            : Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.primary.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+                                  border: Border.all(
+                                    color: theme.colorScheme.primary.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Icon(
+                                  Icons.auto_awesome,
+                                  size: 20,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
                       ),
+                      destinations: [
+                        for (final destination in AppNavigation.destinations)
+                          NavigationRailDestination(
+                            icon: Icon(destination.icon),
+                            label: Text(destination.label),
+                          ),
+                      ],
+                    ),
+                    VerticalDivider(width: 1, color: theme.dividerColor),
+                    Expanded(child: child),
                   ],
                 ),
-                VerticalDivider(width: 1, color: theme.dividerColor),
-                Expanded(child: child),
-              ],
+              ),
+            );
+          }
+
+          final activeBottom = AppNavigation.bottomIndex(currentPath);
+          return Scaffold(
+            body: SafeArea(bottom: false, child: child),
+            bottomNavigationBar: _MidnightBottomBar(
+              selectedIndex: activeBottom,
+              onTap: (index) {
+                if (index == 0) {
+                  navigate(context, AppNavigation.selectedIndex(AppRoutes.dashboard));
+                } else if (index == 1) {
+                  navigate(context, AppNavigation.selectedIndex(AppRoutes.gestureMind));
+                } else if (index == 2) {
+                  navigate(context, AppNavigation.selectedIndex(AppRoutes.sharedContext));
+                } else if (index == 3) {
+                  navigate(context, AppNavigation.selectedIndex(AppRoutes.mindPicture));
+                } else {
+                  _openMore(context);
+                }
+              },
             ),
           );
-        }
+        },
+      ),
+    );
+  }
+}
 
-        final destinations = [
-          for (final path in AppNavigation.primaryMobilePaths)
-            AppNavigation.destinations[AppNavigation.selectedIndex(path)],
-          (
-            label: 'More',
-            icon: Icons.more_horiz,
-            path: '__more__',
-          ),
-        ];
-        final navDestinations = [
-          for (final destination in destinations.take(2))
-            NavigationDestination(icon: Icon(destination.icon), label: destination.label),
-          const NavigationDestination(icon: SizedBox.shrink(), label: ''),
-          for (final destination in destinations.skip(2).take(1))
-            NavigationDestination(icon: Icon(destination.icon), label: destination.label),
-          const NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
-        ];
-        return Stack(
-          children: [
-            Scaffold(
-              body: child,
-              bottomNavigationBar: NavigationBar(
-                selectedIndex: AppNavigation.bottomIndex(currentPath),
-                onDestinationSelected: (index) {
-                  if (index == 2) {
-                    context.go(AppRoutes.sharedContext);
-                    return;
-                  }
-                  if (index == 4) {
-                    _openMore(context);
-                    return;
-                  }
-                  final path = index < 2
-                      ? AppNavigation.primaryMobilePaths[index]
-                      : AppNavigation.primaryMobilePaths[2];
-                  navigate(context, AppNavigation.selectedIndex(path));
-                },
-                destinations: navDestinations,
-              ),
+class _MidnightBottomBar extends StatelessWidget {
+  const _MidnightBottomBar({
+    required this.selectedIndex,
+    required this.onTap,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final tokens = AppTokens.of(dark: isDark);
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        border: Border(top: BorderSide(color: tokens.divider)),
+        boxShadow: [
+          if (isDark)
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.4),
+              blurRadius: 16,
+              offset: const Offset(0, -4),
             ),
-            Positioned(
-              bottom: 14,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Semantics(
-                  button: true,
-                  label: 'Open SharedContext voice conversation',
-                  child: GestureDetector(
-                    onTap: () => context.go(AppRoutes.sharedContext),
-                    child: Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Theme.of(context).colorScheme.primary,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.35),
-                            blurRadius: 18,
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        Icons.mic,
-                        color: Theme.of(context).colorScheme.onPrimary,
-                      ),
-                    ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 74),
+          child: Row(
+            children: [
+              _NavSlot(
+                icon: Icons.grid_view_rounded,
+                label: 'Dashboard',
+                selected: selectedIndex == 0,
+                onTap: () => onTap(0),
+              ),
+              _NavSlot(
+                icon: Icons.back_hand_outlined,
+                label: 'Gesture',
+                semanticLabel: AppStrings.gestureMind,
+                selected: selectedIndex == 1,
+                onTap: () => onTap(1),
+              ),
+              _CenterSpeakButton(
+                selected: selectedIndex == 2,
+                onTap: () => onTap(2),
+              ),
+              _NavSlot(
+                icon: Icons.visibility_outlined,
+                label: 'Vision',
+                semanticLabel: AppStrings.mindPicture,
+                selected: selectedIndex == 3,
+                onTap: () => onTap(3),
+              ),
+              _NavSlot(
+                icon: Icons.more_horiz_rounded,
+                label: 'More',
+                selected: selectedIndex == 4,
+                onTap: () => onTap(4),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavSlot extends StatelessWidget {
+  const _NavSlot({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.semanticLabel,
+  });
+
+  final IconData icon;
+  final String label;
+  final String? semanticLabel;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = AppTokens.of(dark: theme.brightness == Brightness.dark);
+    final color = selected ? tokens.accent : tokens.muted;
+
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: semanticLabel ?? label,
+        excludeSemantics: true,
+        child: InkResponse(
+          onTap: onTap,
+          radius: 36,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnimatedContainer(
+                  duration: AppTokens.motionFast,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? tokens.accent.withValues(alpha: 0.16)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+                  ),
+                  child: Icon(icon, size: 22, color: color),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: selected ? tokens.ink : tokens.muted,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   ),
                 ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CenterSpeakButton extends StatelessWidget {
+  const _CenterSpeakButton({
+    required this.selected,
+    required this.onTap,
+  });
+
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final tokens = AppTokens.of(dark: isDark);
+
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: 'Open SharedContext speech and text conversation',
+        excludeSemantics: true,
+        child: InkResponse(
+          onTap: onTap,
+          radius: 38,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 48,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [tokens.accent, tokens.accentAlt],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+                    border: selected
+                        ? Border.all(
+                            color: isDark ? Colors.white : tokens.ink,
+                            width: 2,
+                          )
+                        : null,
+                    boxShadow: [
+                      BoxShadow(
+                        color: tokens.accent.withValues(alpha: selected ? 0.45 : 0.24),
+                        blurRadius: selected ? 14 : 8,
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    Icons.mic_rounded,
+                    size: 21,
+                    color: isDark ? tokens.background : Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Speak',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: selected ? tokens.accent : tokens.muted,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MoreDestinationTile extends StatelessWidget {
+  const _MoreDestinationTile({
+    required this.destination,
+    required this.selected,
+    required this.accent,
+    required this.onTap,
+  });
+
+  final ({String label, String subtitle, IconData icon, String path}) destination;
+  final bool selected;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: AppTokens.spaceS),
+        child: Material(
+          color: selected ? accent.withValues(alpha: 0.12) : theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTokens.spaceM,
+                vertical: AppTokens.spaceM,
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(destination.icon, size: 20, color: accent),
+                  ),
+                  const SizedBox(width: AppTokens.spaceM),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(destination.label, style: theme.textTheme.titleSmall),
+                        Text(
+                          destination.subtitle,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (selected)
+                    Icon(Icons.check_circle, size: 20, color: accent)
+                  else
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                ],
               ),
             ),
-          ],
-        );
-      },
+          ),
+        ),
+      ),
     );
   }
 }

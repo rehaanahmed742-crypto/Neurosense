@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:neurosense_x/app/providers.dart';
+import 'package:neurosense_x/core/theme/app_theme.dart';
 import 'package:neurosense_x/features/biosense/presentation/biosense_screen.dart';
 import 'package:neurosense_x/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_screen.dart';
@@ -33,14 +35,21 @@ void main() {
   };
 
   for (final entry in screens.entries) {
-    testWidgets('${entry.key} screen renders', (tester) async {
+    testWidgets('${entry.key} screen renders cleanly under Midnight theme', (tester) async {
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(home: Scaffold(body: entry.value)),
+          overrides: [
+            permissionReaderProvider.overrideWithValue((_) async => DevicePermissionState.notRequested),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.buildTheme(dark: true),
+            home: Scaffold(body: entry.value),
+          ),
         ),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.takeException(), isNull);
       expect(find.textContaining(entry.key), findsWidgets);
     });
   }

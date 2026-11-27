@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:neurosense_x/core/theme/app_theme.dart';
 import 'package:neurosense_x/core/theme/app_tokens.dart';
+import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_screen.dart';
 import 'package:neurosense_x/shared/widgets/accessible_controls.dart';
 import 'package:neurosense_x/shared/widgets/app_button.dart';
 import 'package:neurosense_x/shared/widgets/app_card.dart';
 import 'package:neurosense_x/shared/widgets/confidence_meter.dart';
-import 'package:neurosense_x/shared/widgets/status_pill.dart';
 import 'package:neurosense_x/shared/widgets/state_view.dart';
+import 'package:neurosense_x/shared/widgets/status_pill.dart';
 
 Widget _harness(Widget child, {bool dark = true, bool highContrast = false}) {
   return MaterialApp(
@@ -18,13 +21,14 @@ Widget _harness(Widget child, {bool dark = true, bool highContrast = false}) {
 }
 
 void main() {
-  test('tokens provide dark, light and high-contrast palettes', () {
+  test('tokens provide dark, light, high-contrast palettes and module accents', () {
     expect(AppTokens.dark.isDark, isTrue);
     expect(AppTokens.light.isDark, isFalse);
     expect(AppTokens.highContrast(AppTokens.dark).divider, Colors.white);
     expect(AppTokens.minTouchTarget, greaterThanOrEqualTo(48));
     expect(AppTheme.buildTheme(dark: true).useMaterial3, isTrue);
     expect(AppTheme.buildTheme(dark: false, highContrast: true).useMaterial3, isTrue);
+    expect(AppTokens.moduleAccent('/gesturemind', dark: true), isNot(AppTokens.moduleAccent('/safepath', dark: true)));
   });
 
   testWidgets('card theme uses the dark surface token', (tester) async {
@@ -57,6 +61,49 @@ void main() {
     expect(size.width, greaterThanOrEqualTo(AppTokens.minTouchTarget));
     expect(size.height, greaterThanOrEqualTo(AppTokens.minTouchTarget));
     semantics.dispose();
+  });
+
+  testWidgets('buttons inside unbounded Row and Wrap lay out without infinite-width crash', (tester) async {
+    await tester.pumpWidget(
+      _harness(
+        const Column(
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('Header')),
+                PrimaryAction(label: 'Start camera', icon: Icons.play_arrow),
+              ],
+            ),
+            SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              children: [
+                PrimaryAction(label: 'Listen', icon: Icons.mic),
+                SecondaryAction(label: 'Speak', icon: Icons.volume_up),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('Start camera'), findsOneWidget);
+    expect(find.text('Speak'), findsOneWidget);
+  });
+
+  testWidgets('GestureMind renders cleanly under AppTheme without layout errors', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.buildTheme(dark: true),
+          home: const Scaffold(body: GestureMindScreen()),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('GestureMind'), findsOneWidget);
   });
 
   testWidgets('status, confidence and metric widgets are labelled', (tester) async {
@@ -120,11 +167,9 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('cards use theme surfaces without hardcoded borders', (tester) async {
-    Widget widget;
+  testWidgets('cards use theme surfaces without hardcoded colors', (tester) async {
     await tester.pumpWidget(_harness(const AppCard(child: Text('Card content'))));
-    widget = tester.widget(find.byType(Card));
-    final card = widget as Card;
+    final card = tester.widget<Card>(find.byType(Card));
     expect(card.color, isNull);
   });
 }

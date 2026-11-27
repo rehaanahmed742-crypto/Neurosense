@@ -33,25 +33,36 @@ class StatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (colour, fallbackIcon) = _resolve(context);
-    final textStyle = Theme.of(context).textTheme.labelMedium;
+    final theme = Theme.of(context);
+    final textStyle = theme.textTheme.labelMedium;
     return Semantics(
       label: 'Status: $label',
       container: true,
       child: Container(
         padding: const EdgeInsets.symmetric(
           horizontal: AppTokens.spaceM,
-          vertical: AppTokens.spaceS,
+          vertical: 6,
         ),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
+          color: colour.withValues(alpha: theme.brightness == Brightness.dark ? 0.14 : 0.10),
           borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+          border: Border.all(color: colour.withValues(alpha: 0.34)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon ?? fallbackIcon, size: 14, color: colour),
-            const SizedBox(width: AppTokens.spaceS),
-            Text(label, style: textStyle?.copyWith(color: colour)),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: textStyle?.copyWith(
+                  color: colour,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           ],
         ),
       ),

@@ -1,0 +1,38 @@
+{
+  "experiment_id": "isl-alphabet-bimanual-mlp-baseline",
+  "dataset": {
+    "format": "jsonl",
+    "path": "datasets/processed/isl_alphabet_bimanual.jsonl",
+    "source": "Pending explicit approval: Singh et al. 2022 Indian Sign Language (ISL) Alphabet & Digits dataset (Mendeley Data, CC BY 4.0) converted to 93-dim isl-bimanual-static-v1 landmarks. Not downloaded until approved.",
+    "schema": "isl-bimanual-static-v1",
+    "feature_dim": 93,
+    "signer_column": "signer_id",
+    "video_column": "video_id",
+    "label_column": "label",
+    "features_key": "landmarks"
+  },
+  "split": { "train": 0.7, "val": 0.15, "test": 0.15, "seed": 42 },
+  "preprocessing": { "normalization": "standard" },
+  "model": {
+    "input_size": 93,
+    "hidden_units": [128, 64],
+    "activation": "relu",
+    "model_version": "isl-alphabet-bimanual-mlp-v1"
+  },
+  "evaluation": {
+    "confidence_threshold": 0.6,
+    "negative_labels": ["no_sign", "unknown"]
+  },
+  "training": {
+    "epochs": 60,
+    "batch_size": 32,
+    "learning_rate": 0.001,
+    "optimizer": "adam",
+    "seed": 42,
+    "early_stopping_patience": 8
+  },
+  "output": {
+    "model_path": "models/manifests/isl-alphabet-bimanual-mlp-v1.json",
+    "report_path": "research/evaluation/isl-alphabet-bimanual-mlp-v1.json"
+  }
+}

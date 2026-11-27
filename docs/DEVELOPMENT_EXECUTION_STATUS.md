@@ -39,14 +39,11 @@
 | **1** | Storage & Development Safety | **Done** | Verified `3.0G` free on `/` and `29G` free on USB; no `flutter clean`, no cache deletions |
 | **2** | Stabilize Existing Application | **Done** | Committed `d00132f`. Fixed `InkSparkle` via `InkRipple.splashFactory`; `flutter test` (`122/122` both default & Impeller), `analyze` (`0` errors/warnings), Python (`36/36`), C++ (`2/2`), JS (`3/3`), Backend (`8/8`) pass |
 | **3** | Indian Sign Language Research | **Done** | Created `docs/ISL_DATASET_RESEARCH.md`, `docs/ISL_MODEL_ARCHITECTURE.md`, `docs/ISL_IMPLEMENTATION_PLAN.md`. Verified INCLUDE (`52.85 GB`, `CC BY 4.0`), CISLR (`AFL-3.0`, ISLRTC caveat), ISL-CSLTR (`CC BY 4.0`), ISLRTC/RKMVERI licensing, and Singh et al. 2022 (`CC BY 4.0`, 102K images, 33 signers). Large dataset downloads gated on user approval; proceeding with independent Steps 4–26 |
-| **4** | Multi-Hand Landmark Engine | **In Progress** | Building Python + Dart `isl-bimanual-static-v1` (`93` features) & `TemporalLandmarkBuffer` with shared parity fixtures |
-| **5** | ISL Alphabet & Number Recognition | **Pending** | — |
-| **6** | GestureMind Dual-Mode Integration | **Pending** | — |
-| **7** | ISL Isolated-Word Recognition | **Pending** | — |
-| **8** | ISL to Text & Speech | **Pending** | — |
-| **9** | Text & Speech to ISL | **Pending** | — |
-| **10** | ISL Learning Center | **Pending** | — |
-| **11** | Continuous ISL Research | **Pending** | — |
+| **4** | Multi-Hand Landmark Engine | **Done** | Implemented `isl-bimanual-static-v1` (93 features) and `TemporalLandmarkBuffer` (`T=30`, monotonic/stale checks, left zero-padding, masks) in both Python (`engines/python/neurosense_isl/`) and Dart (`multi_hand_landmarks.dart`, `temporal_landmark_buffer.dart`) with shared parity fixture (`isl_landmark_parity.json`); Python 51/51 & Dart 19/19 pass |
+| **5** | ISL Alphabet & Number Recognition | **Blocked (Dataset Approval)** | Reproducible signer/video-grouped training, evaluation (`balanced_accuracy`, `macro_f1`, `unknown_rejection_rate`), & JSON v1 export pipeline ready (`neurosense_isl.pipeline`); `[no_dataset]` clean exit verified; real training gated on downloading Singh et al. 2022 (`CC BY 4.0`, ~3–10 GB) |
+| **6** | GestureMind Dual-Mode Integration | **In Progress** | Building dual-mode GestureMind (`HaGRIDv2` vs `ISL`), `TemporalSignStabilizer`, `IslInferenceService`, vocabulary browser, and unavailable-model handling |
+| **7** | ISL Isolated-Word Recognition | **Blocked (Dataset Approval)** | Temporal sequence schema (`isl-temporal-seq-v1`) & pipeline ready; dataset download (`INCLUDE-50` ~10–15 GB) gated on approval |
+| **8–11** | ISL Workflows & Continuous Research | **In Progress** | Step 11 Python CTC/WER/non-manual utilities implemented & tested; building Steps 8–10 Flutter ISL composition, reference lookup, and learning center |
 | **12–26** | Core Module Upgrades, Architecture, Lab, UI, Accessibility, Perf, Privacy, Testing, Build, Handoff | **Pending** | — |
 
 ---

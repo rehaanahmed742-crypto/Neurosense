@@ -127,4 +127,105 @@ void main() {
     expect(controller.errorMessage, contains('Could not save observations'));
     controller.dispose();
   });
+
+  test('supports category filtering, sorting, and provenance/sourceModule persistence', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final store = PreferencesObservationStore(prefs);
+    final now = DateTime(2026, 11, 27, 10, 0);
+    await store.save([
+      Observation(
+        id: '1',
+        objectName: 'Zebra toy',
+        relativePosition: 'shelf',
+        confidence: 0.55,
+        createdAt: now.subtract(const Duration(hours: 3)),
+        category: 'General',
+        sourceModule: 'visualmemory',
+        provenance: 'user_entered',
+      ),
+      Observation(
+        id: '2',
+        objectName: 'Apple',
+        relativePosition: 'left side of the image',
+        confidence: 0.95,
+        createdAt: now.subtract(const Duration(hours: 2)),
+        category: 'Vision',
+        sourceModule: 'mindpicture',
+        provenance: 'user_confirmed',
+      ),
+      Observation(
+        id: '3',
+        objectName: 'Dog bark',
+        relativePosition: 'outside window',
+        confidence: 0.75,
+        createdAt: now.subtract(const Duration(hours: 1)),
+        category: 'Audio',
+        sourceModule: 'biosense',
+        provenance: 'ai_generated',
+      ),
+    ]);
+
+    final controller = VisualMemoryController(
+      storeLoader: () async => PreferencesObservationStore(prefs),
+    );
+    await controller.load();
+
+    // Default sort is newest-first.
+    expect(controller.sort, ObservationSort.newest);
+    expect(controller.categoryFilter, 'All');
+    expect(controller.visible.map((e) => e.objectName).toList(), ['Dog bark', 'Apple', 'Zebra toy']);
+
+    // Confidence sort (highest first).
+    controller.setSort(ObservationSort.confidence);
+    expect(controller.visible.map((e) => e.objectName).toList(), ['Apple', 'Dog bark', 'Zebra toy']);
+
+    // Alphabetical sort (A-Z).
+    controller.setSort(ObservationSort.alphabetical);
+    expect(controller.visible.map((e) => e.objectName).toList(), ['Apple', 'Dog bark', 'Zebra toy']);
+
+    // Category filtering.
+    controller.setCategoryFilter('Vision');
+    expect(controller.visible.single.objectName, 'Apple');
+    expect(controller.visible.single.provenance, 'user_confirmed');
+    expect(controller.visible.single.sourceModule, 'mindpicture');
+
+    controller.setCategoryFilter('Environment');
+    expect(controller.visible, isEmpty);
+
+    controller.setCategoryFilter('All');
+    await controller.add(
+      objectName: 'Door',
+      relativePosition: 'front',
+      confidence: 0.88,
+      category: 'Environment',
+      sourceModule: 'mindpicture',
+      provenance: 'ai_generated',
+    );
+    await controller.update(
+      id: '3',
+      objectName: 'Dog bark',
+      relativePosition: 'outside window',
+      confidence: 0.80,
+      category: 'Audio',
+      provenance: 'user_confirmed',
+    );
+
+    // Reload in a fresh controller to verify persistence of category, sourceModule, provenance.
+    final reloaded = VisualMemoryController(
+      storeLoader: () async => PreferencesObservationStore(prefs),
+    );
+    await reloaded.load();
+    final door = reloaded.visible.firstWhere((e) => e.objectName == 'Door');
+    expect(door.category, 'Environment');
+    expect(door.sourceModule, 'mindpicture');
+    expect(door.provenance, 'ai_generated');
+
+    final dog = reloaded.visible.firstWhere((e) => e.id == '3');
+    expect(dog.provenance, 'user_confirmed');
+    expect(dog.sourceModule, 'biosense');
+    expect(dog.category, 'Audio');
+
+    controller.dispose();
+    reloaded.dispose();
+  });
 }

@@ -64,6 +64,27 @@ class _MindPictureScreenState extends ConsumerState<MindPictureScreen> {
     }
   }
 
+  Future<void> _saveToVisualMemory(DetectedObject obj) async {
+    await saveConfirmedObservation(
+      ref,
+      objectName: obj.label,
+      relativePosition: obj.horizontalPosition(_controller.imageWidth),
+      confidence: obj.score,
+      sourceModule: 'mindpicture',
+      category: 'Vision',
+      provenance: 'user_confirmed',
+      modelVersion: 'efficientdet-lite0-fp32-v1',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Saved "${obj.label}" to VisualMemory.'),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -122,7 +143,8 @@ class _MindPictureScreenState extends ConsumerState<MindPictureScreen> {
             message: _controller.errorMessage ?? 'Camera analysis failed.',
             onRetry: _controller.retryLastFailedAction,
           ),
-          if (_controller.lastFailedAction == MindPictureAction.capture) ...[
+          if (_controller.lastFailedAction == MindPictureAction.capture ||
+              _controller.lastFailedAction == MindPictureAction.analyzeFile) ...[
             const SizedBox(height: AppTokens.spaceM),
             SecondaryAction(
               label: 'Back to camera',
@@ -316,8 +338,16 @@ class _MindPictureScreenState extends ConsumerState<MindPictureScreen> {
           children: [
             Text('No supported objects detected', style: theme.textTheme.titleLarge),
             const SizedBox(height: AppTokens.spaceS),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _controller.sceneSummary(),
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
+            const SizedBox(height: AppTokens.spaceS),
             Text(
-              'No supported objects were found in this image. Try capturing again with clearer lighting or a different angle.',
+              'Try capturing again with clearer lighting or a different angle.',
               style: theme.textTheme.bodyMedium,
             ),
             const Divider(),
@@ -340,21 +370,52 @@ class _MindPictureScreenState extends ConsumerState<MindPictureScreen> {
         ),
       );
     }
+    final summary = _controller.sceneSummary();
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('Detected objects', style: theme.textTheme.titleLarge),
           const SizedBox(height: AppTokens.spaceS),
+          Semantics(
+            liveRegion: true,
+            child: Container(
+              padding: const EdgeInsets.all(AppTokens.spaceM),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+              ),
+              child: Text(
+                summary,
+                key: const ValueKey('mindpicture_scene_summary'),
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
+          ),
+          const SizedBox(height: AppTokens.spaceM),
           for (final object in _controller.detections)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXS),
-              child: Row(
+              padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceS),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: Text('${object.label} (${object.score.toStringAsFixed(2)})')),
-                  Text(
-                    object.horizontalPosition(_controller.imageWidth),
-                    style: theme.textTheme.bodySmall,
+                  Row(
+                    children: [
+                      Expanded(child: Text('${object.label} (${object.score.toStringAsFixed(2)})')),
+                      Text(
+                        object.horizontalPosition(_controller.imageWidth),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppTokens.spaceXS),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _saveToVisualMemory(object),
+                      icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                      label: const Text('Save to VisualMemory'),
+                    ),
                   ),
                 ],
               ),

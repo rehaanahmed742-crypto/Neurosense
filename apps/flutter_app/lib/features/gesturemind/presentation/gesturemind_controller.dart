@@ -12,10 +12,16 @@ import '../../../core/accessibility/voice_feedback.dart';
 import '../../../core/inference/manifest_model.dart';
 import '../../../core/inference/mlp_engine.dart';
 import '../data/camera_frame_conversion.dart';
+import '../data/isl_inference_service.dart';
 import '../domain/landmark_features.dart';
+import '../domain/multi_hand_landmarks.dart';
+import '../domain/temporal_landmark_buffer.dart';
+import '../domain/temporal_sign_stabilizer.dart';
 import 'preview_transform.dart';
 
 enum GestureMindStatus { idle, starting, running, stopping, error, unsupported }
+
+enum GestureRecognitionMode { genericGestures, isl }
 
 /// Narrow camera session boundary so [GestureMindController] can be unit-tested
 /// without platform camera channels.
@@ -109,7 +115,7 @@ class _FrameMetadata {
   final bool mirrored;
 }
 
-/// Owns the camera pipeline and runs gesture inference off-screen.
+/// Owns the camera pipeline and runs gesture or bimanual ISL inference off-screen.
 ///
 /// Frames are dropped by the MediaPipe live stream when inference cannot keep
 /// up; we never queue frames ourselves.
@@ -123,18 +129,30 @@ class GestureMindController extends ChangeNotifier {
     Future<HandLandmarkerSession> Function()? landmarkerFactory,
     DateTime Function()? clock,
     this.confidenceThreshold = 0.6,
+    IslInferenceService? islService,
+    TemporalLandmarkBuffer? temporalBuffer,
+    TemporalSignStabilizer? signStabilizer,
+    BimanualFeatureExtractor? bimanualExtractor,
+    GestureRecognitionMode initialMode = GestureRecognitionMode.genericGestures,
   })  : _engine = engine,
         _engineLoader = engineLoader,
         _enumerateCameras = cameraEnumerator ?? availableCameras,
         _cameraPermission = cameraPermission ?? _defaultCameraPermission,
         _cameraFactory = cameraFactory ?? _defaultCameraFactory,
         _landmarkerFactory = landmarkerFactory ?? _defaultLandmarkerFactory,
-        _now = clock ?? DateTime.now {
+        _now = clock ?? DateTime.now,
+        _islService = islService ?? IslInferenceService(),
+        _temporalBuffer = temporalBuffer ?? TemporalLandmarkBuffer(),
+        _signStabilizer = signStabilizer ?? TemporalSignStabilizer(),
+        _bimanualExtractor =
+            bimanualExtractor ?? const BimanualFeatureExtractor(),
+        _mode = initialMode {
     _lifecycleListener = AppLifecycleListener(onStateChange: _onLifecycle);
   }
 
   static const Set<String> negativeLabels = {'no_gesture'};
   static const int _maxFrameMetadataEntries = 32;
+  static const int _maxCompositionHistory = 40;
   static const Duration _feedbackCooldown = Duration(milliseconds: 1500);
 
   late final AppLifecycleListener _lifecycleListener;
@@ -146,21 +164,33 @@ class GestureMindController extends ChangeNotifier {
   final GestureCameraSession Function(CameraDescription description) _cameraFactory;
   final Future<HandLandmarkerSession> Function() _landmarkerFactory;
   final DateTime Function() _now;
+  final IslInferenceService _islService;
+  final TemporalLandmarkBuffer _temporalBuffer;
+  final TemporalSignStabilizer _signStabilizer;
+  final BimanualFeatureExtractor _bimanualExtractor;
+
+  GestureRecognitionMode _mode;
+  GestureRecognitionMode get mode => _mode;
 
   double confidenceThreshold;
   GestureMindStatus status = GestureMindStatus.idle;
   String? errorMessage;
   String? errorCode;
 
-  /// Incremented whenever a new capture session begins or ends. Async init or
-  /// result callbacks from an older session are ignored and cleaned up.
+  /// Incremented for start/stop/switchCamera/dispose lifecycle cancellation.
+  int _lifecycleGeneration = 0;
+
+  /// Incremented whenever a capture session or mode changes so stale async
+  /// inference or asset-loading callbacks cannot overwrite newer state.
   int _generation = 0;
 
-  /// Incremented when hand state clears (empty/two-hand/invalid) or a new
-  /// frame is dispatched so stale async classifications cannot overwrite cleared state.
+  /// Incremented when hand state clears (empty/two-hand/invalid), mode switches,
+  /// or a new frame is dispatched so stale async classifications cannot overwrite
+  /// cleared state.
   int _inferenceGeneration = 0;
 
   bool _disposed = false;
+  bool _loadingIsl = false;
   DateTime _lastUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
 
   GestureCameraSession? _camera;
@@ -171,6 +201,7 @@ class GestureMindController extends ChangeNotifier {
   StreamSubscription<HandLandmarkerResult>? _results;
   Stopwatch _clock = Stopwatch();
   int _lastTimestamp = -1;
+  int _lastIslTimestamp = -1;
   bool _cameraStarted = false;
 
   final Map<int, _FrameMetadata> _frameMetadata = <int, _FrameMetadata>{};
@@ -183,6 +214,16 @@ class GestureMindController extends ChangeNotifier {
   int rejectedFrames = 0;
   GesturePrediction? prediction;
   List<NormalizedLandmark>? overlayLandmarks;
+  List<List<NormalizedLandmark>> overlayHands = const [];
+
+  /// Stabilized ISL sign label currently meeting sliding-window consensus.
+  String? islStabilizedLabel;
+
+  /// Candidate ISL sign ready for explicit user confirmation into composed text.
+  String? pendingCandidate;
+
+  final List<String> _composedTokens = <String>[];
+  final List<List<String>> _compositionHistory = <List<String>>[];
 
   /// The delivered frame's size in pixels, before any rotation/uprighting.
   Size? frameSize;
@@ -195,6 +236,40 @@ class GestureMindController extends ChangeNotifier {
 
   CameraController? get camera => _camera?.controller;
   bool get isRunning => status == GestureMindStatus.running;
+
+  bool get islModelAvailable => _islService.isAvailable;
+  IslModelAvailability get islModelAvailability => _islService.availability;
+  String? get islModelError => _islService.errorMessage;
+  String? get islModelVersion => _islService.modelVersion;
+  int get temporalBufferedFrames => _temporalBuffer.length;
+  bool get temporalWindowValid => _temporalBuffer.hasValidWindow;
+
+  List<String> get composedTokens => List<String>.unmodifiable(_composedTokens);
+  bool get canUndoComposition => _compositionHistory.isNotEmpty;
+
+  String get composedText {
+    if (_composedTokens.isEmpty) return '';
+    final buffer = StringBuffer();
+    String? prevNonSpace;
+    for (final token in _composedTokens) {
+      if (token == ' ') {
+        if (buffer.isNotEmpty && !buffer.toString().endsWith(' ')) {
+          buffer.write(' ');
+        }
+        prevNonSpace = null;
+        continue;
+      }
+      final needsSpace = buffer.isNotEmpty &&
+          !buffer.toString().endsWith(' ') &&
+          (token.length > 1 || (prevNonSpace != null && prevNonSpace.length > 1));
+      if (needsSpace) {
+        buffer.write(' ');
+      }
+      buffer.write(token);
+      prevNonSpace = token;
+    }
+    return buffer.toString();
+  }
 
   static const _thresholds = [0.5, 0.6, 0.7, 0.8];
 
@@ -219,7 +294,7 @@ class GestureMindController extends ChangeNotifier {
     final landmarker = await HandLandmarker.create(
       HandLandmarkerOptions(
         modelBytes: bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
-        numHands: 2, // Detect both, then reject two-hand frames ourselves.
+        numHands: 2, // Generic mode rejects two-hand frames; ISL mode uses both.
         runningMode: RunningMode.liveStream,
         delegate: Delegate.cpu,
       ),
@@ -229,6 +304,118 @@ class GestureMindController extends ChangeNotifier {
 
   void _safeNotifyListeners() {
     if (!_disposed) notifyListeners();
+  }
+
+  /// Switches between [GestureRecognitionMode.genericGestures] and
+  /// [GestureRecognitionMode.isl] without leaking camera resources.
+  Future<void> setMode(GestureRecognitionMode nextMode) async {
+    if (_disposed || _mode == nextMode) return;
+    _mode = nextMode;
+    final modeGen = ++_generation;
+    _inferenceGeneration++;
+    _temporalBuffer.reset();
+    _signStabilizer.reset();
+    _lastIslTimestamp = -1;
+    _lastFeatures = null;
+    _lastFeedbackLabel = null;
+    _lastFeedbackAt = null;
+    handCount = 0;
+    prediction = null;
+    overlayLandmarks = null;
+    overlayHands = const [];
+    islStabilizedLabel = null;
+    pendingCandidate = null;
+    _safeNotifyListeners();
+
+    if (nextMode == GestureRecognitionMode.isl) {
+      await _ensureIslLoaded(modeGen);
+    }
+  }
+
+  Future<void> _ensureIslLoaded(int expectedGeneration) async {
+    if (_disposed || _loadingIsl || _islService.isAvailable) return;
+    _loadingIsl = true;
+    try {
+      await _islService.load();
+    } finally {
+      _loadingIsl = false;
+    }
+    if (_disposed || expectedGeneration != _generation) return;
+    _safeNotifyListeners();
+  }
+
+  /// Appends [pendingCandidate] to composed text and clears [pendingCandidate].
+  void confirmCandidateSign() {
+    if (_disposed) return;
+    final candidate = pendingCandidate?.trim();
+    if (candidate == null || candidate.isEmpty) return;
+    _pushCompositionSnapshot();
+    _composedTokens.add(candidate);
+    pendingCandidate = null;
+    _safeNotifyListeners();
+  }
+
+  /// Dismisses [pendingCandidate] without appending it.
+  void dismissCandidateSign() {
+    if (_disposed || pendingCandidate == null) return;
+    pendingCandidate = null;
+    _safeNotifyListeners();
+  }
+
+  /// Appends a sign token (word, letter, or number) directly to composed text.
+  void appendComposedToken(String token) {
+    if (_disposed) return;
+    final trimmed = token.trim();
+    if (trimmed.isEmpty) return;
+    _pushCompositionSnapshot();
+    _composedTokens.add(trimmed);
+    _safeNotifyListeners();
+  }
+
+  /// Inserts a space separator token into the composed ISL text.
+  void insertSpace() {
+    if (_disposed) return;
+    if (_composedTokens.isEmpty || _composedTokens.last == ' ') return;
+    _pushCompositionSnapshot();
+    _composedTokens.add(' ');
+    _safeNotifyListeners();
+  }
+
+  /// Removes the most recent token from the composed ISL text.
+  void backspace() {
+    if (_disposed || _composedTokens.isEmpty) return;
+    _pushCompositionSnapshot();
+    _composedTokens.removeLast();
+    _safeNotifyListeners();
+  }
+
+  /// Reverts the last composed text mutation.
+  void undoComposition() {
+    if (_disposed || _compositionHistory.isEmpty) return;
+    final previous = _compositionHistory.removeLast();
+    _composedTokens
+      ..clear()
+      ..addAll(previous);
+    _safeNotifyListeners();
+  }
+
+  /// Clears all composed ISL tokens and any pending candidate sign.
+  void clearComposition() {
+    if (_disposed) return;
+    if (_composedTokens.isEmpty && pendingCandidate == null) return;
+    if (_composedTokens.isNotEmpty) {
+      _pushCompositionSnapshot();
+      _composedTokens.clear();
+    }
+    pendingCandidate = null;
+    _safeNotifyListeners();
+  }
+
+  void _pushCompositionSnapshot() {
+    _compositionHistory.add(List<String>.of(_composedTokens));
+    while (_compositionHistory.length > _maxCompositionHistory) {
+      _compositionHistory.removeAt(0);
+    }
   }
 
   Future<MlpEngine> _loadEngine() async {
@@ -284,8 +471,12 @@ class GestureMindController extends ChangeNotifier {
     status = GestureMindStatus.starting;
     errorMessage = null;
     errorCode = null;
-    final sessionGen = ++_generation;
+    final lifecycleGen = ++_lifecycleGeneration;
+    _generation++;
     _inferenceGeneration++;
+    _temporalBuffer.reset();
+    _signStabilizer.reset();
+    _lastIslTimestamp = -1;
     _lastFeatures = null;
     _lastFeedbackLabel = null;
     _lastFeedbackAt = null;
@@ -295,6 +486,8 @@ class GestureMindController extends ChangeNotifier {
     rejectedFrames = 0;
     prediction = null;
     overlayLandmarks = null;
+    overlayHands = const [];
+    islStabilizedLabel = null;
     frameSize = null;
     frameRotation = 0;
     frameMirrored = false;
@@ -311,7 +504,7 @@ class GestureMindController extends ChangeNotifier {
     HandLandmarkerSession? createdLandmarker;
     try {
       final permissionGranted = await _cameraPermission();
-      if (_disposed || sessionGen != _generation) return;
+      if (_disposed || lifecycleGen != _lifecycleGeneration) return;
       if (!permissionGranted) {
         status = GestureMindStatus.error;
         errorCode = 'permission';
@@ -322,7 +515,7 @@ class GestureMindController extends ChangeNotifier {
       }
 
       final cameras = await _enumerateCameras();
-      if (_disposed || sessionGen != _generation) return;
+      if (_disposed || lifecycleGen != _lifecycleGeneration) return;
       if (cameras.isEmpty) {
         status = GestureMindStatus.error;
         errorCode = 'camera';
@@ -335,14 +528,13 @@ class GestureMindController extends ChangeNotifier {
       if (_cameraIndex < 0) _cameraIndex = 0;
       final selected = cameras[_cameraIndex];
 
-      // Preload the MLP manifest in parallel with camera initialization and
-      // HandLandmarker creation so first-hand inference has no extra latency.
-      // Start all three futures right before Future.wait so every error is
-      // handled cleanly by the try/catch below.
-      final engineFuture = (_engineCache ??= _loadEngine()).then((engine) {
-        _loadedEngine = engine;
-        return engine;
-      });
+      // Preload the active mode's model in parallel with camera initialization
+      // and HandLandmarker creation so first-hand inference has no extra latency.
+      final modelFuture = _mode == GestureRecognitionMode.isl
+          ? _islService.load().then((_) {})
+          : (_engineCache ??= _loadEngine()).then((engine) {
+              _loadedEngine = engine;
+            });
       final camera = _cameraFactory(selected);
       createdCamera = camera;
       final landmarkerFuture = _landmarkerFactory().then((landmarker) {
@@ -353,10 +545,10 @@ class GestureMindController extends ChangeNotifier {
       await Future.wait<void>([
         camera.initialize(),
         landmarkerFuture,
-        engineFuture,
+        modelFuture,
       ]);
 
-      if (_disposed || sessionGen != _generation) {
+      if (_disposed || lifecycleGen != _lifecycleGeneration) {
         await _disposeInitArtifacts(createdCamera, createdLandmarker);
         return;
       }
@@ -372,7 +564,7 @@ class GestureMindController extends ChangeNotifier {
       _setInitialFrameMetrics(selected, camera.deviceOrientation);
       await camera.startImageStream(_onFrame);
 
-      if (_disposed || sessionGen != _generation) {
+      if (_disposed || lifecycleGen != _lifecycleGeneration) {
         await _releaseResources();
         return;
       }
@@ -383,7 +575,7 @@ class GestureMindController extends ChangeNotifier {
     } catch (error) {
       await _disposeInitArtifacts(createdCamera, createdLandmarker);
       await _releaseResources();
-      if (_disposed || sessionGen != _generation) return;
+      if (_disposed || lifecycleGen != _lifecycleGeneration) return;
       _engineCache = null;
       _loadedEngine = null;
       status = GestureMindStatus.error;
@@ -464,6 +656,11 @@ class GestureMindController extends ChangeNotifier {
       frameMirrored = meta.mirrored;
     }
 
+    if (_mode == GestureRecognitionMode.isl) {
+      _onIslResult(result, ts: ts, rotation: rotation);
+      return;
+    }
+
     final hands = result.handLandmarks;
     handCount = hands.length;
     if (hands.length > 1) {
@@ -472,6 +669,7 @@ class GestureMindController extends ChangeNotifier {
       rejectedTwoHands++;
       prediction = null;
       overlayLandmarks = null;
+      overlayHands = const [];
       _notifyThrottled();
       return;
     }
@@ -481,6 +679,7 @@ class GestureMindController extends ChangeNotifier {
       _lastFeedbackLabel = null;
       prediction = null;
       overlayLandmarks = null;
+      overlayHands = const [];
       _notifyThrottled();
       return;
     }
@@ -496,12 +695,14 @@ class GestureMindController extends ChangeNotifier {
       _lastFeatures = null;
       prediction = null;
       overlayLandmarks = null;
+      overlayHands = const [];
       rejectedFrames++;
       _notifyThrottled();
       return;
     }
 
     overlayLandmarks = hand;
+    overlayHands = List<List<NormalizedLandmark>>.unmodifiable([hand]);
     _lastFeatures = features;
     final sessionGen = _generation;
     final inferenceGen = ++_inferenceGeneration;
@@ -524,6 +725,7 @@ class GestureMindController extends ChangeNotifier {
       _applyPrediction(engine, features);
     }).catchError((Object error) {
       if (_disposed || sessionGen != _generation) return;
+      _lifecycleGeneration++;
       _generation++;
       _engineCache = null;
       _loadedEngine = null;
@@ -532,12 +734,94 @@ class GestureMindController extends ChangeNotifier {
       handCount = 0;
       prediction = null;
       overlayLandmarks = null;
+      overlayHands = const [];
       status = GestureMindStatus.error;
       errorCode = 'model';
       errorMessage = 'Inference failed: $error';
       _safeNotifyListeners();
       unawaited(_releaseResources());
     });
+  }
+
+  void _onIslResult(
+    HandLandmarkerResult result, {
+    required int? ts,
+    required int rotation,
+  }) {
+    final hands = result.handLandmarks;
+    final observations = HandObservation.fromResult(result);
+    final bimanual = _bimanualExtractor.extract(
+      observations,
+      rotationDegrees: rotation,
+    );
+
+    if (observations.isNotEmpty && bimanual == null) {
+      _inferenceGeneration++;
+      _lastFeatures = null;
+      handCount = hands.length;
+      prediction = null;
+      overlayLandmarks = null;
+      overlayHands = const [];
+      islStabilizedLabel = null;
+      rejectedFrames++;
+      _notifyThrottled();
+      return;
+    }
+
+    final validHands = hands.take(2).toList(growable: false);
+    handCount = hands.length;
+    overlayHands = List<List<NormalizedLandmark>>.unmodifiable(validHands);
+    overlayLandmarks = validHands.isNotEmpty ? validHands.first : null;
+
+    var islTs = ts ?? (_clock.isRunning ? _clock.elapsedMilliseconds : 0);
+    if (islTs <= _lastIslTimestamp) {
+      islTs = _lastIslTimestamp + 1;
+    }
+    _lastIslTimestamp = islTs;
+
+    final features = bimanual?.features ??
+        List<double>.filled(BimanualFeatureExtractor.featureDim, 0.0);
+    _temporalBuffer.push(
+      features: features,
+      timestampMs: islTs,
+      hasHands: bimanual?.hasAnyHand ?? false,
+    );
+    _lastFeatures = features;
+    _inferenceGeneration++;
+
+    if (!_islService.isAvailable) {
+      if (_islService.availability == IslModelAvailability.unknown) {
+        unawaited(_ensureIslLoaded(_generation));
+      }
+      // Never substitute HaGRIDv2 generic gesture outputs for ISL.
+      prediction = null;
+      islStabilizedLabel = null;
+      _notifyThrottled();
+      return;
+    }
+
+    if (!(bimanual?.hasAnyHand ?? false)) {
+      _signStabilizer.observe(label: null);
+      prediction = null;
+      islStabilizedLabel = null;
+      _notifyThrottled();
+      return;
+    }
+
+    final rawPrediction = _islService.classify(
+      frameFeatures: features,
+      sequence: _temporalBuffer.sequence(),
+      threshold: confidenceThreshold,
+    );
+    prediction = rawPrediction;
+    final stabilized = _signStabilizer.observePrediction(rawPrediction);
+    islStabilizedLabel = stabilized.confirmedLabel;
+    if (stabilized.newlyConfirmed && stabilized.confirmedLabel != null) {
+      pendingCandidate = stabilized.confirmedLabel;
+      AppFeedback.light();
+    }
+    // Never auto-speak unstable ISL predictions; user speaks composed text on demand.
+    _notifyThrottled();
   }
 
   void _applyPrediction(MlpEngine engine, List<double> features) {
@@ -571,13 +855,19 @@ class GestureMindController extends ChangeNotifier {
 
   void _onResultError(Object error) {
     if (_disposed || status != GestureMindStatus.running) return;
+    _lifecycleGeneration++;
     _generation++;
     _inferenceGeneration++;
+    _temporalBuffer.reset();
+    _signStabilizer.reset();
+    _lastIslTimestamp = -1;
     _frameMetadata.clear();
     _lastFeatures = null;
     handCount = 0;
     prediction = null;
     overlayLandmarks = null;
+    overlayHands = const [];
+    islStabilizedLabel = null;
     status = GestureMindStatus.error;
     errorCode = 'detector';
     errorMessage = 'Hand detection failed: $error';
@@ -588,8 +878,12 @@ class GestureMindController extends ChangeNotifier {
   /// Switches between the front and back cameras while inference continues.
   Future<void> switchCamera() async {
     if (_disposed || !canSwitchCamera || status != GestureMindStatus.running) return;
-    final sessionGen = ++_generation;
+    final lifecycleGen = ++_lifecycleGeneration;
+    _generation++;
     _inferenceGeneration++;
+    _temporalBuffer.reset();
+    _signStabilizer.reset();
+    _lastIslTimestamp = -1;
     _lastFeatures = null;
     _lastFeedbackLabel = null;
     _frameMetadata.clear();
@@ -597,6 +891,8 @@ class GestureMindController extends ChangeNotifier {
     frameMirrored = false;
     frameSize = null;
     overlayLandmarks = null;
+    overlayHands = const [];
+    islStabilizedLabel = null;
     prediction = null;
     handCount = 0;
 
@@ -617,7 +913,7 @@ class GestureMindController extends ChangeNotifier {
     } catch (_) {
       // Camera may already be gone.
     }
-    if (_disposed || sessionGen != _generation) return;
+    if (_disposed || lifecycleGen != _lifecycleGeneration) return;
 
     _cameraIndex = (_cameraIndex + 1) % _cameras.length;
     final selected = _cameras[_cameraIndex];
@@ -626,13 +922,13 @@ class GestureMindController extends ChangeNotifier {
       final camera = _cameraFactory(selected);
       nextCamera = camera;
       await camera.initialize();
-      if (_disposed || sessionGen != _generation) {
+      if (_disposed || lifecycleGen != _lifecycleGeneration) {
         await _disposeInitArtifacts(camera, null);
         return;
       }
       _setInitialFrameMetrics(selected, camera.deviceOrientation);
       await camera.startImageStream(_onFrame);
-      if (_disposed || sessionGen != _generation) {
+      if (_disposed || lifecycleGen != _lifecycleGeneration) {
         await _disposeInitArtifacts(camera, null);
         return;
       }
@@ -641,7 +937,7 @@ class GestureMindController extends ChangeNotifier {
       _safeNotifyListeners();
     } catch (error) {
       await _disposeInitArtifacts(nextCamera, null);
-      if (_disposed || sessionGen != _generation) return;
+      if (_disposed || lifecycleGen != _lifecycleGeneration) return;
       status = GestureMindStatus.error;
       errorCode = 'camera';
       errorMessage = 'Could not switch camera: $error';
@@ -655,13 +951,23 @@ class GestureMindController extends ChangeNotifier {
     final index = _thresholds.indexOf(confidenceThreshold);
     confidenceThreshold = _thresholds[(index + 1) % _thresholds.length];
     final features = _lastFeatures;
-    final engine = _loadedEngine;
-    if (features != null && engine != null) {
-      prediction = engine.classify(
-        features,
-        threshold: confidenceThreshold,
-        negativeLabels: negativeLabels,
-      );
+    if (_mode == GestureRecognitionMode.isl) {
+      if (features != null && _islService.isAvailable && handCount > 0) {
+        prediction = _islService.classify(
+          frameFeatures: features,
+          sequence: _temporalBuffer.sequence(),
+          threshold: confidenceThreshold,
+        );
+      }
+    } else {
+      final engine = _loadedEngine;
+      if (features != null && engine != null) {
+        prediction = engine.classify(
+          features,
+          threshold: confidenceThreshold,
+          negativeLabels: negativeLabels,
+        );
+      }
     }
     _safeNotifyListeners();
   }
@@ -673,8 +979,12 @@ class GestureMindController extends ChangeNotifier {
       return;
     }
     status = GestureMindStatus.stopping;
+    _lifecycleGeneration++;
     _generation++;
     _inferenceGeneration++;
+    _temporalBuffer.reset();
+    _signStabilizer.reset();
+    _lastIslTimestamp = -1;
     _lastFeatures = null;
     _lastFeedbackLabel = null;
     _frameMetadata.clear();
@@ -686,6 +996,8 @@ class GestureMindController extends ChangeNotifier {
     handCount = 0;
     prediction = null;
     overlayLandmarks = null;
+    overlayHands = const [];
+    islStabilizedLabel = null;
     frameSize = null;
     frameRotation = 0;
     frameMirrored = false;
@@ -736,8 +1048,11 @@ class GestureMindController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _lifecycleGeneration++;
     _generation++;
     _inferenceGeneration++;
+    _temporalBuffer.cancel();
+    _signStabilizer.reset();
     _frameMetadata.clear();
     _lifecycleListener.dispose();
     unawaited(_releaseResources());
@@ -760,6 +1075,14 @@ class GestureMindController extends ChangeNotifier {
   void resetEngineCacheForTest() {
     _engineCache = null;
     _loadedEngine = null;
+  }
+
+  @visibleForTesting
+  void setPendingCandidateForTest(String? candidate) {
+    if (_disposed) return;
+    pendingCandidate = candidate;
+    islStabilizedLabel = candidate;
+    _safeNotifyListeners();
   }
 
   Future<MlpEngine>? _engineCache;

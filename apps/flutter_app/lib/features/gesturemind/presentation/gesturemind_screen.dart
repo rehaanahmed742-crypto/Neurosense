@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:mediapipe_vision/mediapipe_vision.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -10,22 +12,44 @@ import '../../../../app/providers.dart';
 import '../../../../core/accessibility/voice_feedback.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/inference/mlp_engine.dart';
+import '../../../../core/routing/app_router.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../shared/widgets/app_button.dart';
+import '../../../../shared/widgets/app_card.dart';
 import '../../../../shared/widgets/confidence_meter.dart';
-import '../../../../shared/widgets/status_pill.dart';
 import '../../../../shared/widgets/state_view.dart';
+import '../../../../shared/widgets/status_pill.dart';
+import '../data/isl_inference_service.dart';
+import '../data/isl_learning_store.dart';
+import '../data/isl_reference_catalog.dart';
 import 'gesturemind_controller.dart';
 import 'preview_transform.dart';
 
+enum GestureMindSection { live, reference, learn }
+
 const _supportedGestures = [
-  'call', 'fist', 'four', 'like', 'no_gesture', 'ok', 'one', 'palm', 'stop', 'three', 'two_up',
+  'call',
+  'fist',
+  'four',
+  'like',
+  'no_gesture',
+  'ok',
+  'one',
+  'palm',
+  'stop',
+  'three',
+  'two_up',
 ];
 
 class GestureMindScreen extends ConsumerStatefulWidget {
-  const GestureMindScreen({super.key, this.controller});
+  const GestureMindScreen({
+    super.key,
+    this.controller,
+    this.learningStore,
+  });
 
   final GestureMindController? controller;
+  final IslLearningStore? learningStore;
 
   @override
   ConsumerState<GestureMindScreen> createState() => _GestureMindScreenState();
@@ -35,12 +59,90 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   late final GestureMindController _controller;
   late final bool _ownsController;
 
+  GestureMindSection _section = GestureMindSection.live;
+  bool _showLandmarks = true;
+
+  // Reference view state
+  final TextEditingController _referenceSearchController =
+      TextEditingController();
+  bool _allowFingerspelling = true;
+  IslCategory? _referenceCategory;
+
+  // Composer custom word input
+  final TextEditingController _composerWordController = TextEditingController();
+
+  // Learning center state
+  final TextEditingController _learnSearchController = TextEditingController();
+  IslCategory? _learnCategory;
+  IslLearningStore? _learningStore;
+  Set<String> _practicedIds = <String>{};
+  bool _learningLoaded = false;
+  String? _appliedPendingSection;
+  String? _appliedPendingQuery;
+
   @override
   void initState() {
     super.initState();
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? GestureMindController();
     _controller.addListener(_onChanged);
+    _initLearningStore();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _consumePendingHandoffs();
+    });
+  }
+
+  Future<void> _initLearningStore() async {
+    try {
+      final store = widget.learningStore ??
+          PreferencesIslLearningStore(
+            await ref.read(sharedPreferencesProvider.future),
+          );
+      _learningStore = store;
+      final loaded = await store.loadPracticedIds();
+      if (!mounted) return;
+      setState(() {
+        _practicedIds = loaded;
+        _learningLoaded = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _learningLoaded = true;
+      });
+    }
+  }
+
+  void _consumePendingHandoffs() {
+    final pendingSection = ref.read(pendingGestureMindSectionProvider);
+    final pendingQuery = ref.read(pendingIslLookupQueryProvider);
+    final hasNewSection =
+        pendingSection != null && pendingSection != _appliedPendingSection;
+    final hasNewQuery = pendingQuery != null &&
+        pendingQuery.trim().isNotEmpty &&
+        pendingQuery != _appliedPendingQuery;
+    if (!hasNewSection && !hasNewQuery) return;
+
+    var nextSection = _section;
+    if (hasNewSection) {
+      _appliedPendingSection = pendingSection;
+      if (pendingSection == 'reference') {
+        nextSection = GestureMindSection.reference;
+      } else if (pendingSection == 'learn') {
+        nextSection = GestureMindSection.learn;
+      } else if (pendingSection == 'live') {
+        nextSection = GestureMindSection.live;
+      }
+    }
+    if (hasNewQuery) {
+      _appliedPendingQuery = pendingQuery;
+      _referenceSearchController.text = pendingQuery.trim();
+      nextSection = GestureMindSection.reference;
+    }
+
+    if (mounted) {
+      setState(() => _section = nextSection);
+    }
   }
 
   @override
@@ -49,6 +151,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     if (_ownsController) {
       _controller.dispose();
     }
+    _referenceSearchController.dispose();
+    _composerWordController.dispose();
+    _learnSearchController.dispose();
     unawaited(AppVoice.stop());
     super.dispose();
   }
@@ -57,7 +162,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _speak() async {
+  Future<void> _speakGenericPrediction() async {
     final prediction = _controller.prediction;
     if (prediction == null || prediction.unknown) return;
     final rate = ref.read(settingsProvider).value?.speechRate ?? 1.0;
@@ -67,12 +172,115 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     );
   }
 
+  Future<void> _speakText(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final rate = ref.read(settingsProvider).value?.speechRate ?? 1.0;
+    await AppVoice.speakNow(trimmed, rate: rate);
+  }
+
+  Future<void> _copyComposedText() async {
+    final text = _controller.composedText.trim();
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Copied composed ISL text to clipboard.')),
+    );
+  }
+
+  Future<void> _sendComposedToSharedContext() async {
+    final text = _controller.composedText.trim();
+    if (text.isEmpty) return;
+    await handoffIslTextToSharedContext(
+      ref,
+      text: text,
+      modelVersion: _controller.islModelVersion ?? 'isl-user-composed',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Sent confirmed ISL text to SharedContext.')),
+    );
+    if (GoRouter.maybeOf(context) != null) {
+      context.go(AppRoutes.sharedContext);
+    }
+  }
+
+  Future<void> _saveGenericToVisualMemory(GesturePrediction prediction) async {
+    await saveConfirmedObservation(
+      ref,
+      objectName: prediction.label.replaceAll('_', ' '),
+      relativePosition: 'GestureMind generic recognition',
+      confidence: prediction.confidence,
+      sourceModule: 'gesturemind',
+      category: 'Gesture',
+      provenance: 'user_confirmed',
+      modelVersion: 'hagridv2-singlehand-mlp-v1',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Saved ${prediction.label.replaceAll('_', ' ')} to VisualMemory.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _togglePracticed(String id) async {
+    final next = Set<String>.from(_practicedIds);
+    if (next.contains(id)) {
+      next.remove(id);
+    } else {
+      next.add(id);
+    }
+    setState(() => _practicedIds = next);
+    await _learningStore?.savePracticedIds(next);
+  }
+
+  Future<void> _clearPracticeProgress() async {
+    setState(() => _practicedIds = <String>{});
+    await _learningStore?.clear();
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen<String?>(pendingGestureMindSectionProvider, (_, next) {
+      if (next != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _consumePendingHandoffs();
+        });
+      }
+    });
+    ref.listen<String?>(pendingIslLookupQueryProvider, (_, next) {
+      if (next != null && next.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _consumePendingHandoffs();
+        });
+      }
+    });
+
     final theme = Theme.of(context);
     final status = _controller.status;
     final camera = _controller.camera;
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+
+    if (_section != GestureMindSection.live) {
+      return SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildHeader(theme, status),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+              child: _section == GestureMindSection.reference
+                  ? _buildReferenceView(theme)
+                  : _buildLearnView(theme),
+            ),
+          ],
+        ),
+      );
+    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -82,7 +290,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(theme, status),
-                _buildScrollableContent(theme, status, camera),
+                _buildScrollableLiveContent(theme, status, camera),
               ],
             ),
           );
@@ -91,14 +299,214 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildHeader(theme, status),
-            Expanded(child: _buildContent(theme, status, camera)),
+            Expanded(child: _buildLiveContent(theme, status, camera)),
           ],
         );
       },
     );
   }
 
-  Widget _buildScrollableContent(
+  Widget _buildHeader(ThemeData theme, GestureMindStatus status) {
+    final isIsl = _controller.mode == GestureRecognitionMode.isl;
+    final buttonLabel = switch (status) {
+      GestureMindStatus.running => 'Stop camera',
+      GestureMindStatus.starting => 'Starting…',
+      GestureMindStatus.stopping => 'Stopping…',
+      _ => 'Start camera',
+    };
+    final enabled = status != GestureMindStatus.starting &&
+        status != GestureMindStatus.stopping;
+
+    final titleBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('GestureMind', style: theme.textTheme.headlineMedium),
+        const SizedBox(height: 4),
+        Text(
+          isIsl
+              ? 'Indian Sign Language (ISL) bimanual mode — independent from HaGRIDv2 generic gestures.'
+              : '10 active generic single-hand gestures (+ no_gesture negative class) — not ISL or ASL translation.',
+          style: theme.textTheme.bodyMedium,
+        ),
+      ],
+    );
+
+    final action = PrimaryAction(
+      label: buttonLabel,
+      icon: status == GestureMindStatus.running ? Icons.stop : Icons.play_arrow,
+      onPressed: !enabled
+          ? null
+          : () => status == GestureMindStatus.running
+              ? _controller.stop()
+              : _controller.start(),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+              if (constraints.maxWidth < 520 || textScale > 1.3) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    titleBlock,
+                    if (_section == GestureMindSection.live) ...[
+                      const SizedBox(height: 10),
+                      action,
+                    ],
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: titleBlock),
+                  if (_section == GestureMindSection.live) ...[
+                    const SizedBox(width: 12),
+                    action,
+                  ],
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SegmentedButton<GestureMindSection>(
+                segments: const [
+                  ButtonSegment<GestureMindSection>(
+                    value: GestureMindSection.live,
+                    icon: Icon(Icons.videocam_outlined),
+                    label: Text('Live'),
+                  ),
+                  ButtonSegment<GestureMindSection>(
+                    value: GestureMindSection.reference,
+                    icon: Icon(Icons.menu_book_outlined),
+                    label: Text('Reference'),
+                  ),
+                  ButtonSegment<GestureMindSection>(
+                    value: GestureMindSection.learn,
+                    icon: Icon(Icons.school_outlined),
+                    label: Text('Learn'),
+                  ),
+                ],
+                selected: {_section},
+                onSelectionChanged: (selection) {
+                  ref.read(pendingGestureMindSectionProvider.notifier).state =
+                      null;
+                  _appliedPendingSection = null;
+                  setState(() => _section = selection.first);
+                },
+              ),
+              if (_section == GestureMindSection.live)
+                SegmentedButton<GestureRecognitionMode>(
+                  segments: const [
+                    ButtonSegment<GestureRecognitionMode>(
+                      value: GestureRecognitionMode.genericGestures,
+                      label: Text('Generic'),
+                    ),
+                    ButtonSegment<GestureRecognitionMode>(
+                      value: GestureRecognitionMode.isl,
+                      label: Text('ISL'),
+                    ),
+                  ],
+                  selected: {_controller.mode},
+                  onSelectionChanged: (selection) {
+                    unawaited(_controller.setMode(selection.first));
+                  },
+                ),
+            ],
+          ),
+          if (_section == GestureMindSection.live) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _buildReadinessPill(),
+                FilterChip(
+                  selected: _showLandmarks,
+                  label: const Text('Show landmarks'),
+                  onSelected: (value) => setState(() => _showLandmarks = value),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReadinessPill() {
+    final theme = Theme.of(context);
+    final tokens = AppTokens.of(dark: theme.brightness == Brightness.dark);
+    final (String label, Color color, IconData icon) = switch (_controller.mode) {
+      GestureRecognitionMode.genericGestures => (
+          'HaGRIDv2 11-class · Ready offline',
+          tokens.positive,
+          Icons.check_circle_outline,
+        ),
+      GestureRecognitionMode.isl => switch (_controller.islModelAvailability) {
+          IslModelAvailability.available => (
+              'ISL ready · ${_controller.islModelVersion ?? 'isl-bimanual'}',
+              tokens.positive,
+              Icons.check_circle_outline,
+            ),
+          IslModelAvailability.error => (
+              'ISL model invalid / error',
+              tokens.negative,
+              Icons.error_outline,
+            ),
+          IslModelAvailability.unavailable || IslModelAvailability.unknown => (
+              'ISL model not bundled',
+              tokens.warning,
+              Icons.warning_amber_outlined,
+            ),
+        },
+    };
+    return Semantics(
+      label: 'Model status: $label',
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppTokens.spaceM,
+          vertical: 6,
+        ),
+        decoration: BoxDecoration(
+          color: color.withValues(
+            alpha: theme.brightness == Brightness.dark ? 0.14 : 0.10,
+          ),
+          borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+          border: Border.all(color: color.withValues(alpha: 0.34)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScrollableLiveContent(
     ThemeData theme,
     GestureMindStatus status,
     CameraController? camera,
@@ -108,10 +516,18 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         !camera.value.isInitialized) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: _buildContent(theme, status, camera),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildLiveContent(theme, status, camera),
+            if (_controller.mode == GestureRecognitionMode.isl) ...[
+              const SizedBox(height: 12),
+              _islComposerCard(theme),
+            ],
+          ],
+        ),
       );
     }
-    final prediction = _controller.prediction;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -123,99 +539,90 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        _predictionPanel(theme, prediction, scrollable: false),
+        _predictionPanel(theme, _controller.prediction, scrollable: false),
       ],
     );
   }
 
-  Widget _buildHeader(ThemeData theme, GestureMindStatus status) {
-    final buttonLabel = switch (status) {
-      GestureMindStatus.running => 'Stop camera',
-      GestureMindStatus.starting => 'Starting…',
-      GestureMindStatus.stopping => 'Stopping…',
-      _ => 'Start camera',
-    };
-    final enabled = status != GestureMindStatus.starting && status != GestureMindStatus.stopping;
-    final titleBlock = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('GestureMind', style: theme.textTheme.headlineMedium),
-        const SizedBox(height: 4),
-        Text(
-          '10 active generic single-hand gestures (+ no_gesture negative class) — not ISL or ASL translation.',
-          style: theme.textTheme.bodyMedium,
+  Widget _scrollableState(Widget child) {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: (constraints.maxHeight - 16).clamp(0.0, double.infinity),
+          ),
+          child: Center(child: child),
         ),
-      ],
-    );
-    final action = PrimaryAction(
-      label: buttonLabel,
-      icon: status == GestureMindStatus.running ? Icons.stop : Icons.play_arrow,
-      onPressed: !enabled
-          ? null
-          : () => status == GestureMindStatus.running
-              ? _controller.stop()
-              : _controller.start(),
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-          if (constraints.maxWidth < 520 || textScale > 1.3) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                titleBlock,
-                const SizedBox(height: 10),
-                action,
-              ],
-            );
-          }
-          return Row(
-            children: [
-              Expanded(child: titleBlock),
-              const SizedBox(width: 12),
-              action,
-            ],
-          );
-        },
       ),
     );
   }
 
-  Widget _buildContent(ThemeData theme, GestureMindStatus status, CameraController? camera) {
+  Widget _buildLiveContent(
+    ThemeData theme,
+    GestureMindStatus status,
+    CameraController? camera,
+  ) {
     if (status == GestureMindStatus.unsupported) {
-      return _statusCard(
-        theme,
-        icon: Icons.block,
-        title: 'Not available on this platform',
-        body: _controller.errorMessage ?? 'GestureMind camera recognition is Android-only in this build.',
+      return _scrollableState(
+        _statusCard(
+          theme,
+          icon: Icons.block,
+          title: 'Not available on this platform',
+          body: _controller.errorMessage ??
+              'GestureMind camera recognition is Android-only in this build.',
+        ),
       );
     }
-    if (status == GestureMindStatus.error && _controller.errorCode == 'permission') {
-      return PermissionState(
-        title: 'Camera permission needed',
-        message: _controller.errorMessage ?? 'GestureMind needs camera access to detect gestures.',
-        onRequest: _controller.start,
-        onOpenSettings: openAppSettings,
+    if (status == GestureMindStatus.error &&
+        _controller.errorCode == 'permission') {
+      return _scrollableState(
+        PermissionState(
+          title: 'Camera permission needed',
+          message: _controller.errorMessage ??
+              'GestureMind needs camera access to detect gestures.',
+          onRequest: _controller.start,
+          onOpenSettings: openAppSettings,
+        ),
       );
     }
     if (status == GestureMindStatus.error) {
-      return ErrorState(
-        message: _controller.errorMessage ?? 'The camera pipeline failed to start.',
-        onRetry: _controller.start,
+      return _scrollableState(
+        ErrorState(
+          message: _controller.errorMessage ??
+              'The camera pipeline failed to start.',
+          onRetry: _controller.start,
+        ),
       );
     }
     if (status == GestureMindStatus.starting) {
-      return const LoadingState(message: 'Preparing camera and hand detection…');
+      return const LoadingState(
+        message: 'Preparing camera and hand detection…',
+      );
     }
     if (camera == null || !camera.value.isInitialized) {
-      return EmptyState(
-        icon: Icons.videocam_outlined,
-        title: 'Ready when you are',
-        message: 'Start the camera to see gestures. Frames are processed on this device and never uploaded.',
-        actionLabel: 'Start camera',
-        onAction: _controller.start,
+      if (_controller.mode == GestureRecognitionMode.isl) {
+        return SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _islAvailabilityCard(theme),
+              const SizedBox(height: 12),
+              _islComposerCard(theme),
+            ],
+          ),
+        );
+      }
+      return _scrollableState(
+        EmptyState(
+          icon: Icons.videocam_outlined,
+          title: 'Ready when you are',
+          message:
+              'Start the camera to see gestures. Frames are processed on this device and never uploaded.',
+          actionLabel: 'Start camera',
+          onAction: _controller.start,
+        ),
       );
     }
 
@@ -223,12 +630,10 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth < 700) {
-          // Portrait phones: the camera fills the available height, the
-          // prediction panel sits underneath in its own scroll area.
           return Column(
             children: [
               Expanded(flex: 7, child: _preview(theme, camera)),
-              Expanded(flex: 4, child: _predictionPanel(theme, prediction)),
+              Expanded(flex: 5, child: _predictionPanel(theme, prediction)),
             ],
           );
         }
@@ -242,7 +647,84 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     );
   }
 
-  Widget _statusCard(ThemeData theme, {required IconData icon, required String title, required String body}) {
+  Widget _islAvailabilityCard(ThemeData theme) {
+    final available = _controller.islModelAvailable;
+    final hasError =
+        _controller.islModelAvailability == IslModelAvailability.error;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                available
+                    ? Icons.sign_language_outlined
+                    : hasError
+                        ? Icons.error_outline
+                        : Icons.info_outline,
+                color: available
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.error,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  available
+                      ? 'ISL Bimanual Recognition Ready'
+                      : hasError
+                          ? 'ISL Model Load Error'
+                          : 'ISL Recognition Model Unavailable',
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            available
+                ? 'Start the camera to run dedicated bimanual ISL recognition (${_controller.islModelVersion ?? 'isl-bimanual'}).'
+                : hasError
+                    ? (_controller.islModelError ??
+                        'Dedicated ISL manifest failed validation.')
+                    : 'No trained ISL model (assets/models/isl-bimanual-mlp-v1.json) is bundled in this build. HaGRIDv2 generic gesture outputs are never substituted for ISL. You can still start the camera for live 2-hand MediaPipe landmark preview, or use the Reference and Learn tabs.',
+            style: theme.textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              PrimaryAction(
+                label: 'Start camera',
+                icon: Icons.play_arrow,
+                onPressed: _controller.start,
+              ),
+              SecondaryAction(
+                label: 'Open ISL Reference',
+                icon: Icons.menu_book_outlined,
+                onPressed: () =>
+                    setState(() => _section = GestureMindSection.reference),
+              ),
+              SecondaryAction(
+                label: 'Open Learn Center',
+                icon: Icons.school_outlined,
+                onPressed: () =>
+                    setState(() => _section = GestureMindSection.learn),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusCard(
+    ThemeData theme, {
+    required IconData icon,
+    required String title,
+    required String body,
+  }) {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
@@ -254,9 +736,17 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               children: [
                 Icon(icon, size: 44, color: theme.colorScheme.primary),
                 const SizedBox(height: 12),
-                Text(title, style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+                Text(
+                  title,
+                  style: theme.textTheme.titleLarge,
+                  textAlign: TextAlign.center,
+                ),
                 const SizedBox(height: 8),
-                Text(body, style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
+                Text(
+                  body,
+                  style: theme.textTheme.bodyMedium,
+                  textAlign: TextAlign.center,
+                ),
               ],
             ),
           ),
@@ -273,6 +763,12 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
             ? const Size(480, 640)
             : const Size(640, 480));
     final frame = _controller.frameSize ?? fallbackFrame;
+    final handsToPaint = _controller.mode == GestureRecognitionMode.isl
+        ? _controller.overlayHands
+        : (_controller.overlayLandmarks != null
+            ? [_controller.overlayLandmarks!]
+            : const <List<NormalizedLandmark>>[]);
+
     return Padding(
       padding: const EdgeInsets.only(bottom: AppTokens.spaceS),
       child: ClipRRect(
@@ -280,8 +776,6 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final viewSize = constraints.biggest;
-            // One cover-fit calculation drives BOTH the preview placement and
-            // the landmark overlay, so they cannot drift apart.
             final transform = PreviewTransform.fit(
               frameSize: frame,
               rotationDegrees: _controller.frameRotation,
@@ -295,10 +789,12 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   rect: transform.previewRect(viewSize),
                   child: CameraPreview(camera),
                 ),
-                if (_controller.overlayLandmarks != null && _controller.frameSize != null)
+                if (_showLandmarks &&
+                    handsToPaint.isNotEmpty &&
+                    _controller.frameSize != null)
                   CustomPaint(
                     painter: _LandmarksPainter(
-                      landmarks: _controller.overlayLandmarks!,
+                      hands: handsToPaint,
                       transform: transform,
                     ),
                   ),
@@ -308,7 +804,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   child: IconAction(
                     icon: Icons.cameraswitch,
                     label: 'Switch front or back camera',
-                    onPressed: _controller.canSwitchCamera ? _controller.switchCamera : null,
+                    onPressed: _controller.canSwitchCamera
+                        ? _controller.switchCamera
+                        : null,
                   ),
                 ),
                 Positioned(
@@ -321,15 +819,15 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     ),
                     decoration: BoxDecoration(
                       color: Colors.black.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+                      borderRadius:
+                          BorderRadius.circular(AppTokens.radiusControl),
                     ),
                     child: Text(
-                      _controller.handCount == 1
-                          ? '1 hand detected'
-                          : _controller.handCount == 0
-                              ? 'No hand detected'
-                              : 'Two hands detected — single-hand gestures only',
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                      _handOverlayBannerText(),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
@@ -341,12 +839,41 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     );
   }
 
+  String _handOverlayBannerText() {
+    if (_controller.mode == GestureRecognitionMode.isl) {
+      return '${_controller.handCount} hand(s) · Buffer ${_controller.temporalBufferedFrames}/30';
+    }
+    if (_controller.handCount == 1) return '1 hand detected';
+    if (_controller.handCount == 0) return 'No hand detected';
+    return 'Two hands detected — single-hand gestures only';
+  }
+
   Widget _predictionPanel(
     ThemeData theme,
     GesturePrediction? prediction, {
     bool scrollable = true,
   }) {
-    final content = Column(
+    final content = _controller.mode == GestureRecognitionMode.isl
+        ? _islPredictionPanelContent(theme, prediction)
+        : _genericPredictionPanelContent(theme, prediction);
+
+    if (!scrollable) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+        child: content,
+      );
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(8, 0, 20, 20),
+      child: content,
+    );
+  }
+
+  Widget _genericPredictionPanelContent(
+    ThemeData theme,
+    GesturePrediction? prediction,
+  ) {
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Card(
@@ -383,7 +910,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     runSpacing: 10,
                     children: [
                       SecondaryAction(
-                        label: 'Threshold ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%',
+                        label:
+                            'Threshold ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%',
                         onPressed: _controller.cycleConfidenceThreshold,
                       ),
                     ],
@@ -394,7 +922,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                         ? 'No active gesture / Unknown'
                         : prediction.label.replaceAll('_', ' '),
                     style: theme.textTheme.headlineMedium?.copyWith(
-                      color: prediction.unknown ? theme.colorScheme.error : theme.colorScheme.primary,
+                      color: prediction.unknown
+                          ? theme.colorScheme.error
+                          : theme.colorScheme.primary,
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -428,12 +958,21 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                       PrimaryAction(
                         label: 'Speak',
                         icon: Icons.volume_up,
-                        onPressed: prediction.unknown ? null : _speak,
+                        onPressed:
+                            prediction.unknown ? null : _speakGenericPrediction,
                       ),
                       SecondaryAction(
-                        label: 'Threshold ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%',
+                        label:
+                            'Threshold ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%',
                         onPressed: _controller.cycleConfidenceThreshold,
                       ),
+                      if (!prediction.unknown)
+                        SecondaryAction(
+                          label: 'Save to VisualMemory',
+                          icon: Icons.bookmark_add_outlined,
+                          onPressed: () =>
+                              _saveGenericToVisualMemory(prediction),
+                        ),
                     ],
                   ),
                 ],
@@ -453,26 +992,635 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         ),
       ],
     );
-    if (!scrollable) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-        child: content,
-      );
-    }
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(8, 0, 20, 20),
-      child: content,
+  }
+
+  Widget _islPredictionPanelContent(
+    ThemeData theme,
+    GesturePrediction? prediction,
+  ) {
+    final stabilized = _controller.islStabilizedLabel;
+    final candidate = _controller.pendingCandidate;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'ISL Bimanual Recognition',
+                  style: theme.textTheme.titleLarge,
+                ),
+                const SizedBox(height: 10),
+                if (!_controller.islModelAvailable) ...[
+                  const StatusPill(
+                    label: 'ISL Model Unavailable',
+                    tone: StatusTone.warning,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    _controller.islModelError ??
+                        'No trained ISL model is bundled in assets/models/isl-bimanual-mlp-v1.json. HaGRIDv2 generic outputs are never substituted.',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ] else ...[
+                  if (prediction == null) ...[
+                    Text(
+                      'Waiting for ISL sign…',
+                      style: theme.textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Show 1 or 2 hands cleanly in frame. Predictions require temporal stabilization before confirming.',
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ] else ...[
+                    Text(
+                      prediction.unknown
+                          ? 'Unknown / No active ISL sign'
+                          : prediction.label,
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        color: prediction.unknown
+                            ? theme.colorScheme.error
+                            : theme.colorScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ConfidenceMeter(
+                      value: prediction.confidence,
+                      uncertain: prediction.unknown,
+                      uncertainMessage:
+                          'Uncertain or non-sign frame — ignored by stabilizer.',
+                    ),
+                    const SizedBox(height: 10),
+                    if (stabilized != null)
+                      StatusPill(
+                        label: 'Stabilized sign: $stabilized',
+                        tone: StatusTone.success,
+                      ),
+                  ],
+                  if (candidate != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        borderRadius:
+                            BorderRadius.circular(AppTokens.radiusControl),
+                        color:
+                            theme.colorScheme.primary.withValues(alpha: 0.12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Candidate sign ready: $candidate',
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              PrimaryAction(
+                                label: 'Confirm "$candidate"',
+                                icon: Icons.check,
+                                onPressed: _controller.confirmCandidateSign,
+                              ),
+                              SecondaryAction(
+                                label: 'Dismiss',
+                                onPressed: _controller.dismissCandidateSign,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      SecondaryAction(
+                        label:
+                            'Threshold ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%',
+                        onPressed: _controller.cycleConfidenceThreshold,
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _islComposerCard(theme),
+      ],
+    );
+  }
+
+  Widget _islComposerCard(ThemeData theme) {
+    final composed = _controller.composedText;
+    final hasText = composed.trim().isNotEmpty;
+    final candidate = _controller.pendingCandidate;
+
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'ISL Text & Speech Composer',
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              const StatusPill(
+                label: 'User-confirmed only',
+                tone: StatusTone.info,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Unstable predictions are never auto-spoken. Confirm recognized signs or append tokens below, then speak or send to SharedContext.',
+            style: theme.textTheme.bodySmall,
+          ),
+          if (candidate != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                PrimaryAction(
+                  label: 'Confirm "$candidate"',
+                  icon: Icons.add_task,
+                  onPressed: _controller.confirmCandidateSign,
+                ),
+                SecondaryAction(
+                  label: 'Dismiss',
+                  onPressed: _controller.dismissCandidateSign,
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+              border: Border.all(
+                color: theme.colorScheme.outline.withValues(alpha: 0.4),
+              ),
+            ),
+            child: SelectableText(
+              hasText ? composed : 'No composed ISL text yet.',
+              style: hasText
+                  ? theme.textTheme.titleMedium
+                  : theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _composerWordController,
+                  decoration: const InputDecoration(
+                    labelText: 'Append sign or word',
+                    hintText: 'e.g. HELLO or A',
+                  ),
+                  onSubmitted: (value) {
+                    if (value.trim().isEmpty) return;
+                    _controller.appendComposedToken(value);
+                    _composerWordController.clear();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              SecondaryAction(
+                label: 'Append',
+                onPressed: () {
+                  final text = _composerWordController.text;
+                  if (text.trim().isEmpty) return;
+                  _controller.appendComposedToken(text);
+                  _composerWordController.clear();
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              SecondaryAction(
+                label: 'Space',
+                onPressed: _controller.composedTokens.isEmpty
+                    ? null
+                    : _controller.insertSpace,
+              ),
+              SecondaryAction(
+                label: 'Backspace',
+                icon: Icons.backspace_outlined,
+                onPressed: _controller.composedTokens.isEmpty
+                    ? null
+                    : _controller.backspace,
+              ),
+              SecondaryAction(
+                label: 'Undo',
+                icon: Icons.undo,
+                onPressed: _controller.canUndoComposition
+                    ? _controller.undoComposition
+                    : null,
+              ),
+              SecondaryAction(
+                label: 'Clear',
+                onPressed: _controller.composedTokens.isEmpty &&
+                        _controller.pendingCandidate == null
+                    ? null
+                    : _controller.clearComposition,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              PrimaryAction(
+                label: 'Speak text',
+                icon: Icons.volume_up,
+                onPressed: hasText ? () => _speakText(composed) : null,
+              ),
+              SecondaryAction(
+                label: 'Stop speech',
+                icon: Icons.stop_circle_outlined,
+                onPressed: () => unawaited(AppVoice.stop()),
+              ),
+              SecondaryAction(
+                label: 'Copy',
+                icon: Icons.copy,
+                onPressed: hasText ? _copyComposedText : null,
+              ),
+              PrimaryAction(
+                label: 'Send to SharedContext',
+                icon: Icons.send,
+                onPressed: hasText ? _sendComposedToSharedContext : null,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReferenceView(ThemeData theme) {
+    final query = _referenceSearchController.text;
+    final hasQuery = query.trim().isNotEmpty;
+    final outcome = hasQuery
+        ? IslReferenceCatalog.lookup(
+            query,
+            allowFingerspellingFallback: _allowFingerspelling,
+          )
+        : null;
+    final browseEntries = hasQuery
+        ? const <IslSignEntry>[]
+        : IslReferenceCatalog.search('', category: _referenceCategory);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  StatusPill(
+                    label: IslReferenceCatalog.grammarUnavailableLabel,
+                    tone: StatusTone.warning,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                IslReferenceCatalog.grammarDisclaimer,
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _referenceSearchController,
+                decoration: InputDecoration(
+                  labelText: 'Look up word, letter, or number in ISL',
+                  hintText: 'Try Help, Water, A, 5, or a name to fingerspell',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: hasQuery
+                      ? IconButton(
+                          tooltip: 'Clear reference query',
+                          onPressed: () {
+                            _referenceSearchController.clear();
+                            setState(() {});
+                          },
+                          icon: const Icon(Icons.clear),
+                        )
+                      : null,
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Fingerspelling fallback (A–Z / 0–9)'),
+                subtitle: const Text(
+                  'Spell missing dictionary words letter-by-letter instead of faking word signs.',
+                ),
+                value: _allowFingerspelling,
+                onChanged: (value) =>
+                    setState(() => _allowFingerspelling = value),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (outcome != null) ...[
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    StatusPill(
+                      label: outcome.kind == LookupKind.missing
+                          ? 'No dictionary match'
+                          : outcome.modeLabel,
+                      tone: outcome.kind == LookupKind.dictionaryMatch
+                          ? StatusTone.success
+                          : outcome.kind == LookupKind.fingerspellingFallback
+                              ? StatusTone.info
+                              : StatusTone.warning,
+                    ),
+                    Text(
+                      'Query: “${outcome.query}”',
+                      style: theme.textTheme.titleSmall,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (outcome.kind == LookupKind.dictionaryMatch)
+                  for (final entry in outcome.matches)
+                    _signReferenceCard(theme, entry)
+                else if (outcome.kind == LookupKind.fingerspellingFallback) ...[
+                  Text(
+                    'Not in offline word dictionary — A–Z / 0–9 fingerspelling fallback:',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final tile in outcome.fingerspelling)
+                        Chip(label: Text(tile.character)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  for (final tile in outcome.fingerspelling)
+                    if (tile.entry != null)
+                      _signReferenceCard(theme, tile.entry!),
+                ] else
+                  const EmptyState(
+                    icon: Icons.search_off,
+                    title: 'No matching ISL reference entry',
+                    message:
+                        'Enable fingerspelling fallback or search an ISL letter (A–Z), number (0–9), or common word.',
+                  ),
+              ],
+            ),
+          ),
+        ] else ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilterChip(
+                selected: _referenceCategory == null,
+                label: const Text('All'),
+                onSelected: (_) => setState(() => _referenceCategory = null),
+              ),
+              for (final cat in IslCategory.values)
+                FilterChip(
+                  selected: _referenceCategory == cat,
+                  label: Text(cat.displayName),
+                  onSelected: (_) => setState(() => _referenceCategory = cat),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (final entry in browseEntries) _signReferenceCard(theme, entry),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildLearnView(ThemeData theme) {
+    final total = IslReferenceCatalog.allEntries.length;
+    final practicedCount = _practicedIds.length;
+    final progress = total == 0 ? 0.0 : (practicedCount / total).clamp(0.0, 1.0);
+    final entries = IslReferenceCatalog.search(
+      _learnSearchController.text,
+      category: _learnCategory,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'ISL Learning Center',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  StatusPill(
+                    label: '$practicedCount / $total practiced',
+                    tone: StatusTone.info,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              LinearProgressIndicator(value: progress),
+              const SizedBox(height: 10),
+              Text(
+                _controller.islModelAvailable
+                    ? 'Live ISL model loaded (${_controller.islModelVersion ?? 'isl-bimanual'}). Switch to Live -> ISL to test signs; educator review is still recommended.'
+                    : 'Self-guided reference mode: automated live ISL accuracy scoring is unavailable because no trained ISL model is bundled. Mark signs practiced locally after reviewing the guidance.',
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  SecondaryAction(
+                    label: 'Reset progress',
+                    onPressed:
+                        practicedCount == 0 ? null : _clearPracticeProgress,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _learnSearchController,
+          decoration: InputDecoration(
+            labelText: 'Search ISL signs to practice',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _learnSearchController.text.isNotEmpty
+                ? IconButton(
+                    tooltip: 'Clear learn search',
+                    onPressed: () {
+                      _learnSearchController.clear();
+                      setState(() {});
+                    },
+                    icon: const Icon(Icons.clear),
+                  )
+                : null,
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilterChip(
+              selected: _learnCategory == null,
+              label: const Text('All'),
+              onSelected: (_) => setState(() => _learnCategory = null),
+            ),
+            for (final cat in IslCategory.values)
+              FilterChip(
+                selected: _learnCategory == cat,
+                label: Text(cat.displayName),
+                onSelected: (_) => setState(() => _learnCategory = cat),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (!_learningLoaded)
+          const LoadingState(message: 'Loading local practice progress…')
+        else if (entries.isEmpty)
+          const EmptyState(
+            icon: Icons.school_outlined,
+            title: 'No matching ISL signs',
+            message: 'Try clearing the search query or choosing All categories.',
+          )
+        else
+          for (final entry in entries)
+            _signReferenceCard(theme, entry, showPracticeToggle: true),
+      ],
+    );
+  }
+
+  Widget _signReferenceCard(
+    ThemeData theme,
+    IslSignEntry entry, {
+    bool showPracticeToggle = false,
+  }) {
+    final practiced = _practicedIds.contains(entry.id);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(entry.label, style: theme.textTheme.titleMedium),
+                StatusPill(
+                  label: entry.handedness.label,
+                  tone: entry.handedness == IslHandedness.twoHand
+                      ? StatusTone.info
+                      : StatusTone.neutral,
+                ),
+                StatusPill(
+                  label: entry.motionLabel,
+                  tone: entry.isDynamic ? StatusTone.warning : StatusTone.neutral,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(entry.guidance, style: theme.textTheme.bodyMedium),
+            if (entry.variantNote != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                entry.variantNote!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                SecondaryAction(
+                  label: 'Speak',
+                  icon: Icons.volume_up,
+                  onPressed: () => _speakText(entry.label),
+                ),
+                if (showPracticeToggle)
+                  practiced
+                      ? PrimaryAction(
+                          label: 'Practiced',
+                          icon: Icons.check_circle,
+                          onPressed: () => _togglePracticed(entry.id),
+                        )
+                      : SecondaryAction(
+                          label: 'Mark practiced',
+                          icon: Icons.check_circle_outline,
+                          onPressed: () => _togglePracticed(entry.id),
+                        ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
 
 class _LandmarksPainter extends CustomPainter {
   const _LandmarksPainter({
-    required this.landmarks,
+    required this.hands,
     required this.transform,
   });
 
-  final List<NormalizedLandmark> landmarks;
+  final List<List<NormalizedLandmark>> hands;
   final PreviewTransform transform;
 
   static const _connections = [
@@ -486,21 +1634,32 @@ class _LandmarksPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (landmarks.length < 21) return;
-    final point = <Offset>[for (final lm in landmarks) transform.map(lm.x, lm.y)];
-    final paint = Paint()
-      ..color = const Color(0xFF34D399)
-      ..strokeWidth = 2;
-    for (final pair in _connections) {
-      canvas.drawLine(point[pair[0]], point[pair[1]], paint);
-    }
-    final dot = Paint()..color = const Color(0xFF7C5CFF);
-    for (final offset in point) {
-      canvas.drawCircle(offset, 3.5, dot);
+    for (var handIdx = 0; handIdx < hands.length; handIdx++) {
+      final landmarks = hands[handIdx];
+      if (landmarks.length < 21) continue;
+      final points = <Offset>[
+        for (final lm in landmarks) transform.map(lm.x, lm.y),
+      ];
+      final lineColor = handIdx == 0
+          ? const Color(0xFF34D399)
+          : const Color(0xFF22D3EE);
+      final dotColor = handIdx == 0
+          ? const Color(0xFF7C5CFF)
+          : const Color(0xFFF59E0B);
+      final paint = Paint()
+        ..color = lineColor
+        ..strokeWidth = 2;
+      for (final pair in _connections) {
+        canvas.drawLine(points[pair[0]], points[pair[1]], paint);
+      }
+      final dot = Paint()..color = dotColor;
+      for (final offset in points) {
+        canvas.drawCircle(offset, 3.5, dot);
+      }
     }
   }
 
   @override
   bool shouldRepaint(_LandmarksPainter old) =>
-      old.landmarks != landmarks || old.transform != transform;
+      old.hands != hands || old.transform != transform;
 }

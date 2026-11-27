@@ -6,14 +6,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mediapipe_vision/mediapipe_vision.dart';
 
+import 'package:neurosense_x/app/providers.dart';
 import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
 import 'package:neurosense_x/core/inference/manifest_model.dart';
 import 'package:neurosense_x/core/inference/mlp_engine.dart';
+import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
+import 'package:neurosense_x/features/gesturemind/data/isl_learning_store.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_controller.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_screen.dart';
+import 'package:neurosense_x/features/sharedcontext/data/conversation_store.dart';
 import 'package:neurosense_x/shared/widgets/confidence_meter.dart';
 import 'package:neurosense_x/shared/widgets/state_view.dart';
 import 'package:neurosense_x/shared/widgets/status_pill.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeCameraController extends CameraController {
   FakeCameraController(CameraDescription description)
@@ -272,5 +277,123 @@ void main() {
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
+  });
+
+  testWidgets('ISL mode shows honest unavailable state, composer sends to SharedContext, and Reference/Learn tabs work',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = null;
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+
+    final controller = GestureMindController(
+      islService: IslInferenceService(assetLoader: (_) async => null),
+    );
+    final learningStore = InMemoryIslLearningStore();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          initialPreferencesProvider.overrideWithValue(prefs),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: InkRipple.splashFactory),
+          home: Scaffold(
+            body: GestureMindScreen(
+              controller: controller,
+              learningStore: learningStore,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Switch to ISL mode.
+    await tester.tap(find.text('ISL'));
+    await tester.pumpAndSettle();
+    expect(find.text('ISL Recognition Model Unavailable'), findsOneWidget);
+    expect(find.text('ISL Text & Speech Composer'), findsOneWidget);
+
+    // Append text and send to SharedContext.
+    final wordField = find.widgetWithText(TextField, 'Append sign or word');
+    await tester.ensureVisible(wordField);
+    await tester.enterText(wordField, 'HELP');
+    final appendBtn = find.text('Append');
+    await tester.ensureVisible(appendBtn);
+    await tester.tap(appendBtn);
+    await tester.pump();
+    expect(find.text('HELP'), findsOneWidget);
+
+    final sendBtn = find.widgetWithText(FilledButton, 'Send to SharedContext');
+    await tester.ensureVisible(sendBtn);
+    await tester.tap(sendBtn);
+    await tester.pumpAndSettle();
+
+    final savedMessages = await PreferencesConversationStore(prefs).load();
+    expect(savedMessages.length, 1);
+    expect(savedMessages.first.text, 'HELP');
+    expect(savedMessages.first.channel, 'isl');
+    expect(savedMessages.first.provenance, 'isl_confirmed');
+
+    // Switch to Reference tab and perform lookup + fingerspelling fallback.
+    final refTab = find.text('Reference');
+    await tester.ensureVisible(refTab);
+    await tester.tap(refTab);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Full ISL Grammar Translation: Not available'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Look up word, letter, or number in ISL'),
+      'Ria',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Fingerspelling'), findsOneWidget);
+
+    // Switch to Learn tab and mark a sign practiced.
+    final learnTab = find.text('Learn');
+    await tester.ensureVisible(learnTab);
+    await tester.tap(learnTab);
+    await tester.pumpAndSettle();
+    expect(find.text('ISL Learning Center'), findsOneWidget);
+    final markButtons = find.text('Mark practiced');
+    expect(markButtons, findsWidgets);
+    await tester.ensureVisible(markButtons.first);
+    await tester.tap(markButtons.first);
+    await tester.pumpAndSettle();
+    expect(await learningStore.loadPracticedIds(), isNotEmpty);
+
+    controller.dispose();
+  });
+
+  testWidgets('pendingGestureMindSectionProvider and pendingIslLookupQueryProvider open Reference lookup',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = null;
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+
+    final controller = GestureMindController();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          initialPreferencesProvider.overrideWithValue(prefs),
+          pendingGestureMindSectionProvider.overrideWith((ref) => 'reference'),
+          pendingIslLookupQueryProvider.overrideWith((ref) => 'Water'),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: InkRipple.splashFactory),
+          home: Scaffold(
+            body: GestureMindScreen(
+              controller: controller,
+              learningStore: InMemoryIslLearningStore(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Dictionary Lookup'), findsOneWidget);
+    expect(find.text('Water'), findsWidgets);
+    controller.dispose();
   });
 }

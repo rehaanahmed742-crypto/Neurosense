@@ -11,6 +11,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:neurosense_x/app/providers.dart';
+import 'package:neurosense_x/core/events/app_event.dart';
 import 'package:neurosense_x/core/routing/app_router.dart';
 import 'package:neurosense_x/core/theme/app_theme.dart';
 import 'package:neurosense_x/features/dashboard/presentation/dashboard_screen.dart';
@@ -245,5 +246,84 @@ void main() {
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _savePng(tester, captureKey, 'shell_desktop_dashboard.png');
+  });
+
+  testWidgets('ISL & Reference quick entry sets pendingGestureMindSectionProvider and navigates to GestureMind',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    late WidgetRef capturedRef;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          permissionReaderProvider.overrideWithValue((_) async => DevicePermissionState.unavailable),
+        ],
+        child: Consumer(
+          builder: (context, ref, _) {
+            capturedRef = ref;
+            return MaterialApp.router(
+              debugShowCheckedModeBanner: false,
+              theme: AppTheme.buildTheme(dark: true),
+              routerConfig: ref.watch(routerProvider),
+            );
+          },
+        ),
+      ),
+    );
+    await _settleAsync(tester);
+
+    expect(find.text('ISL & Reference'), findsOneWidget);
+    await tester.ensureVisible(find.text('ISL & Reference'));
+    await tester.tap(find.text('ISL & Reference'));
+    await _settleAsync(tester);
+
+    expect(capturedRef.read(pendingGestureMindSectionProvider), 'reference');
+    expect(find.text('GestureMind'), findsWidgets);
+  });
+
+  testWidgets('Dashboard renders AppEvent provenance alongside recentActivityProvider', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = ProviderContainer(
+      overrides: [
+        permissionReaderProvider.overrideWithValue((_) async => DevicePermissionState.unavailable),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    container.read(appEventLogProvider.notifier).record(
+          AppEvent(
+            id: 'evt-dash-1',
+            sourceModule: 'isl',
+            timestamp: DateTime(2026, 11, 27, 10, 15),
+            eventType: 'isl_handoff',
+            modelVersion: 'isl-bimanual-mlp-v1',
+            userConfirmed: true,
+            summary: 'Confirmed ISL text sent to SharedContext',
+          ),
+        );
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.buildTheme(dark: true),
+          home: const Scaffold(body: DashboardScreen()),
+        ),
+      ),
+    );
+    await _settleAsync(tester);
+
+    expect(find.text('Recent activity'), findsOneWidget);
+    expect(find.text('Session event log & provenance'), findsOneWidget);
+    expect(find.text('Confirmed ISL text sent to SharedContext'), findsOneWidget);
+    expect(find.textContaining('isl · isl_handoff · Confirmed · isl-bimanual-mlp-v1'), findsOneWidget);
   });
 }

@@ -7,9 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/events/app_event.dart';
 import '../core/inference/manifest_model.dart';
 import '../core/theme/app_tokens.dart';
+import '../features/sharedcontext/data/conversation_message.dart';
 import '../features/sharedcontext/data/conversation_store.dart';
+import '../features/visualmemory/data/observation.dart';
 import '../features/visualmemory/data/observation_store.dart';
 
 /// User-controlled accessibility preferences, stored locally only.
@@ -345,3 +348,120 @@ class SettingsNotifier extends AsyncNotifier<AccessibilitySettings> {
     await prefs.setBool('background_shake_enabled', next.backgroundShakeEnabled);
   }
 }
+
+/// Checks whether a dedicated ISL trained manifest is bundled in assets.
+final islModelBundledProvider = FutureProvider<bool>((ref) async {
+  final bundledKeys = await _loadBundledAssetKeys();
+  return _assetPresent('assets/models/isl-bimanual-mlp-v1.json', bundledKeys);
+});
+
+/// Cross-module navigation handoff into GestureMind sections ('live' | 'reference' | 'learn').
+final pendingGestureMindSectionProvider = StateProvider<String?>((ref) => null);
+
+/// Cross-module lookup query handed off from SharedContext into GestureMind ISL Reference.
+final pendingIslLookupQueryProvider = StateProvider<String?>((ref) => null);
+
+/// Bounded in-memory log of local typed events across modules (never uploaded).
+class AppEventLogNotifier extends Notifier<List<AppEvent>> {
+  static const int maxEvents = 50;
+
+  @override
+  List<AppEvent> build() => const [];
+
+  void record(AppEvent event) {
+    final next = [event, ...state];
+    state = List.unmodifiable(next.take(maxEvents));
+  }
+
+  void clear() {
+    state = const [];
+  }
+}
+
+final appEventLogProvider =
+    NotifierProvider<AppEventLogNotifier, List<AppEvent>>(AppEventLogNotifier.new);
+
+/// Persists a user-confirmed observation from MindPicture, BioSense, or GestureMind
+/// into VisualMemory local storage and records a typed AppEvent.
+Future<void> saveConfirmedObservation(
+  WidgetRef ref, {
+  required String objectName,
+  required String relativePosition,
+  required double confidence,
+  required String sourceModule,
+  String category = 'General',
+  String provenance = 'user_confirmed',
+  String? note,
+  String? modelVersion,
+}) async {
+  final name = objectName.trim();
+  if (name.isEmpty) return;
+  final prefs = await ref.read(sharedPreferencesProvider.future);
+  final store = PreferencesObservationStore(prefs);
+  final existing = await store.load();
+  final now = DateTime.now();
+  final obs = Observation(
+    id: now.microsecondsSinceEpoch.toString(),
+    objectName: name,
+    relativePosition: relativePosition.trim(),
+    confidence: confidence.clamp(0.0, 1.0),
+    createdAt: now,
+    note: note?.trim().isEmpty ?? true ? null : note!.trim(),
+    category: category,
+    sourceModule: sourceModule,
+    provenance: provenance,
+  );
+  await store.save([obs, ...existing]);
+  ref.invalidate(recentActivityProvider);
+  ref.read(appEventLogProvider.notifier).record(
+        AppEvent(
+          id: obs.id,
+          sourceModule: sourceModule,
+          timestamp: now,
+          eventType: 'observation_saved',
+          modelVersion: modelVersion,
+          label: name,
+          confidence: obs.confidence,
+          userConfirmed: true,
+          summary: '$name saved to VisualMemory from $sourceModule',
+        ),
+      );
+}
+
+/// Appends user-confirmed ISL text into SharedContext local storage and logs an AppEvent.
+Future<void> handoffIslTextToSharedContext(
+  WidgetRef ref, {
+  required String text,
+  String sender = 'non_speaking_user',
+  String? modelVersion,
+}) async {
+  final trimmed = text.trim();
+  if (trimmed.isEmpty) return;
+  final prefs = await ref.read(sharedPreferencesProvider.future);
+  final store = PreferencesConversationStore(prefs);
+  final existing = await store.load();
+  final now = DateTime.now();
+  final msg = ConversationMessage(
+    id: now.microsecondsSinceEpoch.toString(),
+    text: trimmed,
+    sender: sender,
+    channel: 'isl',
+    provenance: 'isl_confirmed',
+    createdAt: now,
+  );
+  await store.save([...existing, msg]);
+  ref.invalidate(recentActivityProvider);
+  ref.read(appEventLogProvider.notifier).record(
+        AppEvent(
+          id: msg.id,
+          sourceModule: 'isl',
+          timestamp: now,
+          eventType: 'isl_handoff',
+          modelVersion: modelVersion,
+          label: trimmed,
+          userConfirmed: true,
+          summary: 'Confirmed ISL text sent to SharedContext',
+        ),
+      );
+}
+

@@ -18,6 +18,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "engines" / "python"))
 
+import numpy as np
+
+from neurosense_bio.experiments import (  # noqa: E402
+    compute_inverse_freq_class_weights,
+    extract_log_mel_statistics,
+)
 from neurosense_bio.features import (  # noqa: E402
     wav_bytes_to_features,
     write_esc50_jsonl,

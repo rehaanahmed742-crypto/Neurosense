@@ -76,6 +76,52 @@ class SafePathScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              const SizedBox(height: AppTokens.spaceXL),
+              AppCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.science_outlined, size: 20, color: theme.colorScheme.primary),
+                        const SizedBox(width: AppTokens.spaceS),
+                        Expanded(
+                          child: Text(
+                            'Experimental perception research',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppTokens.spaceS),
+                    const StatusPill(
+                      label: 'Planned / Unavailable — no depth model bundled',
+                      tone: StatusTone.neutral,
+                    ),
+                    const SizedBox(height: AppTokens.spaceM),
+                    _row(
+                      theme,
+                      Icons.straighten_outlined,
+                      'Relative disparity != metric distance: lightweight monocular depth '
+                      'candidates (e.g., MiDaS v2.1 Small TFLite, Depth Anything V2 Small) '
+                      'estimate relative inverse depth only, not calibrated meters.',
+                    ),
+                    _row(
+                      theme,
+                      Icons.wb_shade_outlined,
+                      'Known failure modes: low lighting, glass or reflective surfaces, '
+                      'uniform walls, and sudden drop-offs (stairs or curbs) can yield '
+                      'unreliable disparity.',
+                    ),
+                    _row(
+                      theme,
+                      Icons.download_for_offline_outlined,
+                      'Zero large model download is performed without approval. No live '
+                      'navigation, collision prevention, or mobility-aid replacement is claimed.',
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: AppTokens.spaceL),
               PrimaryAction(
                 label: 'How it will work',
@@ -91,6 +137,7 @@ class SafePathScreen extends StatelessWidget {
                     Text('Important limits', style: theme.textTheme.titleMedium),
                     const SizedBox(height: AppTokens.spaceS),
                     const Text('• Never a guarantee of a safe path or collision prevention.'),
+                    const Text('• Not a navigation system — supplementary environmental research only.'),
                     const Text('• Does not replace a white cane, guide dog or other mobility aid.'),
                     const Text('• No distance measurement is performed without a validated depth model.'),
                   ],
@@ -107,6 +154,7 @@ class SafePathScreen extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceS),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: theme.colorScheme.onSurface.withValues(alpha: 0.7)),
           const SizedBox(width: AppTokens.spaceM),

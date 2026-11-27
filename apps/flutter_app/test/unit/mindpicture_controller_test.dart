@@ -361,4 +361,153 @@ void main() {
     expect(capture.initializeCalls, 2);
     controller.dispose();
   });
+
+  test('sceneSummary produces deterministic 2D natural-language summary without distance claims', () async {
+    final detector = FakeDetector()
+      ..onDetect = (_) async => const DetectionResult(
+            objects: [
+              DetectedObject(
+                label: 'chair',
+                score: 0.9,
+                left: 10,
+                top: 20,
+                right: 90,
+                bottom: 200,
+              ),
+              DetectedObject(
+                label: 'bottle',
+                score: 0.85,
+                left: 130,
+                top: 40,
+                right: 170,
+                bottom: 180,
+              ),
+            ],
+            imageWidth: 300,
+            imageHeight: 400,
+          );
+    final controller = MindPictureController(
+      detector: detector,
+      capture: FakeCapture(),
+    );
+    expect(controller.sceneSummary(), 'No supported objects were detected.');
+
+    await controller.initialize();
+    await controller.captureAndAnalyze();
+    expect(
+      controller.sceneSummary(),
+      'Detected a chair on the left side of the image and a bottle in the middle of the image.',
+    );
+
+    // Three objects including vowel-initial label.
+    detector.onDetect = (_) async => const DetectionResult(
+          objects: [
+            DetectedObject(label: 'apple', score: 0.8, left: 10, top: 10, right: 50, bottom: 50),
+            DetectedObject(label: 'cup', score: 0.75, left: 130, top: 10, right: 170, bottom: 50),
+            DetectedObject(label: 'laptop', score: 0.7, left: 220, top: 10, right: 280, bottom: 50),
+          ],
+          imageWidth: 300,
+          imageHeight: 300,
+        );
+    await controller.captureAndAnalyze();
+    expect(
+      controller.sceneSummary(),
+      'Detected an apple on the left side of the image, a cup in the middle of the image, '
+      'and a laptop on the right side of the image.',
+    );
+    controller.dispose();
+  });
+
+  test('analyzeImageFile updates dimensions, respects timeout/busy guard, and never deletes user file', () async {
+    final tempDir = Directory.systemTemp.createTempSync('mindpicture_file_test_');
+    addTearDown(() {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    final cameraFile = File('${tempDir.path}/camera_capture.jpg')..writeAsBytesSync([1, 2, 3]);
+    final userFile = File('${tempDir.path}/user_selected.jpg')..writeAsBytesSync([4, 5, 6]);
+
+    final detectCompleter = Completer<DetectionResult>();
+    var useCompleter = false;
+    final detector = FakeDetector()
+      ..onDetect = (path) {
+        if (useCompleter) return detectCompleter.future;
+        return Future.value(
+          const DetectionResult(
+            objects: [
+              DetectedObject(
+                label: 'bottle',
+                score: 0.93,
+                left: 400,
+                top: 100,
+                right: 600,
+                bottom: 500,
+              ),
+            ],
+            imageWidth: 1000,
+            imageHeight: 800,
+          ),
+        );
+      };
+    final capture = FakeCapture()..onCapture = () async => cameraFile.path;
+    final controller = MindPictureController(
+      detector: detector,
+      capture: capture,
+      operationTimeout: const Duration(milliseconds: 40),
+    );
+
+    // Works directly without needing camera initialization first.
+    await controller.analyzeImageFile(userFile.path);
+    expect(detector.initializeCalls, 1);
+    expect(capture.initializeCalls, 0);
+    expect(controller.status, MindPictureStatus.result);
+    expect(controller.imagePath, userFile.path);
+    expect(controller.imageWidth, 1000);
+    expect(controller.imageHeight, 800);
+    expect(controller.detections.single.label, 'bottle');
+    expect(controller.sceneSummary(), 'Detected a bottle in the middle of the image.');
+
+    // Clear and dispose must NOT delete the user-selected file.
+    controller.clear();
+    expect(userFile.existsSync(), isTrue);
+
+    // Capturing from camera then replacing with userFile deletes camera temp file, keeps userFile.
+    await controller.initialize();
+    await controller.captureAndAnalyze();
+    expect(cameraFile.existsSync(), isTrue);
+    await controller.analyzeImageFile(userFile.path);
+    expect(cameraFile.existsSync(), isFalse);
+    expect(userFile.existsSync(), isTrue);
+
+    // Busy guard ignores duplicate analyzeImageFile calls while in flight.
+    useCompleter = true;
+    final first = controller.analyzeImageFile(userFile.path);
+    final second = controller.analyzeImageFile(userFile.path);
+    expect(controller.status, MindPictureStatus.analyzing);
+    detectCompleter.complete(
+      const DetectionResult(objects: [], imageWidth: 640, imageHeight: 480),
+    );
+    await Future.wait([first, second]);
+    expect(detector.detectCalls, 4);
+
+    // Timeout on analyzeImageFile surfaces error and still keeps userFile intact.
+    final hangingController = MindPictureController(
+      detector: FakeDetector()
+        ..onDetect = (_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          return const DetectionResult(objects: [], imageWidth: 640, imageHeight: 480);
+        },
+      capture: FakeCapture(),
+      operationTimeout: const Duration(milliseconds: 25),
+    );
+    await hangingController.analyzeImageFile(userFile.path);
+    expect(hangingController.status, MindPictureStatus.error);
+    expect(hangingController.errorCode, 'timeout');
+    expect(hangingController.lastFailedAction, MindPictureAction.analyzeFile);
+    expect(userFile.existsSync(), isTrue);
+
+    controller.dispose();
+    hangingController.dispose();
+    expect(userFile.existsSync(), isTrue);
+  });
 }

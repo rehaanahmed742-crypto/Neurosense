@@ -16,6 +16,23 @@ import '../data/audio_features.dart';
 
 enum BioSenseStatus { idle, starting, recording, analyzing, result, error, unsupported }
 
+/// Non-audio prediction summary retained only in memory for the current session.
+class BioSenseHistoryEntry {
+  const BioSenseHistoryEntry({
+    required this.label,
+    required this.confidence,
+    required this.unknown,
+    required this.featureCount,
+    required this.timestamp,
+  });
+
+  final String label;
+  final double confidence;
+  final bool unknown;
+  final int featureCount;
+  final DateTime timestamp;
+}
+
 List<double> _extractWavFeaturesIsolate(Uint8List bytes) => wavBytesToFeatures(bytes);
 
 /// Owns a short recording, extracts features, and classifies locally.
@@ -39,6 +56,7 @@ class BioSenseController extends ChangeNotifier {
 
   static const Duration minRecordingDuration = Duration(milliseconds: 500);
   static const Duration defaultMaxRecordingDuration = Duration(seconds: 15);
+  static const int maxHistoryEntries = 10;
   static const List<String> defaultSupportedClasses = [
     'cat',
     'cow',
@@ -70,6 +88,7 @@ class BioSenseController extends ChangeNotifier {
   GesturePrediction? prediction;
   int featureCount = 0;
   Duration recordingDuration = Duration.zero;
+  List<BioSenseHistoryEntry> history = const [];
 
   String? _activeRecordingPath;
   Timer? _elapsedTimer;
@@ -232,9 +251,21 @@ class BioSenseController extends ChangeNotifier {
       final engine = await _engineCache!;
       if (_disposed) return;
       prediction = engine.classify(features, threshold: 0.5);
+      final result = prediction!;
+      history = List.unmodifiable(
+        [
+          BioSenseHistoryEntry(
+            label: result.label,
+            confidence: result.confidence,
+            unknown: result.unknown,
+            featureCount: featureCount,
+            timestamp: DateTime.now(),
+          ),
+          ...history,
+        ].take(maxHistoryEntries),
+      );
       status = BioSenseStatus.result;
       AppFeedback.medium();
-      final result = prediction!;
       unawaited(
         AppVoice.announce(
           result.unknown ? 'Uncertain sound' : 'Possible class ${result.label}',
@@ -295,6 +326,16 @@ class BioSenseController extends ChangeNotifier {
         unawaited(_abortActiveRecording());
       }
     }
+  }
+
+  Future<void> retry() async {
+    if (_disposed ||
+        status == BioSenseStatus.starting ||
+        status == BioSenseStatus.recording ||
+        status == BioSenseStatus.analyzing) {
+      return;
+    }
+    await start();
   }
 
   void reset() {

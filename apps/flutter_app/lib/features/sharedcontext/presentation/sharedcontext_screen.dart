@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../app/providers.dart';
+import '../../../../core/routing/app_router.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../shared/widgets/app_button.dart';
 import '../../../../shared/widgets/app_card.dart';
@@ -79,10 +82,53 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
   }
 
   Future<void> _confirm() async {
-    await _controller.confirmDraft(sender: _sender, channel: _channel);
+    await _controller.confirmDraft(
+      sender: _sender,
+      channel: _channel,
+      provenance: _channel == 'speech' ? 'speech' : 'typed',
+    );
     if (!mounted) return;
     _draftController.clear();
     ref.invalidate(recentActivityProvider);
+  }
+
+  Future<void> _copyMessage(ConversationMessage message) async {
+    await Clipboard.setData(ClipboardData(text: message.text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Message copied to clipboard.')),
+    );
+  }
+
+  Future<void> _editMessage(ConversationMessage message) async {
+    final updatedText = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => _EditMessageDialog(initialText: message.text),
+    );
+    if (updatedText == null || updatedText.trim().isEmpty) return;
+    await _controller.editMessage(message.id, updatedText);
+    if (mounted) ref.invalidate(recentActivityProvider);
+  }
+
+  Future<void> _deleteMessage(ConversationMessage message) async {
+    final confirmed = await showConfirmDialog(
+      context: context,
+      title: 'Delete message?',
+      message: 'This message will be removed from this device.',
+      confirmLabel: 'Delete',
+    );
+    if (confirmed == true) {
+      await _controller.deleteMessage(message.id);
+      if (mounted) ref.invalidate(recentActivityProvider);
+    }
+  }
+
+  void _lookupInIsl(ConversationMessage message) {
+    ref.read(pendingIslLookupQueryProvider.notifier).state = message.text;
+    ref.read(pendingGestureMindSectionProvider.notifier).state = 'reference';
+    if (GoRouter.maybeOf(context) != null) {
+      context.go(AppRoutes.gestureMind);
+    }
   }
 
   Future<void> _clearConversation() async {
@@ -397,8 +443,17 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
             ],
           ),
           const SizedBox(height: AppTokens.spaceM),
+          if (!isTextMode) ...[
+            Text(
+              'Android speech recognition may require network or cloud speech services '
+              'depending on your device configuration. Text mode and speech output stay offline.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: AppTokens.spaceS),
+          ],
           Text(
-            'Gesture replies are not integrated in this module. Your text is never silently rewritten.',
+            'Your text is never silently rewritten. Use "Look up in ISL" on any message '
+            'to open it in GestureMind ISL Reference.',
             style: theme.textTheme.bodySmall,
           ),
         ],
@@ -419,7 +474,14 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
       child: Column(
         children: [
           for (final message in _controller.messages)
-            _MessageBubble(message: message, onSpeak: () => _controller.speak(message.text)),
+            _MessageBubble(
+              message: message,
+              onSpeak: () => _controller.speak(message.text),
+              onCopy: () => _copyMessage(message),
+              onEdit: () => _editMessage(message),
+              onDelete: () => _deleteMessage(message),
+              onLookupIsl: () => _lookupInIsl(message),
+            ),
         ],
       ),
     );
@@ -427,28 +489,172 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
 }
 
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message, required this.onSpeak});
+  const _MessageBubble({
+    required this.message,
+    required this.onSpeak,
+    required this.onCopy,
+    required this.onEdit,
+    required this.onDelete,
+    required this.onLookupIsl,
+  });
 
   final ConversationMessage message;
   final VoidCallback onSpeak;
+  final VoidCallback onCopy;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+  final VoidCallback onLookupIsl;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final mine = message.sender == 'blind_user';
+    final senderLabel = mine ? 'Blind user' : 'Non-speaking user';
+    final timestamp =
+        '${message.createdAt.hour.toString().padLeft(2, '0')}:'
+        '${message.createdAt.minute.toString().padLeft(2, '0')}';
+    final editedPart = message.edited ? ', edited' : '';
+
     return Semantics(
-      label: '${mine ? 'Blind user' : 'Non-speaking user'}, ${message.channel}, ${message.text}',
+      label: '$senderLabel, ${message.provenanceLabel}$editedPart, ${message.text}',
       child: ListTile(
         leading: CircleAvatar(
           child: Icon(mine ? Icons.hearing : Icons.back_hand, size: 18),
         ),
         title: Text(message.text),
-        subtitle: Text(
-          '${mine ? 'Blind user' : 'Non-speaking user'} · ${message.channel} · '
-          '${message.createdAt.hour.toString().padLeft(2, '0')}:'
-          '${message.createdAt.minute.toString().padLeft(2, '0')}',
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: AppTokens.spaceXS),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: AppTokens.spaceS,
+                runSpacing: AppTokens.spaceXS,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('$senderLabel · $timestamp'),
+                  _BubbleTag(label: message.provenanceLabel),
+                  if (message.edited) const _BubbleTag(label: 'edited'),
+                ],
+              ),
+              const SizedBox(height: AppTokens.spaceXS),
+              Wrap(
+                spacing: AppTokens.spaceXS,
+                runSpacing: AppTokens.spaceXS,
+                children: [
+                  TextButton.icon(
+                    onPressed: onSpeak,
+                    icon: const Icon(Icons.volume_up, size: 18),
+                    label: const Text('Speak'),
+                  ),
+                  TextButton.icon(
+                    onPressed: onCopy,
+                    icon: const Icon(Icons.copy_outlined, size: 18),
+                    label: const Text('Copy'),
+                  ),
+                  TextButton.icon(
+                    onPressed: onEdit,
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text('Edit'),
+                  ),
+                  TextButton.icon(
+                    onPressed: onDelete,
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('Delete'),
+                  ),
+                  TextButton.icon(
+                    onPressed: onLookupIsl,
+                    icon: const Icon(Icons.sign_language_outlined, size: 18),
+                    label: const Text('Look up in ISL'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-        trailing: IconAction(icon: Icons.volume_up, label: 'Speak message', onPressed: onSpeak),
+        trailing: Icon(
+          mine ? Icons.hearing : Icons.chat_bubble_outline,
+          size: 16,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
       ),
+    );
+  }
+}
+
+class _BubbleTag extends StatelessWidget {
+  const _BubbleTag({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+      ),
+      child: Text(
+        label,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+class _EditMessageDialog extends StatefulWidget {
+  const _EditMessageDialog({required this.initialText});
+
+  final String initialText;
+
+  @override
+  State<_EditMessageDialog> createState() => _EditMessageDialogState();
+}
+
+class _EditMessageDialogState extends State<_EditMessageDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canSave = _controller.text.trim().isNotEmpty;
+    return AlertDialog(
+      title: const Text('Edit message'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        minLines: 1,
+        maxLines: 4,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(
+          labelText: 'Message text',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        PrimaryAction(
+          label: 'Save',
+          onPressed: canSave ? () => Navigator.of(context).pop(_controller.text) : null,
+        ),
+      ],
     );
   }
 }

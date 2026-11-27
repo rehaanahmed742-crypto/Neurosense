@@ -192,6 +192,7 @@ class SharedContextController extends ChangeNotifier {
   Future<void> confirmDraft({
     required String sender,
     required String channel,
+    String? provenance,
   }) async {
     if (_confirming) return;
     final text = draft;
@@ -203,11 +204,18 @@ class SharedContextController extends ChangeNotifier {
       }
       if (_disposed) return;
       draft = '';
+      final resolvedProvenance = provenance ??
+          switch (channel) {
+            'speech' => 'speech',
+            'isl' => 'isl_confirmed',
+            _ => 'typed',
+          };
       final message = ConversationMessage(
         id: DateTime.now().microsecondsSinceEpoch.toString(),
         text: text,
         sender: sender,
         channel: channel,
+        provenance: resolvedProvenance,
         createdAt: DateTime.now(),
       );
       final updated = List<ConversationMessage>.from(messages)..add(message);
@@ -224,6 +232,48 @@ class SharedContextController extends ChangeNotifier {
       _notify();
     } finally {
       _confirming = false;
+    }
+  }
+
+  Future<void> editMessage(String id, String newText) async {
+    if (_disposed || newText.trim().isEmpty) return;
+    final index = messages.indexWhere((message) => message.id == id);
+    if (index == -1) return;
+    final existing = messages[index];
+    if (existing.text == newText) return;
+    final updated = List<ConversationMessage>.from(messages);
+    updated[index] = existing.copyWith(text: newText, edited: true);
+    messages = List.unmodifiable(updated);
+    _notify();
+    try {
+      final store = await _resolveStore();
+      await store.save(messages);
+      AppFeedback.selection();
+    } catch (error) {
+      if (!_disposed) {
+        errorMessage = 'Could not update message: $error';
+        _notify();
+      }
+    }
+  }
+
+  Future<void> deleteMessage(String id) async {
+    if (_disposed) return;
+    final exists = messages.any((message) => message.id == id);
+    if (!exists) return;
+    messages = List.unmodifiable(
+      messages.where((message) => message.id != id),
+    );
+    _notify();
+    try {
+      final store = await _resolveStore();
+      await store.save(messages);
+      AppFeedback.selection();
+    } catch (error) {
+      if (!_disposed) {
+        errorMessage = 'Could not delete message: $error';
+        _notify();
+      }
     }
   }
 

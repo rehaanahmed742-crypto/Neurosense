@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../app/providers.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../../../core/events/app_event.dart';
 import '../../../../core/routing/app_router.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../shared/widgets/app_button.dart';
@@ -47,6 +48,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final models = ref.watch(modelStatusProvider);
     final system = ref.watch(systemStatusProvider);
     final activity = ref.watch(recentActivityProvider);
+    final appEvents = ref.watch(appEventLogProvider);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
@@ -81,10 +83,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               const SizedBox(height: AppTokens.spaceXL),
               const SectionHeader(
                 title: 'Recent activity',
-                subtitle: 'Saved local observations and shared conversation entries.',
+                subtitle: 'Saved local observations, shared conversation entries, and module events.',
               ),
               const SizedBox(height: AppTokens.spaceM),
-              _recentActivity(theme, isDark, activity),
+              _recentActivity(theme, isDark, activity, appEvents),
               const SizedBox(height: AppTokens.spaceXL),
               Text(
                 AppStrings.disclaimer,
@@ -198,36 +200,52 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         tone: StatusTone.info,
         icon: Icons.shield_outlined,
       ),
-      footer: Row(
+      footer: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: _HeroQuickChip(
-              icon: Icons.back_hand_outlined,
-              label: 'Gesture',
-              semanticLabel: 'Open GestureMind',
-              color: AppTokens.moduleAccent(AppRoutes.gestureMind, dark: isDark),
-              onTap: () => context.go(AppRoutes.gestureMind),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: _HeroQuickChip(
+                  icon: Icons.back_hand_outlined,
+                  label: 'Gesture',
+                  semanticLabel: 'Open GestureMind',
+                  color: AppTokens.moduleAccent(AppRoutes.gestureMind, dark: isDark),
+                  onTap: () => context.go(AppRoutes.gestureMind),
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceS),
+              Expanded(
+                child: _HeroQuickChip(
+                  icon: Icons.visibility_outlined,
+                  label: 'Vision',
+                  semanticLabel: 'Open MindPicture',
+                  color: AppTokens.moduleAccent(AppRoutes.mindPicture, dark: isDark),
+                  onTap: () => context.go(AppRoutes.mindPicture),
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceS),
+              Expanded(
+                child: _HeroQuickChip(
+                  icon: Icons.forum_outlined,
+                  label: 'Speak',
+                  semanticLabel: 'Open SharedContext',
+                  color: AppTokens.moduleAccent(AppRoutes.sharedContext, dark: isDark),
+                  onTap: () => context.go(AppRoutes.sharedContext),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: AppTokens.spaceS),
-          Expanded(
-            child: _HeroQuickChip(
-              icon: Icons.visibility_outlined,
-              label: 'Vision',
-              semanticLabel: 'Open MindPicture',
-              color: AppTokens.moduleAccent(AppRoutes.mindPicture, dark: isDark),
-              onTap: () => context.go(AppRoutes.mindPicture),
-            ),
-          ),
-          const SizedBox(width: AppTokens.spaceS),
-          Expanded(
-            child: _HeroQuickChip(
-              icon: Icons.forum_outlined,
-              label: 'Speak',
-              semanticLabel: 'Open SharedContext',
-              color: AppTokens.moduleAccent(AppRoutes.sharedContext, dark: isDark),
-              onTap: () => context.go(AppRoutes.sharedContext),
-            ),
+          const SizedBox(height: AppTokens.spaceS),
+          _HeroQuickChip(
+            icon: Icons.menu_book_outlined,
+            label: 'ISL & Reference',
+            semanticLabel: 'Open ISL & Reference in GestureMind',
+            color: AppTokens.moduleAccent(AppRoutes.gestureMind, dark: isDark),
+            onTap: () {
+              ref.read(pendingGestureMindSectionProvider.notifier).state = 'reference';
+              context.go(AppRoutes.gestureMind);
+            },
           ),
         ],
       ),
@@ -569,6 +587,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     ThemeData theme,
     bool isDark,
     AsyncValue<List<ActivityEntry>> activity,
+    List<AppEvent> appEvents,
   ) {
     return activity.when(
       loading: () => const AppCard(
@@ -578,7 +597,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         child: Text('Could not load saved local activity: $error'),
       ),
       data: (items) {
-        if (items.isEmpty) {
+        if (items.isEmpty && appEvents.isEmpty) {
           return AppCard(
             child: Row(
               children: [
@@ -605,52 +624,138 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           );
         }
 
-        return AppCard(
-          padding: AppTokens.spaceS,
-          child: Column(
-            children: [
-              for (var i = 0; i < items.length; i++) ...[
-                ListTile(
-                  leading: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: AppTokens.moduleAccent(items[i].routePath, dark: isDark)
-                          .withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      items[i].routePath == AppRoutes.visualMemory
-                          ? Icons.psychology_outlined
-                          : Icons.forum_outlined,
-                      size: 20,
-                      color: AppTokens.moduleAccent(items[i].routePath, dark: isDark),
-                    ),
-                  ),
-                  title: Text(
-                    items[i].title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    '${items[i].moduleLabel} · ${items[i].subtitle}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: Text(
-                    _formatTime(items[i].timestamp),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  onTap: () => context.go(items[i].routePath),
+        final visibleEvents = appEvents.take(5).toList(growable: false);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (items.isNotEmpty)
+              AppCard(
+                padding: AppTokens.spaceS,
+                child: Column(
+                  children: [
+                    for (var i = 0; i < items.length; i++) ...[
+                      ListTile(
+                        leading: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: AppTokens.moduleAccent(items[i].routePath, dark: isDark)
+                                .withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            items[i].routePath == AppRoutes.visualMemory
+                                ? Icons.psychology_outlined
+                                : Icons.forum_outlined,
+                            size: 20,
+                            color: AppTokens.moduleAccent(items[i].routePath, dark: isDark),
+                          ),
+                        ),
+                        title: Text(
+                          items[i].title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '${items[i].moduleLabel} · ${items[i].subtitle}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: Text(
+                          _formatTime(items[i].timestamp),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        onTap: () => context.go(items[i].routePath),
+                      ),
+                      if (i < items.length - 1) const Divider(height: 1),
+                    ],
+                  ],
                 ),
-                if (i < items.length - 1) const Divider(height: 1),
-              ],
-            ],
-          ),
+              ),
+            if (items.isNotEmpty && visibleEvents.isNotEmpty)
+              const SizedBox(height: AppTokens.spaceM),
+            if (visibleEvents.isNotEmpty)
+              AppCard(
+                padding: AppTokens.spaceS,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppTokens.spaceM,
+                        AppTokens.spaceS,
+                        AppTokens.spaceM,
+                        AppTokens.spaceXS,
+                      ),
+                      child: Text(
+                        'Session event log & provenance',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    for (var i = 0; i < visibleEvents.length; i++) ...[
+                      _appEventTile(theme, isDark, visibleEvents[i]),
+                      if (i < visibleEvents.length - 1) const Divider(height: 1),
+                    ],
+                  ],
+                ),
+              ),
+          ],
         );
       },
+    );
+  }
+
+  Widget _appEventTile(ThemeData theme, bool isDark, AppEvent event) {
+    final routePath = switch (event.sourceModule.toLowerCase()) {
+      'gesturemind' || 'isl' => AppRoutes.gestureMind,
+      'mindpicture' => AppRoutes.mindPicture,
+      'sharedcontext' => AppRoutes.sharedContext,
+      'visualmemory' => AppRoutes.visualMemory,
+      'biosense' => AppRoutes.bioSense,
+      'safepath' => AppRoutes.safePath,
+      _ => AppRoutes.dashboard,
+    };
+    final accent = AppTokens.moduleAccent(routePath, dark: isDark);
+    final provenance = event.userConfirmed
+        ? 'Confirmed'
+        : event.uncertain
+            ? 'Uncertain'
+            : 'Local event';
+    final modelSuffix =
+        event.modelVersion != null && event.modelVersion!.isNotEmpty
+            ? ' · ${event.modelVersion}'
+            : '';
+    return ListTile(
+      leading: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(Icons.timeline_outlined, size: 20, color: accent),
+      ),
+      title: Text(
+        event.summary,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        '${event.sourceModule} · ${event.eventType} · $provenance$modelSuffix',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Text(
+        _formatTime(event.timestamp),
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+      onTap: routePath == AppRoutes.dashboard ? null : () => context.go(routePath),
     );
   }
 

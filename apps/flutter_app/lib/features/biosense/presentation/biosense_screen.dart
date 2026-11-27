@@ -8,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../../../app/providers.dart';
 import '../../../../core/constants/app_strings.dart' show AppStrings;
 import '../../../../core/inference/manifest_model.dart';
+import '../../../../core/inference/mlp_engine.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../shared/widgets/app_button.dart';
 import '../../../../shared/widgets/app_card.dart';
@@ -23,6 +24,7 @@ class _BioSenseMetadata {
     required this.macroF1,
     required this.testSamples,
     required this.licenceNote,
+    required this.perClassF1,
   });
 
   final List<String> classes;
@@ -30,7 +32,34 @@ class _BioSenseMetadata {
   final double? macroF1;
   final int? testSamples;
   final String licenceNote;
+  final Map<String, double> perClassF1;
 }
+
+const Map<String, double> _defaultPerClassF1 = {
+  'cat': 0.14285714285714288,
+  'cow': 0.4,
+  'crow': 0.47058823529411764,
+  'dog': 0.42857142857142855,
+  'frog': 0.4,
+  'hen': 0.4210526315789474,
+  'insects': 0.28571428571428575,
+  'pig': 0.2857142857142857,
+  'rooster': 0.8571428571428571,
+  'sheep': 0.608695652173913,
+};
+
+const Map<String, String> _classCategories = {
+  'cat': 'Domestic',
+  'dog': 'Domestic',
+  'cow': 'Livestock',
+  'pig': 'Livestock',
+  'sheep': 'Livestock',
+  'crow': 'Birds',
+  'hen': 'Birds',
+  'rooster': 'Birds',
+  'frog': 'Amphibian & Insect',
+  'insects': 'Amphibian & Insect',
+};
 
 Future<_BioSenseMetadata> _loadBioSenseMetadata() async {
   List<String> classes = BioSenseController.defaultSupportedClasses;
@@ -38,6 +67,7 @@ Future<_BioSenseMetadata> _loadBioSenseMetadata() async {
   double? macroF1;
   int? testSamples;
   var licenceNote = 'ESC-50 (CC BY-NC 3.0 non-commercial research licence)';
+  final perClassF1 = Map<String, double>.from(_defaultPerClassF1);
 
   try {
     final manifestJson = await rootBundle.loadString('assets/models/biosense-esc50-mlp-v1.json');
@@ -54,6 +84,17 @@ Future<_BioSenseMetadata> _loadBioSenseMetadata() async {
     testSamples = (test?['samples'] as num?)?.toInt();
     accuracy ??= (test?['accuracy'] as num?)?.toDouble();
     macroF1 ??= (test?['macro_f1'] as num?)?.toDouble();
+    final reportLabels = (test?['labels'] as List<dynamic>?)?.cast<String>();
+    final reportF1 = (test?['f1'] as List<dynamic>?)
+        ?.map((v) => (v as num).toDouble())
+        .toList(growable: false);
+    if (reportLabels != null &&
+        reportF1 != null &&
+        reportLabels.length == reportF1.length) {
+      for (var i = 0; i < reportLabels.length; i++) {
+        perClassF1[reportLabels[i]] = reportF1[i];
+      }
+    }
     final source = report['dataset_source'] as String?;
     if (source != null && source.contains('CC BY-NC 3.0')) {
       licenceNote = 'ESC-50 animal subset · CC BY-NC 3.0 (non-commercial research only)';
@@ -66,6 +107,7 @@ Future<_BioSenseMetadata> _loadBioSenseMetadata() async {
     macroF1: macroF1,
     testSamples: testSamples,
     licenceNote: licenceNote,
+    perClassF1: perClassF1,
   );
 }
 
@@ -82,6 +124,11 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
   late final BioSenseController _controller;
   late final bool _ownsController;
   late final Future<_BioSenseMetadata> _metadataFuture;
+  String _selectedCategory = 'All';
+  String? _selectedClass;
+  bool _acknowledgedUncertain = false;
+  bool _savedCurrentResult = false;
+  GesturePrediction? _lastPrediction;
 
   @override
   void initState() {
@@ -102,7 +149,32 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
   }
 
   void _changed() {
+    if (!identical(_controller.prediction, _lastPrediction)) {
+      _lastPrediction = _controller.prediction;
+      _acknowledgedUncertain = false;
+      _savedCurrentResult = false;
+    }
     if (mounted) setState(() {});
+  }
+
+  Future<void> _savePredictionToVisualMemory(GesturePrediction prediction) async {
+    await saveConfirmedObservation(
+      ref,
+      objectName: prediction.label,
+      relativePosition: 'BioSense audio baseline',
+      confidence: prediction.confidence,
+      sourceModule: 'biosense',
+      category: 'Audio',
+      provenance: 'user_confirmed',
+      modelVersion: 'biosense-esc50-mlp-v1',
+    );
+    if (!mounted) return;
+    setState(() => _savedCurrentResult = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Saved ${prediction.label} to VisualMemory.'),
+      ),
+    );
   }
 
   String _formatDuration(Duration duration) {
@@ -127,6 +199,7 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
         final testSamples = metadata?.testSamples;
         final licenceNote = metadata?.licenceNote ??
             'ESC-50 animal subset · CC BY-NC 3.0 (non-commercial research only)';
+        final perClassF1 = metadata?.perClassF1 ?? _defaultPerClassF1;
 
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 28, 24, 48),
@@ -178,7 +251,7 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
                         title: 'Microphone permission needed',
                         message: _controller.errorMessage ??
                             'BioSense needs microphone access to record a short clip locally.',
-                        onRequest: _controller.start,
+                        onRequest: _controller.retry,
                         onOpenSettings: openAppSettings,
                       ),
                     )
@@ -187,7 +260,8 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
                       child: ErrorState(
                         message: _controller.errorMessage ??
                             'Could not complete the microphone recording.',
-                        onRetry: _controller.start,
+                        retryLabel: 'Retry',
+                        onRetry: _controller.retry,
                       ),
                     )
                   else
@@ -197,6 +271,10 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
                     _resultCard(theme),
                     const SizedBox(height: 16),
                   ],
+                  if (_controller.history.isNotEmpty) ...[
+                    _sessionHistoryCard(theme),
+                    const SizedBox(height: 16),
+                  ],
                   _classesAndLimitationsCard(
                     theme,
                     classes: classes,
@@ -204,6 +282,7 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
                     macroF1: macroF1,
                     testSamples: testSamples,
                     licenceNote: licenceNote,
+                    perClassF1: perClassF1,
                   ),
                   const SizedBox(height: 16),
                   AppCard(
@@ -315,6 +394,8 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
 
   Widget _resultCard(ThemeData theme) {
     final prediction = _controller.prediction!;
+    final canSave = !_savedCurrentResult && (!prediction.unknown || _acknowledgedUncertain);
+
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -350,10 +431,84 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
           ),
           const SizedBox(height: 8),
           Text(
+            'Warning: Do not confuse prediction confidence with the 43.37% model accuracy, '
+            'and never treat BioSense outputs as hazard or safety alerts.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.error,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
             'This is a possible sound-class label, not an emotion, intention, '
             'behaviour or translation claim.',
             style: theme.textTheme.bodySmall,
           ),
+          if (prediction.unknown) ...[
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _acknowledgedUncertain,
+              onChanged: _savedCurrentResult
+                  ? null
+                  : (checked) => setState(() => _acknowledgedUncertain = checked ?? false),
+              title: const Text('Acknowledge uncertain (<50%) prediction to allow saving'),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: AppTokens.spaceS,
+            runSpacing: AppTokens.spaceS,
+            children: [
+              SecondaryAction(
+                label: _savedCurrentResult ? 'Saved to VisualMemory' : 'Save to VisualMemory',
+                icon: _savedCurrentResult ? Icons.check : Icons.bookmark_add_outlined,
+                onPressed: canSave ? () => _savePredictionToVisualMemory(prediction) : null,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sessionHistoryCard(ThemeData theme) {
+    final entries = _controller.history;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Session history (${entries.length}/${BioSenseController.maxHistoryEntries})',
+            style: theme.textTheme.titleLarge,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Non-audio prediction summaries for this session only; WAV audio is never retained.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 10),
+          for (final entry in entries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppTokens.spaceXS),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      entry.unknown ? 'Uncertain (${entry.label})' : entry.label,
+                      style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  Text(
+                    '${(entry.confidence * 100).toStringAsFixed(0)}% · '
+                    '${entry.timestamp.hour.toString().padLeft(2, '0')}:'
+                    '${entry.timestamp.minute.toString().padLeft(2, '0')}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -366,11 +521,22 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
     required double? macroF1,
     required int? testSamples,
     required String licenceNote,
+    required Map<String, double> perClassF1,
   }) {
     final accuracyLabel =
         accuracy == null ? 'loading…' : '${(accuracy * 100).toStringAsFixed(2)}%';
     final f1Label = macroF1 == null ? 'loading…' : macroF1.toStringAsFixed(4);
     final clipsLabel = testSamples == null ? 'held-out test clips' : '$testSamples test clips';
+    const categories = ['All', 'Domestic', 'Livestock', 'Birds', 'Amphibian & Insect'];
+    final visibleClasses = _selectedCategory == 'All'
+        ? classes
+        : classes
+            .where((cls) => _classCategories[cls] == _selectedCategory)
+            .toList(growable: false);
+    final selected = _selectedClass != null && classes.contains(_selectedClass)
+        ? _selectedClass
+        : null;
+    final selectedF1 = selected != null ? perClassF1[selected] : null;
 
     return AppCard(
       child: Column(
@@ -382,12 +548,64 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
             spacing: AppTokens.spaceXS,
             runSpacing: AppTokens.spaceXS,
             children: [
-              for (final label in classes)
-                Chip(
-                  label: Text(label),
-                  labelStyle: theme.textTheme.labelMedium,
+              for (final category in categories)
+                ChoiceChip(
+                  label: Text(category),
+                  selected: _selectedCategory == category,
+                  onSelected: (_) => setState(() => _selectedCategory = category),
                 ),
             ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: AppTokens.spaceXS,
+            runSpacing: AppTokens.spaceXS,
+            children: [
+              for (final label in visibleClasses)
+                ChoiceChip(
+                  label: Text(label),
+                  labelStyle: theme.textTheme.labelMedium,
+                  selected: selected == label,
+                  onSelected: (isSelected) => setState(() {
+                    _selectedClass = isSelected ? label : null;
+                  }),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AppTokens.spaceM),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+            ),
+            child: selected == null
+                ? Text(
+                    'Select any class chip to inspect its held-out F1 score. '
+                    'Per-class performance varies widely (for example, weak cat F1 0.14 '
+                    'and insects/pig F1 0.29 vs rooster F1 0.86).',
+                    style: theme.textTheme.bodySmall,
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$selected · ${_classCategories[selected] ?? 'Animal sound'} · '
+                        'Held-out F1 ${selectedF1?.toStringAsFixed(2) ?? 'n/a'}',
+                        style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        (selectedF1 ?? 1.0) < 0.35
+                            ? 'Weak baseline class (e.g. cat F1 0.14): 26 MFCC summary features '
+                                'frequently confuse quiet or short vocalisations with other classes.'
+                            : 'Experimental baseline class only; accuracy depends heavily on clean '
+                                'studio-like acoustics and degrades in ambient noise.',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
           ),
           const SizedBox(height: 12),
           Text(

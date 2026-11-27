@@ -7,7 +7,7 @@ import '../data/object_detection.dart';
 
 enum MindPictureStatus { idle, initializing, ready, analyzing, result, error, unsupported }
 
-enum MindPictureAction { initialize, capture }
+enum MindPictureAction { initialize, capture, analyzeFile }
 
 class MindPictureController extends ChangeNotifier {
   MindPictureController({
@@ -45,6 +45,9 @@ class MindPictureController extends ChangeNotifier {
 
   bool _disposed = false;
   bool _isInitialized = false;
+  bool _detectorInitialized = false;
+  bool _ownsCurrentImage = false;
+  String? _lastAnalyzedFilePath;
   int _generation = 0;
   Timer? _activeTimer;
 
@@ -61,6 +64,7 @@ class MindPictureController extends ChangeNotifier {
 
     final generation = ++_generation;
     _isInitialized = false;
+    _detectorInitialized = false;
     status = MindPictureStatus.initializing;
     errorMessage = null;
     errorCode = null;
@@ -73,9 +77,11 @@ class MindPictureController extends ChangeNotifier {
         await _safeDisposeResources();
         return;
       }
+      _detectorInitialized = true;
       await _withTimeout(_capture.initialize(), generation);
       if (_disposed || generation != _generation) {
         await _safeDisposeResources();
+        _detectorInitialized = false;
         return;
       }
       _isInitialized = true;
@@ -83,6 +89,7 @@ class MindPictureController extends ChangeNotifier {
     } catch (error) {
       await _safeDisposeResources();
       _isInitialized = false;
+      _detectorInitialized = false;
       if (_disposed || generation != _generation) return;
       _setError(error, MindPictureAction.initialize);
     }
@@ -117,9 +124,11 @@ class MindPictureController extends ChangeNotifier {
         return;
       }
       final previousPath = imagePath;
+      final wasOwned = _ownsCurrentImage;
       imagePath = capturedPath;
+      _ownsCurrentImage = true;
       capturedPath = null;
-      if (previousPath != null && previousPath != imagePath) {
+      if (wasOwned && previousPath != null && previousPath != imagePath) {
         _deleteTempFile(previousPath);
       }
       detections = result.objects;
@@ -137,11 +146,64 @@ class MindPictureController extends ChangeNotifier {
     }
   }
 
+  /// Analyses an existing local image file without treating it as a temporary
+  /// camera capture (never deleted by controller cleanup).
+  Future<void> analyzeImageFile(String path) async {
+    if (_disposed) return;
+    if (status == MindPictureStatus.initializing || status == MindPictureStatus.analyzing) return;
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return;
+
+    final generation = ++_generation;
+    status = MindPictureStatus.analyzing;
+    errorMessage = null;
+    errorCode = null;
+    lastFailedAction = null;
+    _lastAnalyzedFilePath = trimmed;
+    notifyListeners();
+
+    try {
+      if (!_detectorInitialized) {
+        await _withTimeout(_detector.initialize(), generation);
+        if (_disposed || generation != _generation) return;
+        _detectorInitialized = true;
+      }
+      final result = await _withTimeout(_detector.detect(trimmed), generation);
+      if (_disposed || generation != _generation) return;
+
+      final previousPath = imagePath;
+      final wasOwned = _ownsCurrentImage;
+      imagePath = trimmed;
+      _ownsCurrentImage = false;
+      if (wasOwned && previousPath != null && previousPath != imagePath) {
+        _deleteTempFile(previousPath);
+      }
+      detections = result.objects;
+      if (result.imageWidth > 0) imageWidth = result.imageWidth;
+      if (result.imageHeight > 0) imageHeight = result.imageHeight;
+      status = MindPictureStatus.result;
+    } catch (error) {
+      if (_disposed || generation != _generation) return;
+      _setError(error, MindPictureAction.analyzeFile);
+    }
+
+    if (!_disposed && generation == _generation) {
+      notifyListeners();
+    }
+  }
+
   Future<void> retryLastFailedAction() async {
     if (_disposed) return;
     if (lastFailedAction == MindPictureAction.capture && _isInitialized) {
       status = imagePath != null ? MindPictureStatus.result : MindPictureStatus.ready;
       await captureAndAnalyze();
+      return;
+    }
+    if (lastFailedAction == MindPictureAction.analyzeFile && _lastAnalyzedFilePath != null) {
+      status = imagePath != null
+          ? MindPictureStatus.result
+          : (_isInitialized ? MindPictureStatus.ready : MindPictureStatus.idle);
+      await analyzeImageFile(_lastAnalyzedFilePath!);
       return;
     }
     await initialize();
@@ -152,7 +214,11 @@ class MindPictureController extends ChangeNotifier {
     if (status == MindPictureStatus.analyzing || status == MindPictureStatus.initializing) return;
     _generation++;
     _cancelActiveTimer();
-    _deleteTempFile(imagePath);
+    if (_ownsCurrentImage) {
+      _deleteTempFile(imagePath);
+    }
+    _ownsCurrentImage = false;
+    _lastAnalyzedFilePath = null;
     imagePath = null;
     detections = const [];
     errorMessage = null;
@@ -161,6 +227,42 @@ class MindPictureController extends ChangeNotifier {
     status = _isInitialized ? MindPictureStatus.ready : MindPictureStatus.idle;
     notifyListeners();
   }
+
+  /// Deterministic natural-language 2D summary generated strictly from detected
+  /// labels and horizontal image positions (never distance, depth, or collision claims).
+  String sceneSummary() {
+    if (detections.isEmpty) return 'No supported objects were detected.';
+    final phrases = <String>[
+      for (final object in detections.take(5))
+        '${_indefiniteArticle(object.label)} ${_positionPhrase(object.horizontalPosition(imageWidth))}',
+    ];
+    final joined = switch (phrases.length) {
+      1 => phrases.first,
+      2 => '${phrases[0]} and ${phrases[1]}',
+      _ => '${phrases.sublist(0, phrases.length - 1).join(', ')}, and ${phrases.last}',
+    };
+    if (detections.length > 5) {
+      return 'Detected $joined, plus ${detections.length - 5} more.';
+    }
+    return 'Detected $joined.';
+  }
+
+  static String _indefiniteArticle(String rawLabel) {
+    final label = rawLabel.trim();
+    if (label.isEmpty) return 'an object';
+    final first = label[0].toLowerCase();
+    final article = (first == 'a' || first == 'e' || first == 'i' || first == 'o' || first == 'u')
+        ? 'an'
+        : 'a';
+    return '$article $label';
+  }
+
+  static String _positionPhrase(String horizontalPosition) => switch (horizontalPosition) {
+        'left side of the image' => 'on the left side of the image',
+        'right side of the image' => 'on the right side of the image',
+        'middle of the image' => 'in the middle of the image',
+        _ => 'at an unknown position in the image',
+      };
 
   String voiceDescription() {
     if (detections.isEmpty) return 'No objects were detected.';
@@ -222,7 +324,7 @@ class MindPictureController extends ChangeNotifier {
       errorMessage = 'Camera permission was denied. Allow camera access in system settings to use MindPicture.';
     } else {
       errorCode = 'general';
-      errorMessage = action == MindPictureAction.capture
+      errorMessage = (action == MindPictureAction.capture || action == MindPictureAction.analyzeFile)
           ? 'Could not analyse the image: $error'
           : '$error';
     }
@@ -271,6 +373,7 @@ class MindPictureController extends ChangeNotifier {
     if (_disposed) return;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
       if (!_isInitialized &&
+          !_detectorInitialized &&
           status != MindPictureStatus.initializing &&
           status != MindPictureStatus.analyzing) {
         return;
@@ -278,6 +381,7 @@ class MindPictureController extends ChangeNotifier {
       _generation++;
       _cancelActiveTimer();
       _isInitialized = false;
+      _detectorInitialized = false;
       errorMessage = null;
       errorCode = null;
       lastFailedAction = null;
@@ -294,8 +398,12 @@ class MindPictureController extends ChangeNotifier {
     _generation++;
     _cancelActiveTimer();
     _isInitialized = false;
+    _detectorInitialized = false;
     _lifecycleListener?.dispose();
-    _deleteTempFile(imagePath);
+    if (_ownsCurrentImage) {
+      _deleteTempFile(imagePath);
+    }
+    _ownsCurrentImage = false;
     imagePath = null;
     unawaited(_safeDisposeResources());
     super.dispose();

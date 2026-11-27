@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:neurosense_x/app/providers.dart';
 import 'package:neurosense_x/features/mindpicture/data/object_detection.dart';
 import 'package:neurosense_x/features/mindpicture/presentation/mindpicture_controller.dart';
 import 'package:neurosense_x/features/mindpicture/presentation/mindpicture_screen.dart';
+import 'package:neurosense_x/features/visualmemory/data/observation_store.dart';
 import 'package:neurosense_x/shared/widgets/state_view.dart';
 
 class _WidgetFakeDetector implements ObjectDetectorService {
@@ -282,6 +285,94 @@ void main() {
     expect(find.text('Camera permission needed'), findsOneWidget);
     expect(find.text('Grant permission'), findsOneWidget);
     expect(find.text('Open system settings'), findsOneWidget);
+
+    controller.dispose();
+  });
+
+  testWidgets('displays deterministic sceneSummary and Save to VisualMemory persists confirmed observation',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final detector = _WidgetFakeDetector()
+      ..onDetect = (_) async => const DetectionResult(
+            objects: [
+              DetectedObject(
+                label: 'chair',
+                score: 0.92,
+                left: 50,
+                top: 100,
+                right: 250,
+                bottom: 400,
+              ),
+              DetectedObject(
+                label: 'bottle',
+                score: 0.84,
+                left: 450,
+                top: 120,
+                right: 550,
+                bottom: 320,
+              ),
+            ],
+            imageWidth: 1000,
+            imageHeight: 800,
+          );
+    final controller = MindPictureController(
+      detector: detector,
+      capture: _WidgetFakeCapture(),
+    );
+    late WidgetRef capturedRef;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: InkRipple.splashFactory),
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) {
+                capturedRef = ref;
+                return MindPictureScreen(controller: controller);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Capture and analyse'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('mindpicture_scene_summary')), findsOneWidget);
+    expect(
+      find.text(
+        'Detected a chair on the left side of the image and a bottle in the middle of the image.',
+      ),
+      findsOneWidget,
+    );
+
+    final saveButtons = find.text('Save to VisualMemory');
+    expect(saveButtons, findsNWidgets(2));
+    await tester.ensureVisible(saveButtons.first);
+    await tester.tap(saveButtons.first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Saved "chair" to VisualMemory.'), findsOneWidget);
+
+    final prefs = await SharedPreferences.getInstance();
+    final saved = await PreferencesObservationStore(prefs).load();
+    expect(saved.length, 1);
+    expect(saved.single.objectName, 'chair');
+    expect(saved.single.relativePosition, 'left side of the image');
+    expect(saved.single.confidence, closeTo(0.92, 0.0001));
+    expect(saved.single.sourceModule, 'mindpicture');
+    expect(saved.single.category, 'Vision');
+    expect(saved.single.provenance, 'user_confirmed');
+
+    final events = capturedRef.read(appEventLogProvider);
+    expect(events, hasLength(1));
+    expect(events.single.eventType, 'observation_saved');
+    expect(events.single.sourceModule, 'mindpicture');
+    expect(events.single.modelVersion, 'efficientdet-lite0-fp32-v1');
+    expect(events.single.userConfirmed, isTrue);
 
     controller.dispose();
   });

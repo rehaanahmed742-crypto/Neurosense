@@ -269,6 +269,94 @@ void main() {
     expect(third.messages, isEmpty);
     third.dispose();
   });
+
+  test('confirmDraft assigns speech, typed, and explicit provenance overrides', () async {
+    final store = InMemoryConversationStore();
+    final controller = build(
+      FakeRecognizer(),
+      FakeSynthesizer(),
+      store,
+      () async => true,
+    );
+    await controller.initialize();
+
+    controller.updateDraft('Dictated text');
+    await controller.confirmDraft(sender: 'blind_user', channel: 'speech');
+
+    controller.updateDraft('Keyboard text');
+    await controller.confirmDraft(sender: 'non_speaking_user', channel: 'text');
+
+    controller.updateDraft('Manual note in speech tab');
+    await controller.confirmDraft(
+      sender: 'blind_user',
+      channel: 'speech',
+      provenance: 'typed',
+    );
+
+    expect(controller.messages.map((m) => m.provenance).toList(), [
+      'speech',
+      'typed',
+      'typed',
+    ]);
+    expect((await store.load()).length, 3);
+    controller.dispose();
+  });
+
+  test('editMessage updates text, marks edited, persists, and ignores empty or unknown ids', () async {
+    final store = InMemoryConversationStore();
+    final controller = build(
+      FakeRecognizer(),
+      FakeSynthesizer(),
+      store,
+      () async => true,
+    );
+    await controller.initialize();
+    controller.updateDraft('Original text');
+    await controller.confirmDraft(sender: 'blind_user', channel: 'text');
+    final id = controller.messages.single.id;
+
+    await controller.editMessage(id, '   ');
+    expect(controller.messages.single.text, 'Original text');
+    expect(controller.messages.single.edited, isFalse);
+
+    await controller.editMessage('missing-id', 'Ignored');
+    expect(controller.messages.single.text, 'Original text');
+
+    await controller.editMessage(id, 'Updated exact text');
+    expect(controller.messages.single.text, 'Updated exact text');
+    expect(controller.messages.single.edited, isTrue);
+
+    final persisted = await store.load();
+    expect(persisted.single.text, 'Updated exact text');
+    expect(persisted.single.edited, isTrue);
+    controller.dispose();
+  });
+
+  test('deleteMessage removes matching message and persists to store', () async {
+    final store = InMemoryConversationStore();
+    final controller = build(
+      FakeRecognizer(),
+      FakeSynthesizer(),
+      store,
+      () async => true,
+    );
+    await controller.initialize();
+    controller.updateDraft('First');
+    await controller.confirmDraft(sender: 'blind_user', channel: 'text');
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+    controller.updateDraft('Second');
+    await controller.confirmDraft(sender: 'non_speaking_user', channel: 'text');
+
+    final firstId = controller.messages.first.id;
+    await controller.deleteMessage('unknown');
+    expect(controller.messages.length, 2);
+
+    await controller.deleteMessage(firstId);
+    expect(controller.messages.length, 1);
+    expect(controller.messages.single.text, 'Second');
+    expect((await store.load()).single.text, 'Second');
+    controller.dispose();
+  });
 }
 
 Future<void> pump() => Future<void>.delayed(Duration.zero);

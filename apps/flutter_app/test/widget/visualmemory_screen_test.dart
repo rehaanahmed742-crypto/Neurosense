@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:neurosense_x/app/providers.dart';
 import 'package:neurosense_x/core/accessibility/feedback.dart';
 import 'package:neurosense_x/features/visualmemory/data/observation.dart';
 import 'package:neurosense_x/features/visualmemory/data/observation_store.dart';
 import 'package:neurosense_x/features/visualmemory/presentation/visualmemory_controller.dart';
 import 'package:neurosense_x/features/visualmemory/presentation/visualmemory_screen.dart';
+import 'package:neurosense_x/shared/widgets/status_pill.dart';
 
 ThemeData _testTheme() => ThemeData(
       useMaterial3: true,
@@ -82,7 +84,9 @@ void main() {
     expect(controller.visible.first.confidence, 0.7);
 
     // Test editing an observation with 100% confidence without touching slider preserves 100%.
-    await tester.tap(find.byTooltip('Edit Keys'));
+    final editKeysButton = find.byTooltip('Edit Keys');
+    await tester.ensureVisible(editKeysButton);
+    await tester.tap(editKeysButton);
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Object name'), 'House Keys');
     await tester.pump();
@@ -231,5 +235,121 @@ void main() {
 
     expect(find.text('Umbrella'), findsOneWidget);
     expect(find.textContaining('hallway stand'), findsOneWidget);
+  });
+
+  testWidgets('category filter chips, sort selector, provenance pills, and AppEvent logging work',
+      (tester) async {
+    final now = DateTime.now();
+    final store = InMemoryObservationStore();
+    await store.save([
+      Observation(
+        id: 'obs-1',
+        objectName: 'Keys',
+        relativePosition: 'on hook',
+        confidence: 0.60,
+        createdAt: now.subtract(const Duration(minutes: 10)),
+        category: 'General',
+        sourceModule: 'visualmemory',
+        provenance: 'user_entered',
+      ),
+      Observation(
+        id: 'obs-2',
+        objectName: 'Bottle',
+        relativePosition: 'middle of the image',
+        confidence: 0.95,
+        createdAt: now.subtract(const Duration(minutes: 20)),
+        category: 'Vision',
+        sourceModule: 'mindpicture',
+        provenance: 'user_confirmed',
+      ),
+      Observation(
+        id: 'obs-3',
+        objectName: 'Alarm',
+        relativePosition: 'hallway',
+        confidence: 0.75,
+        createdAt: now.subtract(const Duration(minutes: 5)),
+        category: 'Audio',
+        sourceModule: 'biosense',
+        provenance: 'ai_generated',
+      ),
+    ]);
+    final controller = VisualMemoryController(store: store);
+    late WidgetRef capturedRef;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: _testTheme(),
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) {
+                capturedRef = ref;
+                return VisualMemoryScreen(controller: controller);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Provenance pills and source module labels are displayed.
+    expect(find.widgetWithText(StatusPill, 'User entered'), findsOneWidget);
+    expect(find.widgetWithText(StatusPill, 'Confirmed AI'), findsOneWidget);
+    expect(find.widgetWithText(StatusPill, 'AI detected'), findsOneWidget);
+    expect(find.widgetWithText(StatusPill, 'From MindPicture'), findsOneWidget);
+    expect(find.widgetWithText(StatusPill, 'From BioSense'), findsOneWidget);
+    expect(find.textContaining('From visualmemory'), findsNothing);
+
+    // Filter by Vision category chip.
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Vision'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bottle'), findsOneWidget);
+    expect(find.text('Keys'), findsNothing);
+    expect(find.text('Alarm'), findsNothing);
+
+    // Back to All and verify sorting.
+    await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+    await tester.pumpAndSettle();
+
+    // Default Newest order: Alarm, Keys, Bottle.
+    expect(controller.visible.map((e) => e.objectName).toList(), ['Alarm', 'Keys', 'Bottle']);
+
+    // Confidence sort: Bottle (0.95), Alarm (0.75), Keys (0.60).
+    await tester.tap(find.text('Confidence'));
+    await tester.pumpAndSettle();
+    expect(controller.visible.map((e) => e.objectName).toList(), ['Bottle', 'Alarm', 'Keys']);
+
+    // A–Z sort: Alarm, Bottle, Keys.
+    await tester.tap(find.text('A–Z'));
+    await tester.pumpAndSettle();
+    expect(controller.visible.map((e) => e.objectName).toList(), ['Alarm', 'Bottle', 'Keys']);
+
+    // Add observation with explicit category 'Environment' and verify AppEvent.
+    await tester.tap(find.text('Add observation'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Object name'), 'Doorway');
+    await tester.enterText(find.widgetWithText(TextField, 'Last relative position'), 'ahead');
+    final envChipInSheet = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.widgetWithText(ChoiceChip, 'Environment'),
+    );
+    await tester.ensureVisible(envChipInSheet);
+    await tester.tap(envChipInSheet);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save observation'));
+    await tester.pumpAndSettle();
+
+    final doorway = controller.visible.firstWhere((e) => e.objectName == 'Doorway');
+    expect(doorway.category, 'Environment');
+    expect(find.widgetWithText(StatusPill, 'Environment'), findsOneWidget);
+
+    final events = capturedRef.read(appEventLogProvider);
+    expect(events, isNotEmpty);
+    expect(events.first.eventType, 'observation_added');
+    expect(events.first.label, 'Doorway');
+    expect(events.first.metadata['category'], 'Environment');
+
+    controller.dispose();
   });
 }

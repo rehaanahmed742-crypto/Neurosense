@@ -233,4 +233,51 @@ void main() {
     expect(File(capture.startedPath!).existsSync(), isFalse);
     controller.dispose();
   });
+
+  test('history stores non-audio summaries bounded to maxHistoryEntries and survives reset', () async {
+    final capture = FakeCapture()..stopPath = wavPath;
+    final controller = BioSenseController(
+      capture: capture,
+      microphonePermission: () async => true,
+      temporaryPath: () async => temp.path,
+      engine: tinyEngine(),
+    );
+
+    for (var i = 0; i < 12; i++) {
+      File('test/fixtures/test_audio.wav').copySync(wavPath);
+      await controller.start();
+      await controller.stopAndAnalyze();
+    }
+
+    expect(controller.history.length, BioSenseController.maxHistoryEntries);
+    expect(controller.history.first.featureCount, 26);
+    expect(controller.history.first.label, isNotEmpty);
+
+    controller.reset();
+    expect(controller.status, BioSenseStatus.idle);
+    expect(controller.prediction, isNull);
+    expect(controller.history.length, BioSenseController.maxHistoryEntries);
+    controller.dispose();
+  });
+
+  test('retry recovers from error state into recording', () async {
+    var allowPermission = false;
+    final capture = FakeCapture()..stopPath = wavPath;
+    final controller = BioSenseController(
+      capture: capture,
+      microphonePermission: () async => allowPermission,
+      temporaryPath: () async => temp.path,
+      engine: tinyEngine(),
+    );
+
+    await controller.start();
+    expect(controller.status, BioSenseStatus.error);
+
+    allowPermission = true;
+    await controller.retry();
+    expect(controller.status, BioSenseStatus.recording);
+    expect(controller.errorMessage, isNull);
+    expect(capture.startCount, 1);
+    controller.dispose();
+  });
 }

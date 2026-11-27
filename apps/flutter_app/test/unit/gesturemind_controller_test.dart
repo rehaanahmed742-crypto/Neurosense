@@ -10,6 +10,8 @@ import 'package:neurosense_x/core/accessibility/feedback.dart';
 import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
 import 'package:neurosense_x/core/inference/manifest_model.dart';
 import 'package:neurosense_x/core/inference/mlp_engine.dart';
+import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
+import 'package:neurosense_x/features/gesturemind/domain/multi_hand_landmarks.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_controller.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/preview_transform.dart';
 
@@ -576,6 +578,129 @@ void main() {
 
     expect(controller.rejectedFrames, 1);
     expect(controller.status, GestureMindStatus.running);
+    controller.dispose();
+  });
+
+  test('ISL mode stays unavailable without model and never substitutes HaGRIDv2', () async {
+    final camera = FakeCameraSession(frontCamera);
+    final landmarker = FakeHandLandmarkerSession();
+    final controller = GestureMindController(
+      engine: orientationSensitiveEngine(),
+      islService: IslInferenceService(assetLoader: (_) async => null),
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => camera,
+      landmarkerFactory: () async => landmarker,
+    );
+
+    await controller.start();
+    await controller.setMode(GestureRecognitionMode.isl);
+    expect(controller.mode, GestureRecognitionMode.isl);
+    expect(controller.islModelAvailable, isFalse);
+
+    // Emit 2-hand landmarks: overlays update, temporal buffer fills, prediction stays null.
+    controller.processResultForTest(
+      HandLandmarkerResult(
+        handedness: const [
+          [MediaPipeCategory(score: 0.95, index: 0, categoryName: 'Left')],
+          [MediaPipeCategory(score: 0.95, index: 1, categoryName: 'Right')],
+        ],
+        handLandmarks: [uprightHand(), uprightHand()],
+        handWorldLandmarks: const [[], []],
+        imageWidth: 640,
+        imageHeight: 480,
+      ),
+    );
+    expect(controller.handCount, 2);
+    expect(controller.overlayHands.length, 2);
+    expect(controller.temporalBufferedFrames, 1);
+    expect(controller.prediction, isNull);
+
+    // Switching back to generic cancels ISL state cleanly.
+    await controller.setMode(GestureRecognitionMode.genericGestures);
+    expect(controller.temporalBufferedFrames, 0);
+    expect(controller.overlayHands, isEmpty);
+    controller.dispose();
+  });
+
+  test('ISL stabilization, candidate confirmation, and text composition undo/edit work', () async {
+    final islEngine = MlpEngine(
+      parseManifest({
+        'format_version': 1,
+        'model_version': 'isl-test-v1',
+        'name': 'isl-test',
+        'input': {
+          'name': 'bimanual',
+          'size': BimanualFeatureExtractor.featureDim,
+          'normalization': {
+            'mean': List<double>.filled(BimanualFeatureExtractor.featureDim, 0.0),
+            'std': List<double>.filled(BimanualFeatureExtractor.featureDim, 1.0),
+          },
+        },
+        'layers': [
+          {
+            'type': 'dense',
+            'units': 2,
+            'activation': 'softmax',
+            'weights': List.generate(
+              BimanualFeatureExtractor.featureDim,
+              (_) => [0.0, 0.0],
+            ),
+            'biases': [6.0, -6.0],
+          },
+        ],
+        'output': {
+          'activation': 'softmax',
+          'labels': ['HELP', 'no_sign'],
+        },
+        'metrics': {},
+      }),
+    );
+
+    final controller = GestureMindController(
+      islService: IslInferenceService(engine: islEngine),
+      initialMode: GestureRecognitionMode.isl,
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => FakeCameraSession(frontCamera),
+      landmarkerFactory: () async => FakeHandLandmarkerSession(),
+    );
+    await controller.start();
+
+    final result = HandLandmarkerResult(
+      handedness: const [
+        [MediaPipeCategory(score: 0.9, index: 0, categoryName: 'Right')],
+      ],
+      handLandmarks: [uprightHand()],
+      handWorldLandmarks: const [[]],
+      imageWidth: 640,
+      imageHeight: 480,
+    );
+
+    // Stabilizer requires 3 frames of consensus.
+    controller.processResultForTest(result);
+    controller.processResultForTest(result);
+    expect(controller.pendingCandidate, isNull);
+    controller.processResultForTest(result);
+    expect(controller.pendingCandidate, 'HELP');
+
+    controller.confirmCandidateSign();
+    expect(controller.composedText, 'HELP');
+    controller.appendComposedToken('A');
+    controller.appendComposedToken('B');
+    expect(controller.composedText, 'HELP AB');
+    controller.insertSpace();
+    controller.appendComposedToken('C');
+    expect(controller.composedText, 'HELP AB C');
+
+    controller.backspace();
+    expect(controller.composedText, 'HELP AB ');
+    controller.backspace();
+    expect(controller.composedText, 'HELP AB');
+    controller.undoComposition();
+    expect(controller.composedText, 'HELP AB ');
+    controller.clearComposition();
+    expect(controller.composedText, isEmpty);
     controller.dispose();
   });
 }

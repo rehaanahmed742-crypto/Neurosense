@@ -44,6 +44,13 @@ MindPicture needs an object/OCR model; SafePath needs obstacle detection;
 VisualMemory is already implemented locally; Research Lab already shows real
 committed reports. The missing parts need model/dataset decisions, not code stubs.
 
+## Background shake service (approved, not yet implemented)
+Plan: a small Android foreground service using `SensorManager` with a
+`PARTIAL_WAKE_LOCK`, a persistent notification, and a broadcast to Flutter when
+shake is detected. Requires `FOREGROUND_SERVICE` permission and careful battery
+handling. This is a native Kotlin change plus a Dart MethodChannel toggle in
+Settings. It is deliberately a separate milestone from the in-app detector.
+
 ## Required approvals before continuing
 - Which licensed dataset(s) may be downloaded for ISL/ASL or obstacle detection.
 - Whether to add a native Android foreground service for background shake.

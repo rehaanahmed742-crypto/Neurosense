@@ -125,6 +125,41 @@ class _SettingsView extends StatelessWidget {
     ref.invalidate(settingsProvider);
   }
 
+  Future<void> _clearSavedRecords(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete saved records?'),
+        content: const Text(
+          'This removes saved VisualMemory observations, SharedContext '
+          'conversations, and ISL practice progress from this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final prefs = await ref.read(sharedPreferencesProvider.future);
+    await Future.wait([
+      prefs.remove('visual_memory_observations_v1'),
+      prefs.remove('shared_context_messages_v1'),
+      prefs.remove('isl_practiced_sign_ids_v1'),
+    ]);
+    ref.invalidate(recentActivityProvider);
+    ref.read(appEventLogProvider.notifier).clear();
+    if (context.mounted) {
+      _showSnackBar(context, 'Deleted saved local records.');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final fontScale = current.fontScale.clamp(
@@ -229,10 +264,21 @@ class _SettingsView extends StatelessWidget {
                     const Text('Camera and microphone are never activated without a clear '
                         'user action and permission request.'),
                     const SizedBox(height: AppTokens.spaceL),
-                    OutlinedButton.icon(
-                      onPressed: () => _clearLocalData(context),
-                      icon: const Icon(Icons.delete_outline),
-                      label: const Text('Delete local preferences'),
+                    Wrap(
+                      spacing: AppTokens.spaceM,
+                      runSpacing: AppTokens.spaceS,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () => _clearLocalData(context),
+                          icon: const Icon(Icons.delete_outline),
+                          label: const Text('Delete local preferences'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => _clearSavedRecords(context),
+                          icon: const Icon(Icons.layers_clear_outlined),
+                          label: const Text('Delete saved records'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -247,9 +293,12 @@ class _SettingsView extends StatelessWidget {
                     Text(AppStrings.disclaimer, style: Theme.of(context).textTheme.bodySmall),
                     const SizedBox(height: AppTokens.spaceS),
                     Text(
-                      'GestureMind uses a HaGRIDv2 model for 11 generic single-hand '
-                      'gestures — not ISL. BioSense uses ESC-50 animal sounds under '
-                      'CC BY-NC 3.0. Both run offline from bundled manifests.',
+                      'GestureMind uses HaGRIDv2 for 11 generic single-hand gestures and '
+                      'separates Indian Sign Language (offline A–Z, 0–9, and vocabulary '
+                      'reference; live ISL recognition requires a dedicated ISL model). '
+                      'MindPicture runs EfficientDet-Lite0 for 2D-only bounding boxes (no '
+                      'distance or depth). BioSense uses ESC-50 animal sounds under CC BY-NC '
+                      '3.0 (43.37% experimental baseline). All inference runs offline.',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],

@@ -42,6 +42,9 @@ CustomTransitionPage<void> _shellPage(GoRouterState state, Widget child) {
       ),
     ),
     transitionsBuilder: (context, animation, secondaryAnimation, page) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        return page;
+      }
       final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
       return FadeTransition(
         opacity: Tween<double>(begin: 0.88, end: 1.0).animate(curved),

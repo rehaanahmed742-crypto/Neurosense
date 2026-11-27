@@ -136,4 +136,37 @@ void main() {
     expect(prefs.getBool('dark_mode'), isNull);
     expect(container.read(settingsProvider).requireValue.darkMode, isTrue);
   });
+
+  testWidgets('Delete saved records clears VisualMemory, SharedContext, and ISL learning progress',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'visual_memory_observations_v1': '[{"id":"1","objectName":"Keys","relativePosition":"desk","confidence":0.9,"createdAt":"2026-11-27T10:00:00Z"}]',
+      'shared_context_messages_v1': '[{"id":"1","text":"Hello","sender":"non_speaking_user","channel":"text","createdAt":"2026-11-27T10:00:00Z"}]',
+      'isl_practiced_sign_ids_v1': '["alpha_a"]',
+    });
+    final prefs = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [initialPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          theme: AppTheme.buildTheme(dark: true),
+          home: const Scaffold(body: SettingsScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final deleteRecordsBtn = find.text('Delete saved records');
+    await tester.ensureVisible(deleteRecordsBtn);
+    await tester.tap(deleteRecordsBtn);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    expect(prefs.getString('visual_memory_observations_v1'), isNull);
+    expect(prefs.getString('shared_context_messages_v1'), isNull);
+    expect(prefs.getString('isl_practiced_sign_ids_v1'), isNull);
+  });
 }

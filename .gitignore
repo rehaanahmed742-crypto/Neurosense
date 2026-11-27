@@ -97,6 +97,7 @@ models/manifests/generated/*
 # Google's MediaPipe Hand Landmarker binary — reproducible via
 # docs/setup/MEDIAPIPE_MODEL.md; never committed.
 apps/flutter_app/assets/mediapipe/
+apps/flutter_app/assets/models/object_detector.tflite
 datasets/raw/
 datasets/processed/
 datasets/recordings/

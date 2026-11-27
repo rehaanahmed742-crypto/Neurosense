@@ -5,18 +5,17 @@ import 'package:neurosense_x/features/mindpicture/presentation/mindpicture_scree
 import 'package:neurosense_x/features/safepath/presentation/safepath_screen.dart';
 
 void main() {
-  testWidgets('MindPicture states honestly that it is not implemented', (tester) async {
+  testWidgets('MindPicture states honestly that it is experimental camera detection', (tester) async {
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(body: MindPictureScreen()),
     ));
+    await tester.pump();
     expect(find.text('MindPicture'), findsOneWidget);
-    expect(find.text('Not implemented'), findsOneWidget);
-    expect(find.text('Why is capture unavailable?'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('Why is capture unavailable?'));
-    await tester.tap(find.text('Why is capture unavailable?'));
-    await tester.pumpAndSettle();
-    expect(find.text('Why MindPicture is inactive'), findsOneWidget);
+    expect(find.text('Experimental — camera objects only'), findsOneWidget);
+    expect(
+      find.textContaining('does not estimate distance'),
+      findsWidgets,
+    );
   });
 
   testWidgets('SafePath states that detection is under development', (tester) async {

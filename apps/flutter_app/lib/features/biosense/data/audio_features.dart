@@ -24,6 +24,7 @@ _WavData _parseWav(Uint8List bytes) {
   }
 
   int offset = 12;
+  int audioFormat = 0;
   int rate = 0;
   int channels = 0;
   int bits = 0;
@@ -34,21 +35,31 @@ _WavData _parseWav(Uint8List bytes) {
     final length = view.getUint32(offset + 4, Endian.little);
     final body = offset + 8;
     if (id == 'fmt ') {
-      if (body + 16 > bytes.length) throw const AudioFeatureException('bad fmt chunk');
+      if (length < 16 || length > bytes.length - body) {
+        throw const AudioFeatureException('bad fmt chunk');
+      }
+      audioFormat = view.getUint16(body, Endian.little);
       channels = view.getUint16(body + 2, Endian.little);
       rate = view.getUint32(body + 4, Endian.little);
       bits = view.getUint16(body + 14, Endian.little);
     } else if (id == 'data') {
+      if (length > bytes.length - body) {
+        throw const AudioFeatureException('truncated WAV data chunk');
+      }
       dataOffset = body;
       dataLength = length;
     }
+    if (length > bytes.length - body) break;
     offset = body + length + (length.isOdd ? 1 : 0);
   }
-  if (rate <= 0 || channels <= 0 || bits != 16 || dataOffset < 0) {
+  if (audioFormat != 1 || rate <= 0 || channels <= 0 || bits != 16 || dataOffset < 0) {
     throw const AudioFeatureException('unsupported WAV format (need mono 16-bit PCM)');
   }
   if (channels != 1) {
     throw const AudioFeatureException('only mono WAV files are supported');
+  }
+  if (dataLength < 0 || dataOffset + dataLength > bytes.length) {
+    throw const AudioFeatureException('truncated WAV data chunk');
   }
   final count = dataLength ~/ 2;
   final samples = Float64List(count);
@@ -154,7 +165,7 @@ List<double> wavBytesToFeatures(
   );
 
   final cepstra = <Float64List>[];
-  for (var start = 0; start + frameSize <= samples.length; start += hop) {
+  for (var start = 0; start + frameSize < samples.length; start += hop) {
     final re = List<double>.filled(nfft, 0.0);
     for (var i = 0; i < frameSize; i++) {
       re[i] = samples[start + i] * window[i];

@@ -10,6 +10,7 @@ import '../../../../shared/widgets/app_sheet.dart';
 import '../../../../shared/widgets/state_view.dart';
 import '../../../../shared/widgets/status_pill.dart';
 import '../data/conversation_message.dart';
+import '../data/conversation_store.dart';
 import 'sharedcontext_controller.dart';
 
 class SharedContextScreen extends ConsumerStatefulWidget {
@@ -28,12 +29,20 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
   late final bool _ownsController;
   String _channel = 'speech';
   String _sender = 'blind_user';
+  bool _bannerDismissed = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = widget.controller ?? SharedContextController();
     _ownsController = widget.controller == null;
+    _controller = widget.controller ??
+        SharedContextController(
+          storeLoader: () async => PreferencesConversationStore(
+            await ref.read(sharedPreferencesProvider.future),
+          ),
+        );
+    final initialRate = ref.read(settingsProvider).value?.speechRate;
+    if (initialRate != null) _controller.speechRate = initialRate;
     _controller.addListener(_onChanged);
     _controller.initialize();
   }
@@ -49,16 +58,31 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
   void _onChanged() {
     if (!mounted) return;
     if (_draftController.text != _controller.draft) {
-      _draftController.text = _controller.draft;
+      final oldText = _draftController.text;
+      final newText = _controller.draft;
+      final oldSelection = _draftController.selection;
+      final nextSelection = oldText.isEmpty || !oldSelection.isValid
+          ? TextSelection.collapsed(offset: newText.length)
+          : TextSelection(
+              baseOffset: oldSelection.baseOffset.clamp(0, newText.length),
+              extentOffset: oldSelection.extentOffset.clamp(0, newText.length),
+            );
+      _draftController.value = TextEditingValue(
+        text: newText,
+        selection: nextSelection,
+      );
     }
-    final rate = ref.read(settingsProvider).value?.speechRate;
-    if (rate != null) _controller.speechRate = rate;
+    if (_controller.errorMessage != null || _controller.status == SharedContextStatus.error) {
+      _bannerDismissed = false;
+    }
     setState(() {});
   }
 
   Future<void> _confirm() async {
     await _controller.confirmDraft(sender: _sender, channel: _channel);
+    if (!mounted) return;
     _draftController.clear();
+    ref.invalidate(recentActivityProvider);
   }
 
   Future<void> _clearConversation() async {
@@ -68,12 +92,32 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
       message: 'All saved messages will be removed from this device.',
       confirmLabel: 'Clear',
     );
-    if (confirmed == true) await _controller.clearConversation();
+    if (confirmed == true) {
+      await _controller.clearConversation();
+      if (mounted) ref.invalidate(recentActivityProvider);
+    }
+  }
+
+  void _dismissBanner() {
+    setState(() => _bannerDismissed = true);
+    _controller.dismissError();
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(settingsProvider, (_, next) {
+      final rate = next.value?.speechRate;
+      if (rate != null) _controller.speechRate = rate;
+    });
+    final currentRate = ref.watch(settingsProvider).value?.speechRate;
+    if (currentRate != null) _controller.speechRate = currentRate;
+
     final theme = Theme.of(context);
+    final showBanner = !_bannerDismissed &&
+        (_controller.errorMessage != null ||
+            _controller.status == SharedContextStatus.error ||
+            _controller.status == SharedContextStatus.unsupported);
+
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
         AppTokens.gutterMobile,
@@ -89,33 +133,15 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
             children: [
               _header(theme),
               const SizedBox(height: AppTokens.spaceL),
-              if (_controller.status == SharedContextStatus.error &&
-                  (_controller.errorMessage ?? '').contains('permission'))
-                PermissionState(
-                  title: 'Microphone permission needed',
-                  message: _controller.errorMessage ?? 'Speech input needs microphone access.',
-                  onRequest: _controller.startListening,
-                  onOpenSettings: openAppSettings,
-                )
-              else if (_controller.status == SharedContextStatus.error)
-                ErrorState(
-                  message: _controller.errorMessage ?? 'Speech recognition failed.',
-                  onRetry: _controller.startListening,
-                )
-              else if (_controller.status == SharedContextStatus.initializing)
-                const LoadingState(message: 'Preparing speech recognition…')
-              else if (_controller.status == SharedContextStatus.unsupported)
-                const ErrorState(
-                  message: 'Speech recognition is not available on this device. Text input still works.',
-                  retryLabel: 'Dismiss',
-                )
-              else ...[
-                _speechCard(theme),
-                const SizedBox(height: AppTokens.spaceXL),
-                const SectionHeader(title: 'Conversation'),
+              if (showBanner) ...[
+                _statusBanner(theme),
                 const SizedBox(height: AppTokens.spaceL),
-                _conversation(theme),
               ],
+              _speechCard(theme),
+              const SizedBox(height: AppTokens.spaceXL),
+              const SectionHeader(title: 'Conversation'),
+              const SizedBox(height: AppTokens.spaceL),
+              _conversation(theme),
             ],
           ),
         ),
@@ -149,8 +175,112 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
     );
   }
 
+  Widget _statusBanner(ThemeData theme) {
+    final tokens = AppTokens.of(dark: theme.brightness == Brightness.dark);
+    final isPermission = (_controller.errorMessage ?? '').toLowerCase().contains('permission');
+    final isTtsError = (_controller.errorMessage ?? '').startsWith('Speech output failed') ||
+        (_controller.errorMessage ?? '').startsWith('Could not stop speech output');
+    final isUnsupported = !isTtsError && _controller.status == SharedContextStatus.unsupported;
+    final accent = isUnsupported ? tokens.warning : tokens.negative;
+    final title = isPermission
+        ? 'Microphone permission needed'
+        : isUnsupported
+            ? 'Speech recognition unavailable'
+            : 'Notice';
+    final message = _controller.errorMessage ??
+        'Speech recognition is not available on this device. Text input still works.';
+
+    return Semantics(
+      liveRegion: true,
+      label: '$title. $message',
+      child: AppCard(
+        accentColor: accent,
+        padding: AppTokens.spaceL,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  isPermission
+                      ? Icons.mic_off_outlined
+                      : isUnsupported
+                          ? Icons.warning_amber_outlined
+                          : Icons.error_outline,
+                  color: accent,
+                ),
+                const SizedBox(width: AppTokens.spaceM),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: theme.textTheme.titleSmall),
+                      const SizedBox(height: AppTokens.spaceXS),
+                      Text(message, style: theme.textTheme.bodyMedium),
+                    ],
+                  ),
+                ),
+                IconAction(
+                  icon: Icons.close,
+                  label: 'Dismiss notice',
+                  onPressed: _dismissBanner,
+                ),
+              ],
+            ),
+            const SizedBox(height: AppTokens.spaceS),
+            Wrap(
+              spacing: AppTokens.spaceS,
+              runSpacing: AppTokens.spaceS,
+              children: [
+                if (isPermission) ...[
+                  SecondaryAction(
+                    label: 'Grant permission',
+                    icon: Icons.check,
+                    onPressed: _controller.startListening,
+                  ),
+                  const TextButton(
+                    onPressed: openAppSettings,
+                    child: Text('Open settings'),
+                  ),
+                ] else if (isUnsupported && _channel == 'speech')
+                  SecondaryAction(
+                    label: 'Use Text mode',
+                    icon: Icons.keyboard_outlined,
+                    onPressed: () {
+                      setState(() => _channel = 'text');
+                    },
+                  )
+                else if (_controller.status == SharedContextStatus.error)
+                  SecondaryAction(
+                    label: 'Try again',
+                    icon: Icons.refresh,
+                    onPressed: _controller.startListening,
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _speechCard(ThemeData theme) {
     final listening = _controller.isListening;
+    final isTextMode = _channel == 'text';
+    final statusLabel = listening
+        ? 'Listening'
+        : _controller.status == SharedContextStatus.initializing
+            ? 'Preparing'
+            : (!isTextMode && _controller.status == SharedContextStatus.unsupported)
+                ? 'Speech unavailable'
+                : 'Ready';
+    final statusTone = listening
+        ? StatusTone.info
+        : (!isTextMode && _controller.status == SharedContextStatus.unsupported)
+            ? StatusTone.warning
+            : StatusTone.neutral;
+
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -158,43 +288,55 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
           Row(
             children: [
               StatusPill(
-                label: listening ? 'Listening' : 'Ready',
-                tone: listening ? StatusTone.info : StatusTone.neutral,
+                label: statusLabel,
+                tone: statusTone,
               ),
-              const Spacer(),
-              if (_controller.hasMessages)
-                TextButton(
-                  onPressed: _clearConversation,
-                  child: const Text('Clear history'),
-                ),
             ],
           ),
           const SizedBox(height: AppTokens.spaceL),
           TextField(
             controller: _draftController,
-            maxLines: 3,
+            keyboardType: isTextMode ? TextInputType.text : TextInputType.multiline,
+            textInputAction: isTextMode ? TextInputAction.send : TextInputAction.newline,
+            minLines: 1,
+            maxLines: isTextMode ? 4 : 3,
             onChanged: _controller.updateDraft,
-            decoration: const InputDecoration(
-              labelText: 'Transcript — edit before confirming',
-              hintText: 'Speak or type a message…',
+            onSubmitted: isTextMode ? (_) => _confirm() : null,
+            decoration: InputDecoration(
+              labelText: isTextMode
+                  ? 'Type a message'
+                  : 'Transcript — edit before confirming',
+              hintText: isTextMode ? 'Type a message to send…' : 'Speak or type a message…',
             ),
           ),
           const SizedBox(height: AppTokens.spaceL),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment<String>(
+                value: 'speech',
+                label: Text('Speech'),
+                icon: Icon(Icons.mic_outlined),
+              ),
+              ButtonSegment<String>(
+                value: 'text',
+                label: Text('Text'),
+                icon: Icon(Icons.keyboard_outlined),
+              ),
+            ],
+            selected: {_channel},
+            onSelectionChanged: (selection) {
+              final next = selection.first;
+              setState(() => _channel = next);
+              if (next == 'text' && _controller.isListening) {
+                _controller.stopListening();
+              }
+            },
+          ),
+          const SizedBox(height: AppTokens.spaceM),
           Wrap(
             spacing: AppTokens.spaceS,
             runSpacing: AppTokens.spaceS,
             children: [
-              ChoiceChip(
-                label: const Text('Speech'),
-                selected: _channel == 'speech',
-                onSelected: (_) => setState(() => _channel = 'speech'),
-              ),
-              ChoiceChip(
-                label: const Text('Text'),
-                selected: _channel == 'text',
-                onSelected: (_) => setState(() => _channel = 'text'),
-              ),
-              const SizedBox(width: AppTokens.spaceS),
               ChoiceChip(
                 label: const Text('Blind user'),
                 selected: _sender == 'blind_user',
@@ -212,16 +354,29 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
             spacing: AppTokens.spaceS,
             runSpacing: AppTokens.spaceS,
             children: [
-              PrimaryAction(
-                label: listening ? 'Stop listening' : 'Start listening',
-                icon: listening ? Icons.stop : Icons.mic,
-                onPressed: listening ? _controller.stopListening : _controller.startListening,
-              ),
-              SecondaryAction(
-                label: 'Confirm & add',
-                icon: Icons.check,
-                onPressed: _controller.draft.trim().isEmpty ? null : _confirm,
-              ),
+              if (isTextMode)
+                PrimaryAction(
+                  label: 'Send',
+                  icon: Icons.send,
+                  onPressed: _controller.draft.trim().isEmpty ? null : _confirm,
+                )
+              else ...[
+                PrimaryAction(
+                  label: listening ? 'Stop listening' : 'Start listening',
+                  icon: listening ? Icons.stop : Icons.mic,
+                  onPressed: listening
+                      ? _controller.stopListening
+                      : () {
+                          setState(() => _bannerDismissed = false);
+                          _controller.startListening();
+                        },
+                ),
+                SecondaryAction(
+                  label: 'Confirm & add',
+                  icon: Icons.check,
+                  onPressed: _controller.draft.trim().isEmpty ? null : _confirm,
+                ),
+              ],
               SecondaryAction(
                 label: 'Speak draft',
                 icon: Icons.volume_up,
@@ -229,6 +384,12 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
                     ? null
                     : () => _controller.speak(_controller.draft),
               ),
+              if (!isTextMode || _controller.isSpeaking)
+                SecondaryAction(
+                  label: 'Stop speaking',
+                  icon: Icons.volume_off,
+                  onPressed: _controller.stopSpeaking,
+                ),
               TextButton(
                 onPressed: _controller.draft.isEmpty ? null : _controller.clearDraft,
                 child: const Text('Clear text'),

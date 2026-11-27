@@ -1,0 +1,73 @@
+# NeuroSense X — Development Execution Status Ledger
+
+**Repository:** `/run/media/irfan/0ADF-7DAE/neurosense-x`  
+**Branch:** `master`  
+**Base HEAD at Recovery:** `d91d476`  
+**Last Updated:** 2026-11-27
+
+---
+
+## 1. Current Checkpoint & Storage Snapshot
+
+- **Current Milestone:** Step 0–2 Stabilization & Bug-Fix Checkpoint (awaiting commit after InkSparkle verification)
+- **Storage Observed:**
+  - `/` & `/storage` (`/dev/nvme0n1p1`): `70G` total, `3.0G` free (`96%` used) — holds `/storage/flutter`, `/storage/.gradle`, `/storage/.pub-cache`, `/storage/Android`, `/storage/jdk21`
+  - `/run/media/irfan/0ADF-7DAE` (`/dev/sda1`): `60G` total, `29G` free (`53%` used) — holds repository, datasets, models, Flutter `build/`
+- **Toolchain:** Flutter `3.50.0` / Dart `3.14.0`, JDK 21 (`/storage/jdk21`), Android SDK 36 (`compileSdk 37`, `minSdk 28`, `targetSdk 36`), Python `3.14.8`, GCC/CMake, Node `26.12.1`.
+
+---
+
+## 2. Bundled Model & Asset Inventory (Verified SHA-256)
+
+| Asset / Model | Path | SHA-256 (prefix) | Status |
+|---|---|---|---|
+| **GestureMind MLP** | `models/manifests/hagridv2-singlehand-mlp-v1.json` (+ `assets/models/`) | `17ba6c7ef67badf2...` | Trained, evaluated (`93.90%` acc / `0.940` macro-F1), parity verified (`2.029e-09`) |
+| **MediaPipe HandLandmarker** | `apps/flutter_app/assets/mediapipe/hand_landmarker.task` | `fbc2a30080c3c557...` | Bundled (`7.8 MB`), device-verified in walkthrough (orientation fix pending device re-test) |
+| **MindPicture Object Detector** | `apps/flutter_app/assets/models/object_detector.tflite` | `40338edf5ec70d43...` | Bundled EfficientDet-Lite0 (`13.8 MB`, 80 COCO classes, 2D only) |
+| **BioSense ESC-50 MLP** | `models/manifests/biosense-esc50-mlp-v1.json` (+ `assets/models/`) | `cb7a8bd72f306efc...` | Trained, evaluated (`43.37%` acc / `0.4300` macro-F1), parity verified (`4.920e-09`) |
+| **ISL Alphabet/Number Model** | — | — | Not yet trained / blocked on dataset acquisition & approval |
+| **ISL Isolated-Word Model** | — | — | Not yet trained / blocked on dataset acquisition & approval |
+| **SafePath Depth Model** | — | — | Not bundled / planned research |
+
+---
+
+## 3. Step Progress Ledger
+
+| Step | Title | Status | Notes |
+|---|---|---|---|
+| **0** | Repository Recovery & Checkpoint | **Done** | Verified Git HEAD `d91d476`, model hashes, toolchain, and uncommitted bug-fix milestone |
+| **1** | Storage & Development Safety | **Done** | Verified `3.0G` free on `/` and `29G` free on USB; no `flutter clean`, no cache deletions |
+| **2** | Stabilize Existing Application | **Done** | Fixed default-renderer `InkSparkle` failure via `InkRipple.splashFactory` in `AppTheme` + test theme wiring; both `flutter test --no-pub` and `flutter test --no-pub --enable-impeller` pass **122/122**; `flutter analyze` has **0 errors, 0 warnings** (39 pre-existing `package:flutter/material.dart` infos); Python 36/36, C++ 2/2, JS 3/3, Backend 8/8 pass |
+| **3** | Indian Sign Language Research | **In Progress** | Researching INCLUDE, CISLR, ISL-CSLTR, ISLRTC, and ISL alphabet/number datasets |
+| **4** | Multi-Hand Landmark Engine | **Pending** | — |
+| **5** | ISL Alphabet & Number Recognition | **Pending** | — |
+| **6** | GestureMind Dual-Mode Integration | **Pending** | — |
+| **7** | ISL Isolated-Word Recognition | **Pending** | — |
+| **8** | ISL to Text & Speech | **Pending** | — |
+| **9** | Text & Speech to ISL | **Pending** | — |
+| **10** | ISL Learning Center | **Pending** | — |
+| **11** | Continuous ISL Research | **Pending** | — |
+| **12–26** | Core Module Upgrades, Architecture, Lab, UI, Accessibility, Perf, Privacy, Testing, Build, Handoff | **Pending** | — |
+
+---
+
+## 4. Test & Build Baseline
+
+| Suite | Result | Notes |
+|---|---|---|
+| `flutter test --no-pub --enable-impeller` | **122/122 passed** | Hardware/plugins mocked |
+| `flutter test --no-pub` (default SkSL) | **122/122 passed** | Fixed `InkSparkle` Vulkan shader failure with `InkRipple.splashFactory` in `AppTheme` |
+| `flutter analyze --no-pub` | **0 errors, 0 warnings** | 39 `info` (`package:flutter/material.dart` Flutter 3.47 deprecation notice) |
+| Python `unittest` | **36/36 passed** | — |
+| C++ `ctest` | **2/2 passed** | — |
+| JavaScript `node --test` | **3/3 passed** | — |
+| Backend integration `unittest` | **8/8 passed** | — |
+| `verify_exported_model.py` | **Passed** | Both HaGRIDv2 & BioSense parity confirmed |
+| `flutter build apk --debug --no-pub` | **Succeeded** | `apps/flutter_app/build/app/outputs/flutter-apk/app-debug.apk` (`253 MB`) |
+
+---
+
+## 5. Deferred Physical-Device Tests & Blockers
+
+- **ADB Device Status:** No Android device attached (`adb devices -l` empty). Physical device verification is deferred to the owner.
+- **Pending Device Checks:** Midnight Dark cold start + Background Shake FGS stability on Android 14+; GestureMind upright palm classification & skeleton alignment; MindPicture bounding-box alignment on camera captures; SharedContext live Android STT auto-stop & restart persistence; VisualMemory restart persistence; BioSense live mic recording & cleanup; TalkBack & 2.0× scale walkthrough.

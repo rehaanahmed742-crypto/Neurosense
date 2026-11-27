@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:neurosense_x/app/providers.dart';
+import 'package:neurosense_x/core/theme/app_theme.dart';
+import 'package:neurosense_x/core/theme/app_tokens.dart';
 import 'package:neurosense_x/features/settings/presentation/settings_screen.dart';
 
 void main() {
@@ -10,8 +15,11 @@ void main() {
 
   testWidgets('Settings exposes all accessibility controls and safety information', (tester) async {
     SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(const ProviderScope(
-      child: MaterialApp(home: Scaffold(body: SettingsScreen())),
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        theme: AppTheme.buildTheme(dark: true),
+        home: const Scaffold(body: SettingsScreen()),
+      ),
     ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
@@ -24,5 +32,108 @@ void main() {
     expect(find.textContaining('Speech speed'), findsWidgets);
     expect(find.text('About & safety'), findsOneWidget);
     expect(find.text('Delete local preferences'), findsOneWidget);
+  });
+
+  testWidgets('Text size slider supports up to 2.0x across 12 divisions', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        theme: AppTheme.buildTheme(dark: true),
+        home: const Scaffold(body: SettingsScreen()),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final slider = tester.widget<Slider>(find.byType(Slider).first);
+    expect(slider.min, AppTokens.minTextScale);
+    expect(slider.max, AppTokens.maxTextScale);
+    expect(slider.divisions, 12);
+
+    slider.onChanged?.call(AppTokens.maxTextScale);
+    await tester.pumpAndSettle();
+    expect(find.text('Text size: 2.00×'), findsOneWidget);
+  });
+
+  testWidgets('Background shake toggle shows SnackBar and stays off when start fails', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    const permissionsChannel = MethodChannel('flutter.baseflow.com/permissions/methods');
+    const shakeChannel = MethodChannel('com.neurosense.neurosense_x/shake');
+
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(permissionsChannel, (call) async {
+      if (call.method == 'requestPermissions') {
+        return <int, int>{Permission.notification.value: 1};
+      }
+      return 1;
+    });
+    messenger.setMockMethodCallHandler(shakeChannel, (call) async {
+      if (call.method == 'startService') {
+        throw PlatformException(code: 'START_FAILED', message: 'Blocked by OS');
+      }
+      return true;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(permissionsChannel, null);
+      messenger.setMockMethodCallHandler(shakeChannel, null);
+    });
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.buildTheme(dark: true),
+          home: const Scaffold(body: SettingsScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final toggle = find.text('Background shake to open');
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Could not start background shake service'), findsOneWidget);
+    expect(container.read(settingsProvider).requireValue.backgroundShakeEnabled, isFalse);
+  });
+
+  testWidgets('Delete local preferences clears theme_explicitly_set_v2 and resets to dark mode', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'dark_mode': false,
+      SettingsNotifier.themeExplicitKey: true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [initialPreferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.buildTheme(dark: true),
+          home: const Scaffold(body: SettingsScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(container.read(settingsProvider).requireValue.darkMode, isFalse);
+
+    final deleteButton = find.text('Delete local preferences');
+    await tester.ensureVisible(deleteButton);
+    await tester.tap(deleteButton);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    expect(prefs.getBool(SettingsNotifier.themeExplicitKey), isNull);
+    expect(prefs.getBool('dark_mode'), isNull);
+    expect(container.read(settingsProvider).requireValue.darkMode, isTrue);
   });
 }

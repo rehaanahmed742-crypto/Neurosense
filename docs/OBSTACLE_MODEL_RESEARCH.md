@@ -18,17 +18,22 @@ Goal: for blind users, vibrate when an object is nearby. **Not implemented.**
    Official pinned asset (from `mediapipe_task_vision/lib/models.dart`):
    `https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float32/1/efficientdet_lite0.tflite`
    SHA-256 `40338edf5ec70d43e318b0a716a84d4564cd180275bf64e605e6c43796dbf58`.
-   Not downloaded yet.
+   **Status:** EfficientDet-Lite0 (`apps/flutter_app/assets/models/object_detector.tflite`)
+   **is bundled** and used in **MindPicture** for 2D bounding-box detection only
+   (no distance estimation).
 2. **Monocular depth model** (e.g. a licensed depth-estimation TFLite model).
    Needed for genuine proximity/distance estimates. Size and licence must be
    reviewed; inference cost on phone hardware must be measured.
 3. **External depth hardware** — out of scope for this software project.
 
 ## Recommendation
-Start with option 1 for honest relative-position awareness, clearly labelled as
-supplementary. Only add vibration "nearby object" alerts after option 2 is
-validated with real measurements. No such model is bundled today.
+Keep MindPicture scoped to honest 2D bounding-box detection with relative
+left/centre/right labels. Only enable SafePath obstacle guidance and vibration
+"nearby object" alerts after option 2 (a validated depth model) is bundled and
+benchmarked with real measurements. No validated depth model is bundled for
+SafePath today.
 
 ## Not done
-No model download, no training, no haptic proximity alerts. The existing
-haptics are limited to confirmations and recognition results.
+No depth model is bundled, no depth training, and no haptic proximity alerts.
+SafePath remains under development; existing haptics are limited to
+confirmations and recognition results.

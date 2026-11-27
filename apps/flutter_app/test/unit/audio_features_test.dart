@@ -32,5 +32,40 @@ void main() {
         throwsA(isA<AudioFeatureException>()),
       );
     });
+
+    test('rejects truncated WAV data chunk without RangeError', () {
+      final bytes = File('test/fixtures/test_audio.wav').readAsBytesSync();
+      // Truncate the valid WAV file mid-data while keeping header length intact.
+      final truncated = Uint8List.sublistView(bytes, 0, 128);
+      expect(
+        () => wavBytesToFeatures(truncated),
+        throwsA(
+          isA<AudioFeatureException>().having(
+            (e) => e.message,
+            'message',
+            contains('truncated WAV data chunk'),
+          ),
+        ),
+      );
+    });
+
+    test('rejects non-PCM WAV audio formats', () {
+      final bytes = Uint8List.fromList(
+        File('test/fixtures/test_audio.wav').readAsBytesSync(),
+      );
+      // Set fmt audioFormat (bytes 20..21) to 3 (IEEE float) instead of 1 (PCM).
+      bytes[20] = 3;
+      bytes[21] = 0;
+      expect(
+        () => wavBytesToFeatures(bytes),
+        throwsA(
+          isA<AudioFeatureException>().having(
+            (e) => e.message,
+            'message',
+            contains('unsupported WAV format'),
+          ),
+        ),
+      );
+    });
   });
 }

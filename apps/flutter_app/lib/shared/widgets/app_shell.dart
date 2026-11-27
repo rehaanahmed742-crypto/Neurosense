@@ -135,7 +135,8 @@ class AppShell extends StatelessWidget {
   Widget _brand(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final tokens = AppTokens.of(dark: isDark);
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+    final tokens = AppTokens.of(dark: isDark, highContrast: highContrast);
     return Semantics(
       label: AppStrings.appName,
       child: Padding(
@@ -274,14 +275,20 @@ class _MidnightBottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final tokens = AppTokens.of(dark: isDark);
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+    final tokens = AppTokens.of(dark: isDark, highContrast: highContrast);
 
     return DecoratedBox(
       decoration: BoxDecoration(
         color: tokens.surface,
-        border: Border(top: BorderSide(color: tokens.divider)),
+        border: Border(
+          top: BorderSide(
+            color: tokens.divider,
+            width: highContrast ? 1.5 : 1.0,
+          ),
+        ),
         boxShadow: [
-          if (isDark)
+          if (isDark && !highContrast)
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.4),
               blurRadius: 16,
@@ -351,7 +358,11 @@ class _NavSlot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tokens = AppTokens.of(dark: theme.brightness == Brightness.dark);
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+    final tokens = AppTokens.of(
+      dark: theme.brightness == Brightness.dark,
+      highContrast: highContrast,
+    );
     final color = selected ? tokens.accent : tokens.muted;
 
     return Expanded(
@@ -374,8 +385,11 @@ class _NavSlot extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                   decoration: BoxDecoration(
                     color: selected
-                        ? tokens.accent.withValues(alpha: 0.16)
+                        ? tokens.accent.withValues(alpha: highContrast ? 0.28 : 0.16)
                         : Colors.transparent,
+                    border: selected && highContrast
+                        ? Border.all(color: tokens.accent, width: 1.5)
+                        : null,
                     borderRadius: BorderRadius.circular(AppTokens.radiusPill),
                   ),
                   child: Icon(icon, size: 22, color: color),
@@ -412,7 +426,8 @@ class _CenterSpeakButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final tokens = AppTokens.of(dark: isDark);
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+    final tokens = AppTokens.of(dark: isDark, highContrast: highContrast);
 
     return Expanded(
       child: Semantics(
@@ -444,12 +459,15 @@ class _CenterSpeakButton extends StatelessWidget {
                             color: isDark ? Colors.white : tokens.ink,
                             width: 2,
                           )
-                        : null,
+                        : (highContrast
+                            ? Border.all(color: tokens.divider, width: 1.5)
+                            : null),
                     boxShadow: [
-                      BoxShadow(
-                        color: tokens.accent.withValues(alpha: selected ? 0.45 : 0.24),
-                        blurRadius: selected ? 14 : 8,
-                      ),
+                      if (!highContrast)
+                        BoxShadow(
+                          color: tokens.accent.withValues(alpha: selected ? 0.45 : 0.24),
+                          blurRadius: selected ? 14 : 8,
+                        ),
                     ],
                   ),
                   child: Icon(

@@ -13,27 +13,32 @@ Future<T?> showAppSheet<T>({
     isScrollControlled: true,
     builder: (sheetContext) {
       final viewInsets = MediaQuery.viewInsetsOf(sheetContext);
-      final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.85;
+      final screenHeight = MediaQuery.sizeOf(sheetContext).height;
+      final availableHeight = (screenHeight - viewInsets.bottom).clamp(160.0, screenHeight);
+      final maxHeight = availableHeight * 0.85;
       return Semantics(
         label: title,
-        child: SafeArea(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: maxHeight),
-            child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                AppTokens.spaceXL,
-                AppTokens.spaceS,
-                AppTokens.spaceXL,
-                AppTokens.spaceXL + viewInsets.bottom,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(title, style: Theme.of(sheetContext).textTheme.titleLarge),
-                  const SizedBox(height: AppTokens.spaceL),
-                  ...children,
-                ],
+        child: Padding(
+          padding: EdgeInsets.only(bottom: viewInsets.bottom),
+          child: SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.spaceXL,
+                  AppTokens.spaceS,
+                  AppTokens.spaceXL,
+                  AppTokens.spaceXL,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(title, style: Theme.of(sheetContext).textTheme.titleLarge),
+                    const SizedBox(height: AppTokens.spaceL),
+                    ...children,
+                  ],
+                ),
               ),
             ),
           ),

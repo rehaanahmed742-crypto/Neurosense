@@ -32,9 +32,32 @@ class DetectedObject {
   }
 }
 
+/// Output of a single object-detection pass together with the decoded image size.
+class DetectionResult {
+  const DetectionResult({
+    required this.objects,
+    required this.imageWidth,
+    required this.imageHeight,
+  });
+
+  final List<DetectedObject> objects;
+  final int imageWidth;
+  final int imageHeight;
+}
+
+/// Thrown when camera permission is denied by the user or operating system.
+class CameraPermissionException implements Exception {
+  const CameraPermissionException([this.message = 'Camera permission denied']);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 abstract class ObjectDetectorService {
   Future<void> initialize();
-  Future<List<DetectedObject>> detect(String imagePath);
+  Future<DetectionResult> detect(String imagePath);
   Future<void> dispose();
 }
 
@@ -56,11 +79,11 @@ class MediaPipeObjectDetectorService implements ObjectDetectorService {
   }
 
   @override
-  Future<List<DetectedObject>> detect(String imagePath) async {
+  Future<DetectionResult> detect(String imagePath) async {
     final detector = _detector;
     if (detector == null) throw StateError('object detector not initialized');
     final result = await detector.detect(VisionImage.fromFile(imagePath));
-    return [
+    final objects = <DetectedObject>[
       for (final detection in result.detections)
         for (final category in detection.categories)
           DetectedObject(
@@ -72,6 +95,11 @@ class MediaPipeObjectDetectorService implements ObjectDetectorService {
             bottom: detection.boundingBox.bottom,
           ),
     ];
+    return DetectionResult(
+      objects: objects,
+      imageWidth: result.imageWidth > 0 ? result.imageWidth : 0,
+      imageHeight: result.imageHeight > 0 ? result.imageHeight : 0,
+    );
   }
 
   @override
@@ -98,7 +126,7 @@ class CameraImageCapture implements ImageCapture {
   Future<void> initialize() async {
     if (_camera != null && _camera!.value.isInitialized) return;
     if (!(await Permission.camera.request()).isGranted) {
-      throw StateError('Camera permission denied');
+      throw const CameraPermissionException('Camera permission denied');
     }
     final cameras = await availableCameras();
     if (cameras.isEmpty) throw StateError('No camera available');
@@ -106,13 +134,23 @@ class CameraImageCapture implements ImageCapture {
       (camera) => camera.lensDirection == CameraLensDirection.back,
       orElse: () => cameras.first,
     );
-    _camera = CameraController(
+    final controller = CameraController(
       back,
       ResolutionPreset.medium,
       enableAudio: false,
       imageFormatGroup: ImageFormatGroup.jpeg,
     );
-    await _camera!.initialize();
+    try {
+      await controller.initialize();
+    } catch (_) {
+      try {
+        await controller.dispose();
+      } catch (_) {
+        // Best-effort cleanup if camera initialization failed.
+      }
+      rethrow;
+    }
+    _camera = controller;
   }
 
   @override
@@ -127,7 +165,8 @@ class CameraImageCapture implements ImageCapture {
 
   @override
   Future<void> dispose() async {
-    await _camera?.dispose();
+    final camera = _camera;
     _camera = null;
+    await camera?.dispose();
   }
 }

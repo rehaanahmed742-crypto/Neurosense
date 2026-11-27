@@ -11,9 +11,11 @@ class GesturePrediction {
     required this.unknown,
     required this.labels,
     required this.threshold,
+    this.isNegativeClass = false,
   });
 
-  /// Predicted class, or 'unknown' when confidence is below [threshold].
+  /// Predicted class, or 'unknown' when confidence is below [threshold] or
+  /// the winning label is in [negativeLabels].
   final String label;
 
   /// Probability of the highest class (not necessarily the reported label).
@@ -23,6 +25,10 @@ class GesturePrediction {
   final bool unknown;
   final List<String> labels;
   final double threshold;
+
+  /// True when the highest-scoring class is an explicit negative class
+  /// (such as `'no_gesture'`) rather than an active target gesture.
+  final bool isNegativeClass;
 
   Map<String, double> get scores => {
         for (var i = 0; i < labels.length; i++) labels[i]: probabilities[i],
@@ -117,9 +123,13 @@ class MlpEngine {
   }
 
   /// Full prediction with unknown-state handling.
+  ///
+  /// Any label in [negativeLabels] (for example `'no_gesture'`) is treated as
+  /// an explicit no-active-gesture / unknown state regardless of confidence.
   GesturePrediction classify(
     List<double> features, {
     double threshold = 0.6,
+    Set<String> negativeLabels = const {},
   }) {
     if (!threshold.isFinite || threshold <= 0.0 || threshold >= 1.0) {
       throw ArgumentError.value(threshold, 'threshold', 'must be in (0, 1)');
@@ -130,14 +140,17 @@ class MlpEngine {
       if (probabilities[i] > probabilities[best]) best = i;
     }
     final confidence = probabilities[best];
-    final unknown = confidence < threshold;
+    final topLabel = model.labels[best];
+    final isNegative = negativeLabels.contains(topLabel);
+    final unknown = isNegative || confidence < threshold;
     return GesturePrediction(
-      label: unknown ? 'unknown' : model.labels[best],
+      label: unknown ? 'unknown' : topLabel,
       confidence: confidence,
       probabilities: probabilities,
       unknown: unknown,
       labels: model.labels,
       threshold: threshold,
+      isNegativeClass: isNegative,
     );
   }
 }

@@ -1,0 +1,581 @@
+import 'dart:async';
+
+import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mediapipe_vision/mediapipe_vision.dart';
+
+import 'package:neurosense_x/core/accessibility/feedback.dart';
+import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
+import 'package:neurosense_x/core/inference/manifest_model.dart';
+import 'package:neurosense_x/core/inference/mlp_engine.dart';
+import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_controller.dart';
+import 'package:neurosense_x/features/gesturemind/presentation/preview_transform.dart';
+
+class FakeCameraSession implements GestureCameraSession {
+  FakeCameraSession(this._description);
+
+  final CameraDescription _description;
+  Completer<void>? initCompleter;
+  bool initialized = false;
+  bool streaming = false;
+  bool disposed = false;
+  void Function(CameraImage image)? frameCallback;
+
+  @override
+  CameraController? get controller => null;
+
+  @override
+  CameraDescription get description => _description;
+
+  @override
+  DeviceOrientation get deviceOrientation => DeviceOrientation.portraitUp;
+
+  @override
+  bool get isStreamingImages => streaming;
+
+  @override
+  Future<void> initialize() async {
+    if (initCompleter != null) {
+      await initCompleter!.future;
+    }
+    initialized = true;
+  }
+
+  @override
+  Future<void> startImageStream(void Function(CameraImage image) onAvailable) async {
+    streaming = true;
+    frameCallback = onAvailable;
+  }
+
+  @override
+  Future<void> stopImageStream() async {
+    streaming = false;
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+    streaming = false;
+  }
+}
+
+class FakeHandLandmarkerSession implements HandLandmarkerSession {
+  final StreamController<HandLandmarkerResult> controller =
+      StreamController<HandLandmarkerResult>.broadcast();
+  bool disposed = false;
+  final List<int> detectedTimestamps = [];
+
+  @override
+  Stream<HandLandmarkerResult> get results => controller.stream;
+
+  @override
+  void detectAsync(
+    VisionImage image, {
+    required int timestampMilliseconds,
+    int rotationDegrees = 0,
+  }) {
+    detectedTimestamps.add(timestampMilliseconds);
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+    await controller.close();
+  }
+}
+
+class _FakeImageFormat implements ImageFormat {
+  _FakeImageFormat(this.group);
+
+  @override
+  final ImageFormatGroup group;
+
+  @override
+  dynamic get raw => null;
+}
+
+class _FakePlane implements Plane {
+  _FakePlane(this.bytes, this.bytesPerRow);
+
+  @override
+  final Uint8List bytes;
+
+  @override
+  int? get bytesPerPixel => 1;
+
+  @override
+  final int bytesPerRow;
+
+  @override
+  int? get height => null;
+
+  @override
+  int? get width => null;
+}
+
+class _FakeCameraImage implements CameraImage {
+  _FakeCameraImage({
+    required this.format,
+    required this.width,
+    required this.height,
+    required this.planes,
+  });
+
+  @override
+  final ImageFormat format;
+
+  @override
+  final int width;
+
+  @override
+  final int height;
+
+  @override
+  final List<Plane> planes;
+
+  @override
+  double? get lensAperture => null;
+
+  @override
+  int? get sensorExposureTime => null;
+
+  @override
+  double? get sensorSensitivity => null;
+}
+
+CameraImage validYuvCameraImage({int width = 4, int height = 4}) {
+  return _FakeCameraImage(
+    format: _FakeImageFormat(ImageFormatGroup.yuv420),
+    width: width,
+    height: height,
+    planes: [
+      _FakePlane(Uint8List(width * height), width),
+      _FakePlane(Uint8List((width ~/ 2) * (height ~/ 2)), width ~/ 2),
+      _FakePlane(Uint8List((width ~/ 2) * (height ~/ 2)), width ~/ 2),
+    ],
+  );
+}
+
+List<NormalizedLandmark> uprightHand({double dyPerJoint = -0.02}) {
+  return [
+    for (var i = 0; i < 21; i++)
+      NormalizedLandmark(
+        x: 0.5,
+        y: (0.8 + i * dyPerJoint).clamp(0.0, 1.0),
+        z: 0.0,
+      ),
+  ];
+}
+
+/// Engine that scores:
+/// - index 0 ('palm'): upright vertical hand (dy < 0, x ~ 0.5)
+/// - index 1 ('two_up'): high x (x > 0.7)
+/// - index 2 ('no_gesture'): low upright y (y > 0.7)
+/// - index 3 ('fist'): negative x or rotated-only fallback
+MlpEngine orientationSensitiveEngine() {
+  // Feature 0 is x0, feature 1 is y0, feature 16 is x8, feature 17 is y8 (index tip).
+  final weights = List<List<double>>.generate(42, (_) => [0.0, 0.0, 0.0, 0.0]);
+  // If index tip y8 < wrist y0 (upright hand): y0 - y8 > 0 -> boost 'palm'.
+  weights[1][0] = 20.0;
+  weights[17][0] = -20.0;
+  // Sideways sensor orientation (x0 - x8 > 0) would falsely boost 'fist' if unrotated!
+  weights[0][3] = 20.0;
+  weights[16][3] = -20.0;
+  // High x0 boosts 'two_up' when x0 > 0.8
+  weights[0][1] = 10.0;
+  // Low y8 > 0.85 boosts 'no_gesture'
+  weights[17][2] = 10.0;
+
+  return MlpEngine(
+    parseManifest({
+      'format_version': 1,
+      'model_version': 'test-42',
+      'name': 'gesture-test',
+      'input': {
+        'name': 'landmarks',
+        'size': 42,
+        'normalization': {
+          'mean': List<double>.filled(42, 0.0),
+          'std': List<double>.filled(42, 1.0),
+        },
+      },
+      'layers': [
+        {
+          'type': 'dense',
+          'units': 4,
+          'activation': 'softmax',
+          'weights': weights,
+          'biases': [0.0, -10.0, -10.0, -1.0],
+        },
+      ],
+      'output': {
+        'activation': 'softmax',
+        'labels': ['palm', 'two_up', 'no_gesture', 'fist'],
+      },
+      'metrics': {},
+    }),
+  );
+}
+
+HandLandmarkerResult makeResult(
+  List<List<NormalizedLandmark>> hands, {
+  int? timestampMilliseconds,
+}) {
+  return HandLandmarkerResult(
+    handedness: [for (final _ in hands) const <MediaPipeCategory>[]],
+    handLandmarks: hands,
+    handWorldLandmarks: [for (final _ in hands) const <Landmark>[]],
+    imageWidth: 640,
+    imageHeight: 480,
+    timestampMilliseconds: timestampMilliseconds,
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const frontCamera = CameraDescription(
+    name: 'front',
+    lensDirection: CameraLensDirection.front,
+    sensorOrientation: 270,
+  );
+  const backCamera = CameraDescription(
+    name: 'back',
+    lensDirection: CameraLensDirection.back,
+    sensorOrientation: 90,
+  );
+
+  setUp(() {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    AppFeedback.enabled = false;
+    AppVoice.resetForTest();
+  });
+
+  tearDown(() {
+    AppVoice.resetForTest();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  test('cancelling mid-init via stop() releases camera and landmarker cleanly', () async {
+    final camera = FakeCameraSession(frontCamera)..initCompleter = Completer<void>();
+    final landmarker = FakeHandLandmarkerSession();
+    final controller = GestureMindController(
+      engine: orientationSensitiveEngine(),
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => camera,
+      landmarkerFactory: () async => landmarker,
+    );
+
+    final startFuture = controller.start();
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.status, GestureMindStatus.starting);
+
+    await controller.stop();
+    expect(controller.status, GestureMindStatus.idle);
+
+    camera.initCompleter!.complete();
+    await startFuture;
+
+    expect(controller.status, GestureMindStatus.idle);
+    expect(camera.disposed, isTrue);
+    expect(landmarker.disposed, isTrue);
+    controller.dispose();
+  });
+
+  test('disposing mid-init does not notify listeners after dispose and frees resources', () async {
+    final camera = FakeCameraSession(frontCamera)..initCompleter = Completer<void>();
+    final landmarker = FakeHandLandmarkerSession();
+    var notifications = 0;
+    final controller = GestureMindController(
+      engine: orientationSensitiveEngine(),
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => camera,
+      landmarkerFactory: () async => landmarker,
+    );
+    controller.addListener(() => notifications++);
+
+    final startFuture = controller.start();
+    await Future<void>.delayed(Duration.zero);
+    final beforeDispose = notifications;
+
+    controller.dispose();
+    camera.initCompleter!.complete();
+    await startFuture;
+
+    expect(notifications, beforeDispose);
+    expect(camera.disposed, isTrue);
+    expect(landmarker.disposed, isTrue);
+  });
+
+  test('rotated sensor-space landmarks align upright by frame timestamp metadata', () async {
+    final camera = FakeCameraSession(backCamera);
+    final landmarker = FakeHandLandmarkerSession();
+    final controller = GestureMindController(
+      engine: orientationSensitiveEngine(),
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [backCamera],
+      cameraFactory: (_) => camera,
+      landmarkerFactory: () async => landmarker,
+    );
+
+    await controller.start();
+    expect(controller.status, GestureMindStatus.running);
+
+    // Back camera portraitUp has sensorOrientation=90 -> uprightRotationDegrees = 90.
+    controller.processFrameForTest(validYuvCameraImage());
+    final ts = landmarker.detectedTimestamps.single;
+
+    // Build an upright palm, then invert the 90-degree rotation so the landmark
+    // coordinates are in unrotated sensor space (wrist at right, tip at left).
+    final upright = uprightHand(dyPerJoint: -0.02);
+    final sensorHand = [
+      for (final lm in upright)
+        // Inverse of 90 CW (1 - y, x) is (y, 1 - x):
+        NormalizedLandmark(x: lm.y, y: 1 - lm.x, z: 0.0),
+    ];
+
+    // Confirm raw unrotated sensorHand would have misclassified as 'fist'.
+    final rawEngine = orientationSensitiveEngine();
+    final unrotatedFeatures = [
+      for (final lm in sensorHand) ...[lm.x, lm.y],
+    ];
+    expect(rawEngine.classify(unrotatedFeatures, threshold: 0.5).label, 'fist');
+
+    // Controller uses per-frame rotation=90 from timestamp metadata and classifies as 'palm'.
+    controller.processResultForTest(makeResult([sensorHand], timestampMilliseconds: ts));
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.prediction?.unknown, isFalse);
+    expect(controller.prediction?.label, 'palm');
+
+    // Verify rotateNormalizedPoint round-trip for 90 deg.
+    final (rx, ry) = rotateNormalizedPoint(sensorHand.first.x, sensorHand.first.y, 90);
+    expect(rx, closeTo(upright.first.x, 1e-9));
+    expect(ry, closeTo(upright.first.y, 1e-9));
+
+    controller.dispose();
+  });
+
+  test('stale async classification does not overwrite cleared state on empty or two-hand frames', () async {
+    final asyncEngineCompleter = Completer<MlpEngine>();
+    var loadCount = 0;
+    final camera = FakeCameraSession(backCamera);
+    final landmarker = FakeHandLandmarkerSession();
+    final controller = GestureMindController(
+      engineLoader: () {
+        loadCount++;
+        if (loadCount == 1) return Future.value(orientationSensitiveEngine());
+        return asyncEngineCompleter.future;
+      },
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [backCamera],
+      cameraFactory: (_) => camera,
+      landmarkerFactory: () async => landmarker,
+    );
+
+    await controller.start();
+    expect(controller.status, GestureMindStatus.running);
+
+    // Force a pending async _engineCache lookup for the next frame result.
+    controller.resetEngineCacheForTest();
+    controller.processResultForTest(makeResult([uprightHand()]));
+    expect(controller.prediction, isNull);
+
+    // Before the async engine completes, an empty frame clears the hand state.
+    controller.processResultForTest(makeResult(const []));
+    expect(controller.prediction, isNull);
+    expect(controller.overlayLandmarks, isNull);
+
+    // Completing the older frame's engine load must NOT resurrect prediction.
+    asyncEngineCompleter.complete(orientationSensitiveEngine());
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.prediction, isNull);
+
+    // Two-hand frame increments rejectedTwoHands and keeps prediction null.
+    controller.processResultForTest(makeResult([uprightHand(), uprightHand()]));
+    expect(controller.rejectedTwoHands, 1);
+    expect(controller.prediction, isNull);
+    expect(controller.overlayLandmarks, isNull);
+
+    // Hand with != 21 landmarks never populates overlayLandmarks.
+    controller.processResultForTest(makeResult([uprightHand().sublist(0, 10)]));
+    expect(controller.overlayLandmarks, isNull);
+    expect(controller.rejectedFrames, 1);
+
+    controller.dispose();
+  });
+
+  test('TTS deduplicates repeated labels within cooldown and suppresses no_gesture/unknown', () async {
+    var now = DateTime(2026, 11, 27, 10, 0, 0);
+    final spoken = <String>[];
+    AppVoice.enabled = true;
+    AppVoice.clock = () => now;
+    AppVoice.speakerOverride = (text) async => spoken.add(text);
+
+    // Build an engine whose weights directly pick label by x0 value.
+    final weights = List<List<double>>.generate(42, (_) => [0.0, 0.0, 0.0]);
+    weights[0] = [10.0, -10.0, 0.0]; // x0 large -> two_up; x0 small -> palm
+    weights[1] = [0.0, 0.0, 20.0]; // y0 large -> no_gesture
+    final ttsEngine = MlpEngine(
+      parseManifest({
+        'format_version': 1,
+        'model_version': 'tts-test',
+        'name': 'tts-test',
+        'input': {
+          'name': 'landmarks',
+          'size': 42,
+          'normalization': {
+            'mean': List<double>.filled(42, 0.0),
+            'std': List<double>.filled(42, 1.0),
+          },
+        },
+        'layers': [
+          {
+            'type': 'dense',
+            'units': 3,
+            'activation': 'softmax',
+            'weights': weights,
+            'biases': [0.0, 5.0, -8.0],
+          },
+        ],
+        'output': {
+          'activation': 'softmax',
+          'labels': ['two_up', 'palm', 'no_gesture'],
+        },
+        'metrics': {},
+      }),
+    );
+
+    const uprightCamera = CameraDescription(
+      name: 'upright',
+      lensDirection: CameraLensDirection.back,
+      sensorOrientation: 0,
+    );
+    final controller = GestureMindController(
+      engine: ttsEngine,
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [uprightCamera],
+      cameraFactory: (_) => FakeCameraSession(uprightCamera),
+      landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      clock: () => now,
+      confidenceThreshold: 0.6,
+    );
+    await controller.start();
+
+    List<NormalizedLandmark> handWith(double x0, double y0) => [
+          NormalizedLandmark(x: x0, y: y0, z: 0.0),
+          for (var i = 1; i < 21; i++) const NormalizedLandmark(x: 0.5, y: 0.3, z: 0.0),
+        ];
+
+    // 1. First 'palm' speaks once.
+    controller.processResultForTest(makeResult([handWith(0.0, 0.1)]));
+    await Future<void>.delayed(Duration.zero);
+    expect(spoken, ['Gesture palm']);
+
+    // 2. Repeated 'palm' within 1500ms is deduplicated.
+    now = now.add(const Duration(milliseconds: 500));
+    controller.processResultForTest(makeResult([handWith(0.0, 0.1)]));
+    await Future<void>.delayed(Duration.zero);
+    expect(spoken, ['Gesture palm']);
+
+    // 3. 'no_gesture' marks prediction.unknown=true and is NEVER spoken.
+    now = now.add(const Duration(milliseconds: 500));
+    controller.processResultForTest(makeResult([handWith(0.5, 1.0)]));
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.prediction?.unknown, isTrue);
+    expect(controller.prediction?.isNegativeClass, isTrue);
+    expect(spoken, ['Gesture palm']);
+
+    // 4. Distinct label 'two_up' formats underscore as space and speaks immediately.
+    controller.processResultForTest(makeResult([handWith(1.0, 0.0)]));
+    await Future<void>.delayed(Duration.zero);
+    expect(spoken, ['Gesture palm', 'Gesture two up']);
+
+    // 5. Same label 'two_up' after >= 1500ms cooldown can speak again.
+    now = now.add(const Duration(milliseconds: 1600));
+    controller.processResultForTest(makeResult([handWith(1.0, 0.0)]));
+    await Future<void>.delayed(Duration.zero);
+    expect(spoken, ['Gesture palm', 'Gesture two up', 'Gesture two up']);
+
+    // 6. cycleConfidenceThreshold synchronously re-evaluates prediction.
+    final beforeThreshold = controller.confidenceThreshold;
+    controller.cycleConfidenceThreshold();
+    expect(controller.confidenceThreshold, isNot(beforeThreshold));
+    expect(controller.prediction?.threshold, controller.confidenceThreshold);
+
+    controller.dispose();
+  });
+
+  test('_onResultError preserves error status and errorMessage while releasing resources', () async {
+    final camera = FakeCameraSession(frontCamera);
+    final landmarker = FakeHandLandmarkerSession();
+    final controller = GestureMindController(
+      engine: orientationSensitiveEngine(),
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => camera,
+      landmarkerFactory: () async => landmarker,
+    );
+
+    await controller.start();
+    expect(controller.status, GestureMindStatus.running);
+
+    landmarker.controller.addError(StateError('native crash'));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(controller.status, GestureMindStatus.error);
+    expect(controller.errorCode, 'detector');
+    expect(controller.errorMessage, contains('Hand detection failed'));
+    expect(camera.disposed, isTrue);
+    expect(landmarker.disposed, isTrue);
+
+    controller.dispose();
+  });
+
+  test('engine load failure during start transitions to error state', () async {
+    final camera = FakeCameraSession(frontCamera);
+    final landmarker = FakeHandLandmarkerSession();
+    final controller = GestureMindController(
+      engineLoader: () async => throw const ManifestFormatException('corrupt manifest'),
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => camera,
+      landmarkerFactory: () async => landmarker,
+    );
+
+    await controller.start();
+    expect(controller.status, GestureMindStatus.error);
+    expect(controller.errorCode, 'model');
+    expect(camera.disposed, isTrue);
+    expect(landmarker.disposed, isTrue);
+    controller.dispose();
+  });
+
+  test('invalid camera frame increments rejectedFrames without crashing stream', () async {
+    final camera = FakeCameraSession(frontCamera);
+    final landmarker = FakeHandLandmarkerSession();
+    final controller = GestureMindController(
+      engine: orientationSensitiveEngine(),
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => camera,
+      landmarkerFactory: () async => landmarker,
+    );
+
+    await controller.start();
+    final badImage = _FakeCameraImage(
+      format: _FakeImageFormat(ImageFormatGroup.jpeg),
+      width: 4,
+      height: 4,
+      planes: const [],
+    );
+    controller.processFrameForTest(badImage);
+
+    expect(controller.rejectedFrames, 1);
+    expect(controller.status, GestureMindStatus.running);
+    controller.dispose();
+  });
+}

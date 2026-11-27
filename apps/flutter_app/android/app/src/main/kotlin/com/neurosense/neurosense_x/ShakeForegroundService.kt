@@ -32,19 +32,54 @@ class ShakeForegroundService : Service(), SensorEventListener {
 
     override fun onCreate() {
         super.onCreate()
-        startForeground(NOTIFICATION_ID, buildNotification())
-        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Permission denied entering foreground for shake service", e)
+            stopSelf()
+            return
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to enter foreground for shake service", e)
+            stopSelf()
+            return
+        }
+
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         if (accelerometer == null) {
             Log.w(TAG, "No accelerometer available; stopping shake service")
             stopSelf()
             return
         }
-        sensorManager?.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_NORMAL)
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "neurosense:shake")
-        wakeLock?.setReferenceCounted(false)
-        wakeLock?.acquire(MAX_RUN_MS)
+        try {
+            val registered = sensorManager?.registerListener(
+                this,
+                accelerometer,
+                SensorManager.SENSOR_DELAY_NORMAL
+            ) ?: false
+            if (!registered) {
+                Log.w(TAG, "Failed to register accelerometer listener; stopping shake service")
+                stopSelf()
+                return
+            }
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Permission denied registering accelerometer listener", e)
+            stopSelf()
+            return
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to register accelerometer listener", e)
+            stopSelf()
+            return
+        }
+
+        try {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            wakeLock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "neurosense:shake")
+            wakeLock?.setReferenceCounted(false)
+            wakeLock?.acquire(MAX_RUN_MS)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to acquire shake wake lock", e)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -67,17 +102,31 @@ class ShakeForegroundService : Service(), SensorEventListener {
 
         sendBroadcast(Intent(ACTION_SHAKE).setPackage(packageName))
         if (!MainActivity.isForeground) {
-            val launch = Intent(this, MainActivity::class.java)
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            startActivity(launch)
+            try {
+                val launch = Intent(this, MainActivity::class.java)
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                startActivity(launch)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Background activity launch blocked by OS", e)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to launch MainActivity from background shake", e)
+            }
         }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     override fun onDestroy() {
-        sensorManager?.unregisterListener(this)
-        wakeLock?.let { if (it.isHeld) it.release() }
+        try {
+            sensorManager?.unregisterListener(this)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to unregister accelerometer listener", e)
+        }
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to release shake wake lock", e)
+        }
         super.onDestroy()
     }
 

@@ -17,22 +17,30 @@ class SharedContextController extends ChangeNotifier {
     SpeechRecognizer? recognizer,
     SpeechSynthesizer? synthesizer,
     ConversationStore? store,
+    Future<ConversationStore> Function()? storeLoader,
     Future<bool> Function()? microphonePermission,
   })  : _recognizer = recognizer ?? PluginSpeechRecognizer(),
         _synthesizer = synthesizer ?? PluginSpeechSynthesizer(),
-        _store = store ?? InMemoryConversationStore(),
+        _store = store,
+        _storeLoader = storeLoader,
         _permission = microphonePermission ?? _defaultPermission {
     _resultSubscription = _recognizer.results.listen(_onSpeechResult);
     _errorSubscription = _recognizer.errors.listen(_onSpeechError);
+    _statusSubscription = _recognizer.statuses.listen(_onSpeechStatus);
   }
 
   final SpeechRecognizer _recognizer;
   final SpeechSynthesizer _synthesizer;
-  final ConversationStore _store;
+  ConversationStore? _store;
+  final Future<ConversationStore> Function()? _storeLoader;
   final Future<bool> Function() _permission;
 
   late final StreamSubscription<SpeechEvent> _resultSubscription;
   late final StreamSubscription<String> _errorSubscription;
+  late final StreamSubscription<String> _statusSubscription;
+
+  bool _disposed = false;
+  bool _confirming = false;
 
   static Future<bool> _defaultPermission() async =>
       (await Permission.microphone.request()).isGranted;
@@ -46,24 +54,51 @@ class SharedContextController extends ChangeNotifier {
 
   /// Applied to all TTS output; set from accessibility settings by the UI.
   double speechRate = 1.0;
+  bool isSpeaking = false;
 
   bool get hasMessages => messages.isNotEmpty;
   bool get isListening => status == SharedContextStatus.listening;
 
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<ConversationStore> _resolveStore() async {
+    if (_store != null) return _store!;
+    if (_storeLoader != null) {
+      return _store = await _storeLoader();
+    }
+    return _store = InMemoryConversationStore();
+  }
+
   Future<void> initialize() async {
     status = SharedContextStatus.initializing;
     errorMessage = null;
-    notifyListeners();
+    _notify();
     try {
-      messages = await _store.load();
+      final store = await _resolveStore();
+      final loaded = await store.load();
+      if (_disposed) return;
+      messages = loaded;
+      _notify();
+    } catch (error) {
+      if (_disposed) return;
+      status = SharedContextStatus.error;
+      errorMessage = 'Could not load conversation: $error';
+      _notify();
+      return;
+    }
+    try {
       final available = await _recognizer.initialize();
+      if (_disposed) return;
       status = available ? SharedContextStatus.idle : SharedContextStatus.unsupported;
       if (!available) errorMessage = 'Speech recognition is not available on this device.';
-      notifyListeners();
+      _notify();
     } catch (error) {
+      if (_disposed) return;
       status = SharedContextStatus.error;
       errorMessage = 'Could not initialise speech recognition: $error';
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -71,21 +106,30 @@ class SharedContextController extends ChangeNotifier {
     if (status == SharedContextStatus.listening) return;
     errorMessage = null;
     if (!await _permission()) {
+      if (_disposed) return;
       status = SharedContextStatus.error;
       errorMessage = 'Microphone permission was denied.';
-      notifyListeners();
+      _notify();
       return;
     }
     try {
-      if (!_recognizer.isAvailable) await _recognizer.initialize();
-      draft = '';
+      final ok = _recognizer.isAvailable ? true : await _recognizer.initialize();
+      if (_disposed) return;
+      if (!ok) {
+        status = SharedContextStatus.unsupported;
+        errorMessage = 'Speech recognition is not available on this device.';
+        _notify();
+        return;
+      }
       await _recognizer.start();
+      if (_disposed) return;
       status = SharedContextStatus.listening;
-      notifyListeners();
+      _notify();
     } catch (error) {
+      if (_disposed) return;
       status = SharedContextStatus.error;
       errorMessage = 'Could not start listening: $error';
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -96,77 +140,148 @@ class SharedContextController extends ChangeNotifier {
     } catch (_) {
       // Best effort; the UI returns to idle either way.
     }
+    if (_disposed) return;
     status = SharedContextStatus.idle;
-    notifyListeners();
+    _notify();
   }
 
   void _onSpeechResult(SpeechEvent event) {
+    if (_disposed) return;
     // Replace the draft with the recogniser's current transcript. Never alter
     // the text: the user confirms or edits it explicitly afterwards.
     draft = event.text;
-    notifyListeners();
+    _notify();
   }
 
   void _onSpeechError(String error) {
-    if (!isListening) return;
+    if (_disposed || !isListening) return;
     status = SharedContextStatus.error;
     errorMessage = 'Recognition failed: $error';
-    notifyListeners();
+    _notify();
+  }
+
+  void _onSpeechStatus(String recognizerStatus) {
+    if (_disposed) return;
+    if (recognizerStatus == 'notListening' || recognizerStatus == 'done') {
+      if (status == SharedContextStatus.listening) {
+        status = SharedContextStatus.idle;
+        _notify();
+      }
+    }
+  }
+
+  void dismissError() {
+    if (errorMessage == null && status != SharedContextStatus.error) return;
+    errorMessage = null;
+    if (status == SharedContextStatus.error) {
+      status = SharedContextStatus.idle;
+    }
+    _notify();
   }
 
   void updateDraft(String text) {
     draft = text;
-    notifyListeners();
+    _notify();
   }
 
   void clearDraft() {
     draft = '';
-    notifyListeners();
+    _notify();
   }
 
   Future<void> confirmDraft({
     required String sender,
     required String channel,
   }) async {
+    if (_confirming) return;
     final text = draft;
     if (text.trim().isEmpty) return;
-    final message = ConversationMessage(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
-      text: text,
-      sender: sender,
-      channel: channel,
-      createdAt: DateTime.now(),
-    );
-    final updated = List<ConversationMessage>.from(messages)..add(message);
-    messages = List.unmodifiable(updated);
-    await _store.save(messages);
-    AppFeedback.selection();
-    AppVoice.announce('Message added');
-    draft = '';
-    notifyListeners();
+    _confirming = true;
+    try {
+      if (isListening) {
+        await stopListening();
+      }
+      if (_disposed) return;
+      draft = '';
+      final message = ConversationMessage(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        text: text,
+        sender: sender,
+        channel: channel,
+        createdAt: DateTime.now(),
+      );
+      final updated = List<ConversationMessage>.from(messages)..add(message);
+      messages = List.unmodifiable(updated);
+      _notify();
+
+      final store = await _resolveStore();
+      await store.save(messages);
+      AppFeedback.selection();
+      AppVoice.announce('Message added');
+    } catch (error) {
+      if (_disposed) return;
+      errorMessage = 'Could not save message: $error';
+      _notify();
+    } finally {
+      _confirming = false;
+    }
   }
 
   Future<void> speak(String text) async {
     if (text.trim().isEmpty) return;
+    errorMessage = null;
+    isSpeaking = true;
+    _notify();
     try {
       await _synthesizer.speak(text, rate: speechRate);
     } catch (error) {
-      errorMessage = 'Speech output failed: $error';
-      notifyListeners();
+      if (!_disposed) {
+        errorMessage = 'Speech output failed: $error';
+      }
+    } finally {
+      if (!_disposed) {
+        isSpeaking = false;
+        _notify();
+      }
+    }
+  }
+
+  Future<void> stopSpeaking() async {
+    try {
+      await _synthesizer.stop();
+    } catch (error) {
+      if (!_disposed) {
+        errorMessage = 'Could not stop speech output: $error';
+      }
+    } finally {
+      if (!_disposed) {
+        isSpeaking = false;
+        _notify();
+      }
     }
   }
 
   Future<void> clearConversation() async {
     messages = const [];
     draft = '';
-    await _store.clear();
-    notifyListeners();
+    _notify();
+    try {
+      final store = await _resolveStore();
+      await store.clear();
+    } catch (error) {
+      if (!_disposed) {
+        errorMessage = 'Could not clear conversation: $error';
+        _notify();
+      }
+    }
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _resultSubscription.cancel();
     _errorSubscription.cancel();
+    _statusSubscription.cancel();
     unawaited(_recognizer.dispose());
     unawaited(_synthesizer.dispose());
     super.dispose();

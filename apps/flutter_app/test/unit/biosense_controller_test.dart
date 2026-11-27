@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:neurosense_x/core/inference/manifest_model.dart';
@@ -12,6 +14,10 @@ class FakeCapture implements AudioCapture {
   bool granted = true;
   String? stopPath;
   String? startedPath;
+  bool throwOnStop = false;
+  bool createFileOnStart = false;
+  Completer<String?>? stopCompleter;
+  int startCount = 0;
 
   @override
   Future<bool> hasPermission() async => granted;
@@ -22,11 +28,19 @@ class FakeCapture implements AudioCapture {
     required int sampleRate,
     required int channels,
   }) async {
+    startCount++;
     startedPath = path;
+    if (createFileOnStart) {
+      File(path).writeAsBytesSync([1, 2, 3, 4]);
+    }
   }
 
   @override
-  Future<String?> stop() async => stopPath;
+  Future<String?> stop() async {
+    if (stopCompleter != null) return stopCompleter!.future;
+    if (throwOnStop) throw StateError('recorder failure');
+    return stopPath;
+  }
 
   @override
   Future<void> dispose() async {}
@@ -114,5 +128,109 @@ void main() {
     controller.reset();
     expect(controller.status, BioSenseStatus.idle);
     expect(controller.prediction, isNull);
+    controller.dispose();
+  });
+
+  test('dispose mid-recording deletes active temporary WAV file', () async {
+    final capture = FakeCapture()..createFileOnStart = true;
+    final controller = BioSenseController(
+      capture: capture,
+      microphonePermission: () async => true,
+      temporaryPath: () async => temp.path,
+      engine: tinyEngine(),
+    );
+
+    await controller.start();
+    expect(controller.status, BioSenseStatus.recording);
+    expect(File(capture.startedPath!).existsSync(), isTrue);
+
+    controller.dispose();
+    expect(File(capture.startedPath!).existsSync(), isFalse);
+  });
+
+  test('stop throwing deletes active temporary WAV file and sets error state', () async {
+    final capture = FakeCapture()
+      ..createFileOnStart = true
+      ..throwOnStop = true;
+    final controller = BioSenseController(
+      capture: capture,
+      microphonePermission: () async => true,
+      temporaryPath: () async => temp.path,
+      engine: tinyEngine(),
+    );
+
+    await controller.start();
+    expect(File(capture.startedPath!).existsSync(), isTrue);
+
+    await controller.stopAndAnalyze();
+    expect(controller.status, BioSenseStatus.error);
+    expect(File(capture.startedPath!).existsSync(), isFalse);
+    controller.dispose();
+  });
+
+  test('stop returning null deletes active temporary WAV file and sets error state', () async {
+    final capture = FakeCapture()
+      ..createFileOnStart = true
+      ..stopPath = null;
+    final controller = BioSenseController(
+      capture: capture,
+      microphonePermission: () async => true,
+      temporaryPath: () async => temp.path,
+      engine: tinyEngine(),
+    );
+
+    await controller.start();
+    expect(File(capture.startedPath!).existsSync(), isTrue);
+
+    await controller.stopAndAnalyze();
+    expect(controller.status, BioSenseStatus.error);
+    expect(controller.errorMessage, contains('no audio file'));
+    expect(File(capture.startedPath!).existsSync(), isFalse);
+    controller.dispose();
+  });
+
+  test('start is guarded while analyzing', () async {
+    final stopCompleter = Completer<String?>();
+    final capture = FakeCapture()..stopCompleter = stopCompleter;
+    final controller = BioSenseController(
+      capture: capture,
+      microphonePermission: () async => true,
+      temporaryPath: () async => temp.path,
+      engine: tinyEngine(),
+    );
+
+    await controller.start();
+    expect(capture.startCount, 1);
+
+    final stopFuture = controller.stopAndAnalyze();
+    expect(controller.status, BioSenseStatus.analyzing);
+
+    await controller.start();
+    expect(capture.startCount, 1, reason: 'start() must ignore calls during analyzing');
+
+    stopCompleter.complete(wavPath);
+    await stopFuture;
+    expect(controller.status, BioSenseStatus.result);
+    controller.dispose();
+  });
+
+  test('lifecycle paused mid-recording aborts and deletes temp WAV', () async {
+    final capture = FakeCapture()..createFileOnStart = true;
+    final controller = BioSenseController(
+      capture: capture,
+      microphonePermission: () async => true,
+      temporaryPath: () async => temp.path,
+      engine: tinyEngine(),
+    );
+
+    await controller.start();
+    expect(File(capture.startedPath!).existsSync(), isTrue);
+
+    controller.handleLifecycleForTest(AppLifecycleState.paused);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(controller.status, BioSenseStatus.idle);
+    expect(File(capture.startedPath!).existsSync(), isFalse);
+    controller.dispose();
   });
 }

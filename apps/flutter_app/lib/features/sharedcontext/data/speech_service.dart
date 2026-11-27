@@ -35,8 +35,12 @@ class PluginSpeechRecognizer implements SpeechRecognizer {
 
   @override
   Future<bool> initialize() => _speech.initialize(
-        onError: (error) => _errors.add(error.errorMsg),
-        onStatus: (status) => _statuses.add(status),
+        onError: (error) {
+          if (!_errors.isClosed) _errors.add(error.errorMsg);
+        },
+        onStatus: (status) {
+          if (!_statuses.isClosed) _statuses.add(status);
+        },
       );
 
   @override
@@ -56,9 +60,13 @@ class PluginSpeechRecognizer implements SpeechRecognizer {
 
   @override
   Future<void> start() => _speech.listen(
-        onResult: (result) => _results.add(
-          SpeechEvent(text: result.recognizedWords, finalResult: result.finalResult),
-        ),
+        onResult: (result) {
+          if (!_results.isClosed) {
+            _results.add(
+              SpeechEvent(text: result.recognizedWords, finalResult: result.finalResult),
+            );
+          }
+        },
         listenOptions: SpeechListenOptions(
           localeId: 'en_US',
           partialResults: true,
@@ -71,11 +79,15 @@ class PluginSpeechRecognizer implements SpeechRecognizer {
   Future<void> stop() => _speech.stop();
 
   @override
-  Future<void> dispose() {
-    _results.close();
-    _errors.close();
-    _statuses.close();
-    return _speech.cancel();
+  Future<void> dispose() async {
+    if (!_results.isClosed) await _results.close();
+    if (!_errors.isClosed) await _errors.close();
+    if (!_statuses.isClosed) await _statuses.close();
+    try {
+      await _speech.cancel();
+    } catch (_) {
+      // Ignore plugin teardown errors on unsupported platforms or tests.
+    }
   }
 }
 
@@ -100,5 +112,11 @@ class PluginSpeechSynthesizer implements SpeechSynthesizer {
   Future<void> stop() => _tts.stop();
 
   @override
-  Future<void> dispose() => _tts.stop();
+  Future<void> dispose() async {
+    try {
+      await _tts.stop();
+    } catch (_) {
+      // Ignore plugin teardown errors on unsupported platforms or tests.
+    }
+  }
 }

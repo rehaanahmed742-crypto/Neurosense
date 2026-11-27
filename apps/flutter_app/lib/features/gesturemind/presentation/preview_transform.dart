@@ -1,7 +1,5 @@
-import 'dart:ui';
-
-import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 /// Clockwise rotation, in degrees, that stands a delivered camera frame
 /// upright for the current device orientation.
@@ -45,6 +43,25 @@ double previewAspectRatio(double cameraAspectRatio, DeviceOrientation deviceOrie
   return portrait ? 1 / cameraAspectRatio : cameraAspectRatio;
 }
 
+/// Rotates a normalized `[0, 1]` point clockwise by [rotationDegrees]
+/// (expected to be a multiple of 90) and optionally mirrors horizontally
+/// in the upright frame.
+(double, double) rotateNormalizedPoint(
+  double x,
+  double y,
+  int rotationDegrees, {
+  bool mirror = false,
+}) {
+  final quarterTurns = ((rotationDegrees ~/ 90) % 4 + 4) % 4;
+  final (rotatedX, rotatedY) = switch (quarterTurns) {
+    1 => (1 - y, x),
+    2 => (1 - x, 1 - y),
+    3 => (y, 1 - x),
+    _ => (x, y),
+  };
+  return (mirror ? 1 - rotatedX : rotatedX, rotatedY);
+}
+
 /// Maps normalized landmark coordinates onto the preview box, applying the
 /// same rotation and mirroring the preview applies.
 class PreviewTransform {
@@ -63,7 +80,7 @@ class PreviewTransform {
     required Size viewSize,
     required bool mirror,
   }) {
-    final quarterTurns = (rotationDegrees ~/ 90) % 4;
+    final quarterTurns = ((rotationDegrees ~/ 90) % 4 + 4) % 4;
     final upright = quarterTurns.isOdd
         ? Size(frameSize.height, frameSize.width)
         : frameSize;
@@ -106,12 +123,7 @@ class PreviewTransform {
       );
 
   Offset map(double x, double y) {
-    final (rotatedX, rotatedY) = switch (quarterTurns) {
-      1 => (1 - y, x),
-      2 => (1 - x, 1 - y),
-      3 => (y, 1 - x),
-      _ => (x, y),
-    };
+    final (rotatedX, rotatedY) = rotateNormalizedPoint(x, y, quarterTurns * 90);
     return mapUpright(rotatedX, rotatedY);
   }
 

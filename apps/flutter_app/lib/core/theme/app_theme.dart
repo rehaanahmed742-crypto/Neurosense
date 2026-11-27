@@ -59,6 +59,7 @@ abstract final class AppTheme {
       brightness: dark ? Brightness.dark : Brightness.light,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: tokens.background,
+      splashFactory: InkRipple.splashFactory,
       textTheme: text.apply(
         bodyColor: tokens.ink,
         displayColor: tokens.ink,

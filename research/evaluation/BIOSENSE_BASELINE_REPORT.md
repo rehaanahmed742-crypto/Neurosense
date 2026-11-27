@@ -39,20 +39,20 @@ Exported model: `models/manifests/biosense-esc50-mlp-v1.json`.
 | Accuracy | see JSON report | **0.433735** |
 | Macro-F1 | see JSON report | **0.430034** |
 
-Per-class test scores:
+Per-class test scores (83 held-out test clips; synced with `research/evaluation/biosense-esc50-mlp-v1.json`):
 
 | Class | Precision | Recall | F1 |
 |---|---|---|---|
-| cat | 0.000 | 0.000 | 0.000 |
-| cow | 0.429 | 0.750 | 0.545 |
-| crow | 0.455 | 0.714 | 0.556 |
+| cat | 0.125 | 0.167 | 0.143 |
+| cow | 0.273 | 0.750 | 0.400 |
+| crow | 0.400 | 0.571 | 0.471 |
 | dog | 0.429 | 0.429 | 0.429 |
 | frog | 0.750 | 0.273 | 0.400 |
-| hen | 0.308 | 0.500 | 0.381 |
-| insects | 0.400 | 0.500 | 0.444 |
-| pig | 0.500 | 0.062 | 0.111 |
-| rooster | 0.857 | 1.000 | 0.923 |
-| sheep | 0.429 | 0.600 | 0.500 |
+| hen | 0.364 | 0.500 | 0.421 |
+| insects | 0.333 | 0.250 | 0.286 |
+| pig | 0.600 | 0.188 | 0.286 |
+| rooster | 0.750 | 1.000 | 0.857 |
+| sheep | 0.538 | 0.700 | 0.609 |
 
 Cross-language parity on the exported model:
 **Python / C++ / JS agree, max absolute difference 4.920e-09.**
@@ -64,13 +64,16 @@ real re-run, not the earlier attempt.
 ## Honest limitations
 
 - This is a weak baseline: only 245 training clips and simple statistical
-  MFCC features; the model fails completely on `cat` and is poor on `pig`.
+  MFCC features; the model is particularly weak on `cat` (0.143 F1),
+  `insects` (0.286 F1), and `pig` (0.286 F1).
 - It is **experimental sound-class classification only**. It does not
   translate animal language and does not infer thoughts or emotions.
 - ESC-50 is not a general animal-behaviour dataset; results do not transfer
   to real-world microphone recordings without further testing.
-- Non-commercial licence; attribution obligations apply.
-- No microphone/audio pipeline is wired into the Flutter app in this milestone.
+- Non-commercial licence (`CC BY-NC 3.0`); attribution obligations apply.
+- An experimental Flutter microphone/WAV-MFCC pipeline is now wired into the app
+  for local, non-persistent inference; live phone microphone recordings still
+  differ acoustically from 5 s ESC-50 studio clips.
 
 ## Reproduce
 

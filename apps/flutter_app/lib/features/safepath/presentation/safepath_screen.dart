@@ -38,17 +38,38 @@ class SafePathScreen extends StatelessWidget {
               const StatusPill(label: 'Under development', tone: StatusTone.warning),
               const SizedBox(height: AppTokens.spaceL),
               Text(
-                'Supplementary environmental awareness is planned. No live obstacle '
-                'detection or alerting is active in this build.',
+                'SafePath is not active in this build. It does not perform live '
+                'obstacle detection, distance measurement, or collision prevention.',
                 style: theme.textTheme.bodyLarge,
               ),
               const SizedBox(height: AppTokens.spaceXL),
-              const SectionHeader(title: 'What is planned'),
+              const SectionHeader(title: 'Implemented in this build'),
               const SizedBox(height: AppTokens.spaceL),
               AppCard(
                 child: Column(
                   children: [
-                    _row(theme, Icons.visibility_outlined, 'Camera-based obstacle awareness'),
+                    _row(
+                      theme,
+                      Icons.block_outlined,
+                      'None active — SafePath does not perform live obstacle detection, '
+                      'distance measurement, or collision prevention.',
+                    ),
+                    _row(
+                      theme,
+                      Icons.photo_camera_outlined,
+                      'For manual single-frame 2D object capture (without distance), '
+                      'use MindPicture.',
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppTokens.spaceXL),
+              const SectionHeader(title: 'Planned (requires a validated depth model)'),
+              const SizedBox(height: AppTokens.spaceL),
+              AppCard(
+                child: Column(
+                  children: [
+                    _row(theme, Icons.visibility_outlined, 'Relative obstacle guidance'),
                     _row(theme, Icons.volume_up_outlined, 'Optional spoken guidance'),
                     _row(theme, Icons.vibration, 'Optional haptic alerts'),
                     _row(theme, Icons.tune, 'User-controlled alert sensitivity'),
@@ -69,9 +90,9 @@ class SafePathScreen extends StatelessWidget {
                   children: [
                     Text('Important limits', style: theme.textTheme.titleMedium),
                     const SizedBox(height: AppTokens.spaceS),
-                    const Text('• Never a guarantee of a safe path.'),
+                    const Text('• Never a guarantee of a safe path or collision prevention.'),
                     const Text('• Does not replace a white cane, guide dog or other mobility aid.'),
-                    const Text('• No unsupported distance measurements will be reported.'),
+                    const Text('• No distance measurement is performed without a validated depth model.'),
                   ],
                 ),
               ),
@@ -101,15 +122,15 @@ class SafePathScreen extends StatelessWidget {
       title: 'Planned SafePath behaviour',
       children: [
         Text(
-          'A future version would use camera observations to describe relative left, '
-          'right and front awareness, with optional audio and haptic alerts. Sensitivity '
-          'would be user-controlled.',
+          'A future version would require a validated depth model before offering '
+          'relative left, right and front obstacle guidance, with optional spoken '
+          'or haptic alerts and user-controlled sensitivity.',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
         const SizedBox(height: AppTokens.spaceL),
         Text(
           'It will always state uncertainty, avoid excessive false alerts and remain '
-          'supplementary to established mobility aids.',
+          'supplementary to established mobility aids rather than preventing collisions.',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
       ],

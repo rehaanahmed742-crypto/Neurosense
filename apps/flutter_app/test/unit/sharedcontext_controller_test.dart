@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:neurosense_x/core/accessibility/feedback.dart';
-
+import 'package:neurosense_x/features/sharedcontext/data/conversation_message.dart';
 import 'package:neurosense_x/features/sharedcontext/data/conversation_store.dart';
 import 'package:neurosense_x/features/sharedcontext/data/speech_service.dart';
 import 'package:neurosense_x/features/sharedcontext/presentation/sharedcontext_controller.dart';
@@ -16,6 +17,7 @@ class FakeRecognizer implements SpeechRecognizer {
   bool available = true;
   bool permission = true;
   int startCount = 0;
+  int stopCount = 0;
 
   @override
   Future<bool> initialize() async => available;
@@ -39,7 +41,7 @@ class FakeRecognizer implements SpeechRecognizer {
   Future<void> start() async => startCount++;
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async => stopCount++;
 
   @override
   Future<void> dispose() async {
@@ -49,27 +51,53 @@ class FakeRecognizer implements SpeechRecognizer {
   }
 
   void emit(String text) => _results.add(SpeechEvent(text: text, finalResult: true));
+  void emitStatus(String status) => _statuses.add(status);
+  void emitError(String error) => _errors.add(error);
 }
 
 class FakeSynthesizer implements SpeechSynthesizer {
   final spoken = <String>[];
   double? lastRate;
+  int stopCount = 0;
+  Object? errorToThrow;
 
   @override
   Future<void> speak(String text, {required double rate}) async {
+    if (errorToThrow != null) throw errorToThrow!;
     spoken.add(text);
     lastRate = rate;
   }
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async => stopCount++;
 
   @override
   Future<void> dispose() async {}
 }
 
-SharedContextController build(FakeRecognizer recognizer, FakeSynthesizer speaker,
-        ConversationStore store, Future<bool> Function() permission) =>
+class DelayedConversationStore implements ConversationStore {
+  final completer = Completer<void>();
+  final saved = <List<ConversationMessage>>[];
+
+  @override
+  Future<void> clear() async {}
+
+  @override
+  Future<List<ConversationMessage>> load() async => const [];
+
+  @override
+  Future<void> save(List<ConversationMessage> messages) async {
+    saved.add(messages);
+    await completer.future;
+  }
+}
+
+SharedContextController build(
+  FakeRecognizer recognizer,
+  FakeSynthesizer speaker,
+  ConversationStore store,
+  Future<bool> Function() permission,
+) =>
     SharedContextController(
       recognizer: recognizer,
       synthesizer: speaker,
@@ -78,7 +106,11 @@ SharedContextController build(FakeRecognizer recognizer, FakeSynthesizer speaker
     );
 
 void main() {
-  setUp(() => AppFeedback.enabled = false);
+  setUp(() {
+    AppFeedback.enabled = false;
+    SharedPreferences.setMockInitialValues({});
+  });
+
   test('speech transcript updates the editable draft', () async {
     final recognizer = FakeRecognizer();
     final controller = build(recognizer, FakeSynthesizer(), InMemoryConversationStore(), () async => true);
@@ -114,7 +146,7 @@ void main() {
     controller.dispose();
   });
 
-  test('speak uses the configured rate and clear removes history', () async {
+  test('speak uses the configured rate, stopSpeaking stops TTS, and error surfaces', () async {
     final speaker = FakeSynthesizer();
     final controller = build(FakeRecognizer(), speaker, InMemoryConversationStore(), () async => true);
     await controller.initialize();
@@ -122,11 +154,120 @@ void main() {
     await controller.speak('Hello');
     expect(speaker.spoken, ['Hello']);
     expect(speaker.lastRate, 1.4);
+    expect(controller.isSpeaking, isFalse);
+
+    await controller.stopSpeaking();
+    expect(speaker.stopCount, 1);
+
+    speaker.errorToThrow = StateError('TTS offline');
+    await controller.speak('Retry');
+    expect(controller.errorMessage, contains('Speech output failed'));
+    expect(controller.isSpeaking, isFalse);
+
     controller.updateDraft('Saved message');
     await controller.confirmDraft(sender: 'non_speaking_user', channel: 'text');
     await controller.clearConversation();
     expect(controller.messages, isEmpty);
     controller.dispose();
+  });
+
+  test('recognizer statuses notListening and done clear isListening', () async {
+    final recognizer = FakeRecognizer();
+    final controller = build(recognizer, FakeSynthesizer(), InMemoryConversationStore(), () async => true);
+    await controller.initialize();
+
+    await controller.startListening();
+    expect(controller.isListening, isTrue);
+    recognizer.emitStatus('notListening');
+    await pump();
+    expect(controller.isListening, isFalse);
+    expect(controller.status, SharedContextStatus.idle);
+
+    await controller.startListening();
+    expect(controller.isListening, isTrue);
+    recognizer.emitStatus('done');
+    await pump();
+    expect(controller.isListening, isFalse);
+    expect(controller.status, SharedContextStatus.idle);
+    controller.dispose();
+  });
+
+  test('startListening marks unsupported when recognizer cannot initialize and keeps typed draft', () async {
+    final recognizer = FakeRecognizer()..available = false;
+    final controller = build(recognizer, FakeSynthesizer(), InMemoryConversationStore(), () async => true);
+    await controller.initialize();
+    expect(controller.status, SharedContextStatus.unsupported);
+
+    controller.updateDraft('Typed note');
+    await controller.startListening();
+    expect(controller.status, SharedContextStatus.unsupported);
+    expect(controller.isListening, isFalse);
+    expect(controller.draft, 'Typed note');
+    expect(recognizer.startCount, 0);
+    controller.dispose();
+  });
+
+  test('confirmDraft stops listening, clears draft before save, and blocks double-taps', () async {
+    final recognizer = FakeRecognizer();
+    final store = DelayedConversationStore();
+    final controller = build(recognizer, FakeSynthesizer(), store, () async => true);
+    await controller.initialize();
+    await controller.startListening();
+    recognizer.emit('Double tap test');
+    await pump();
+    expect(controller.isListening, isTrue);
+
+    final first = controller.confirmDraft(sender: 'blind_user', channel: 'speech');
+    final second = controller.confirmDraft(sender: 'blind_user', channel: 'speech');
+    await pump();
+
+    expect(controller.isListening, isFalse);
+    expect(recognizer.stopCount, 1);
+    expect(controller.draft, isEmpty);
+    expect(controller.messages.length, 1);
+
+    store.completer.complete();
+    await Future.wait([first, second]);
+    expect(controller.messages.length, 1);
+    expect(store.saved.length, 1);
+    controller.dispose();
+  });
+
+  test('PreferencesConversationStore persists messages across controller instances via storeLoader', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final first = SharedContextController(
+      recognizer: FakeRecognizer(),
+      synthesizer: FakeSynthesizer(),
+      storeLoader: () async => PreferencesConversationStore(prefs),
+      microphonePermission: () async => true,
+    );
+    await first.initialize();
+    first.updateDraft('Persistent message');
+    await first.confirmDraft(sender: 'non_speaking_user', channel: 'text');
+    first.dispose();
+
+    final second = SharedContextController(
+      recognizer: FakeRecognizer(),
+      synthesizer: FakeSynthesizer(),
+      storeLoader: () async => PreferencesConversationStore(prefs),
+      microphonePermission: () async => true,
+    );
+    await second.initialize();
+    expect(second.messages.length, 1);
+    expect(second.messages.single.text, 'Persistent message');
+    expect(second.messages.single.channel, 'text');
+    await second.clearConversation();
+    second.dispose();
+
+    final third = SharedContextController(
+      recognizer: FakeRecognizer(),
+      synthesizer: FakeSynthesizer(),
+      storeLoader: () async => PreferencesConversationStore(prefs),
+      microphonePermission: () async => true,
+    );
+    await third.initialize();
+    expect(third.messages, isEmpty);
+    third.dispose();
   });
 }
 

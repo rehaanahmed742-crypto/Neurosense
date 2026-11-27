@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/inference/manifest_model.dart';
+import '../core/theme/app_tokens.dart';
 import '../features/sharedcontext/data/conversation_store.dart';
 import '../features/visualmemory/data/observation_store.dart';
 
@@ -126,7 +128,8 @@ final modelStatusProvider = FutureProvider<List<ModelInfo>>((ref) async {
         labels: manifest.labels.length,
         accuracy: (metadata['accuracy'] as num?)?.toDouble(),
         macroF1: (metadata['macro_f1'] as num?)?.toDouble(),
-        datasetSource: (metadata['source'] ?? 'Bundled model') as String,
+        datasetSource:
+            (metadata['source'] as String?) ?? 'HaGRIDv2 single-hand landmarks',
         moduleLabel: 'GestureMind',
         assetNote: hasLandmarker
             ? 'HandLandmarker + 42-feature MLP ready offline'
@@ -170,7 +173,8 @@ final modelStatusProvider = FutureProvider<List<ModelInfo>>((ref) async {
         labels: manifest.labels.length,
         accuracy: (metadata['accuracy'] as num?)?.toDouble(),
         macroF1: (metadata['macro_f1'] as num?)?.toDouble(),
-        datasetSource: (metadata['source'] ?? 'Bundled model') as String,
+        datasetSource: (metadata['source'] as String?) ??
+            'ESC-50 animal subset (CC BY-NC 3.0)',
         moduleLabel: 'BioSense',
         isExperimental: true,
         assetNote: '26 MFCC features · research-only animal sound baseline',
@@ -282,31 +286,57 @@ final recentActivityProvider = FutureProvider<List<ActivityEntry>>((ref) async {
   return entries.take(5).toList(growable: false);
 });
 
-final sharedPreferencesProvider =
-    FutureProvider<SharedPreferences>((ref) => SharedPreferences.getInstance());
+final initialPreferencesProvider = Provider<SharedPreferences?>((ref) => null);
+
+final sharedPreferencesProvider = FutureProvider<SharedPreferences>((ref) async {
+  final initial = ref.watch(initialPreferencesProvider);
+  if (initial != null) return initial;
+  return SharedPreferences.getInstance();
+});
 
 final settingsProvider =
     AsyncNotifierProvider<SettingsNotifier, AccessibilitySettings>(SettingsNotifier.new);
 
 class SettingsNotifier extends AsyncNotifier<AccessibilitySettings> {
-  @override
-  Future<AccessibilitySettings> build() async {
-    final prefs = await ref.read(sharedPreferencesProvider.future);
+  static const String themeExplicitKey = 'theme_explicitly_set_v2';
+
+  static AccessibilitySettings readFromPreferences(SharedPreferences prefs) {
+    final themeExplicit = prefs.getBool(themeExplicitKey) ?? false;
+    final darkMode = themeExplicit ? (prefs.getBool('dark_mode') ?? true) : true;
     return AccessibilitySettings(
-      darkMode: prefs.getBool('dark_mode') ?? true,
+      darkMode: darkMode,
       highContrast: prefs.getBool('high_contrast') ?? false,
-      fontScale: prefs.getDouble('font_scale') ?? 1.0,
-      speechRate: prefs.getDouble('speech_rate') ?? 1.0,
+      fontScale: (prefs.getDouble('font_scale') ?? 1.0)
+          .clamp(AppTokens.minTextScale, AppTokens.maxTextScale)
+          .toDouble(),
+      speechRate: (prefs.getDouble('speech_rate') ?? 1.0).clamp(0.5, 2.0).toDouble(),
       hapticsEnabled: prefs.getBool('haptics_enabled') ?? true,
       voiceFeedbackEnabled: prefs.getBool('voice_feedback_enabled') ?? false,
       backgroundShakeEnabled: prefs.getBool('background_shake_enabled') ?? false,
     );
   }
 
-  Future<void> apply(AccessibilitySettings next) async {
+  @override
+  FutureOr<AccessibilitySettings> build() {
+    final initial = ref.watch(initialPreferencesProvider);
+    if (initial != null) {
+      return readFromPreferences(initial);
+    }
+    return ref.read(sharedPreferencesProvider.future).then(readFromPreferences);
+  }
+
+  Future<void> apply(
+    AccessibilitySettings next, {
+    bool markThemeExplicit = false,
+  }) async {
+    final previous = state.valueOrNull;
+    final themeChanged = previous != null && previous.darkMode != next.darkMode;
     state = AsyncValue.data(next);
     final prefs = await ref.read(sharedPreferencesProvider.future);
     await prefs.setBool('dark_mode', next.darkMode);
+    if (markThemeExplicit || themeChanged) {
+      await prefs.setBool(themeExplicitKey, true);
+    }
     await prefs.setBool('high_contrast', next.highContrast);
     await prefs.setDouble('font_scale', next.fontScale);
     await prefs.setDouble('speech_rate', next.speechRate);

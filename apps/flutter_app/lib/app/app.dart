@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,7 +29,22 @@ class _NeuroSenseAppState extends ConsumerState<NeuroSenseApp> {
     super.initState();
     _shakeDetector = ShakeDetector.userAccelerometer(userAccelerometerEventStream());
     _shakeDetector.start(_onShake);
-    _backgroundShake.onShake(_onShake);
+    _backgroundShake.onShake(_onBackgroundShake);
+    unawaited(_reconcileBackgroundShake());
+  }
+
+  Future<void> _reconcileBackgroundShake() async {
+    try {
+      final settings = await ref.read(settingsProvider.future);
+      if (!mounted) return;
+      if (settings.backgroundShakeEnabled) {
+        await _backgroundShake.start();
+      } else {
+        await _backgroundShake.stop();
+      }
+    } catch (_) {
+      // Platform channel unavailable (e.g. desktop, web, or widget tests).
+    }
   }
 
   @override
@@ -36,7 +53,14 @@ class _NeuroSenseAppState extends ConsumerState<NeuroSenseApp> {
     super.dispose();
   }
 
+  void _onBackgroundShake() {
+    final settings = ref.read(settingsProvider).valueOrNull;
+    if (settings == null || !settings.backgroundShakeEnabled) return;
+    _onShake();
+  }
+
   void _onShake() {
+    if (!mounted) return;
     final router = ref.read(routerProvider);
     if (router.state.uri.path == AppRoutes.gestureMind) return;
     router.go(AppRoutes.gestureMind);
@@ -47,7 +71,7 @@ class _NeuroSenseAppState extends ConsumerState<NeuroSenseApp> {
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
     final settings = ref.watch(settingsProvider);
-    final current = settings.value ?? const AccessibilitySettings();
+    final current = settings.valueOrNull ?? const AccessibilitySettings();
     AppFeedback.enabled = current.hapticsEnabled;
     AppVoice.enabled = current.voiceFeedbackEnabled;
     AppVoice.setRate(current.speechRate);
@@ -56,10 +80,16 @@ class _NeuroSenseAppState extends ConsumerState<NeuroSenseApp> {
       title: 'NeuroSense X',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.buildTheme(
-        dark: current.darkMode,
+        dark: false,
         scale: 1.0,
         highContrast: current.highContrast,
       ),
+      darkTheme: AppTheme.buildTheme(
+        dark: true,
+        scale: 1.0,
+        highContrast: current.highContrast,
+      ),
+      themeMode: current.darkMode ? ThemeMode.dark : ThemeMode.light,
       routerConfig: router,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
@@ -70,7 +100,10 @@ class _NeuroSenseAppState extends ConsumerState<NeuroSenseApp> {
       builder: (context, child) {
         final media = MediaQuery.of(context);
         return MediaQuery(
-          data: media.copyWith(textScaler: TextScaler.linear(current.fontScale)),
+          data: media.copyWith(
+            textScaler: TextScaler.linear(current.fontScale),
+            highContrast: current.highContrast || media.highContrast,
+          ),
           child: child ?? const SizedBox.shrink(),
         );
       },

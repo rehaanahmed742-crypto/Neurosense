@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -67,5 +65,34 @@ void main() {
   test('preview aspect ratio inverts in portrait', () {
     expect(previewAspectRatio(1.5, DeviceOrientation.portraitUp), closeTo(1 / 1.5, 1e-9));
     expect(previewAspectRatio(1.5, DeviceOrientation.landscapeLeft), closeTo(1.5, 1e-9));
+  });
+
+  test('rotateNormalizedPoint handles 0, 90, 180, 270 and mirroring consistently with PreviewTransform', () {
+    expect(rotateNormalizedPoint(0.2, 0.3, 0), (0.2, 0.3));
+    final (x90, y90) = rotateNormalizedPoint(0.2, 0.3, 90);
+    expect(x90, closeTo(0.7, 1e-9));
+    expect(y90, closeTo(0.2, 1e-9));
+
+    final (x180, y180) = rotateNormalizedPoint(0.2, 0.3, 180);
+    expect(x180, closeTo(0.8, 1e-9));
+    expect(y180, closeTo(0.7, 1e-9));
+
+    final (x270, y270) = rotateNormalizedPoint(0.2, 0.3, 270);
+    expect(x270, closeTo(0.3, 1e-9));
+    expect(y270, closeTo(0.8, 1e-9));
+
+    final (xm, ym) = rotateNormalizedPoint(0.2, 0.3, 270, mirror: true);
+    expect(xm, closeTo(0.7, 1e-9));
+    expect(ym, closeTo(0.8, 1e-9));
+
+    final transform = PreviewTransform.fit(
+      frameSize: const Size(200, 100),
+      rotationDegrees: 270,
+      viewSize: const Size(100, 200),
+      mirror: true,
+    );
+    final mapped = transform.map(0.2, 0.3);
+    expect(mapped.dx, closeTo(xm * 100, 1e-9));
+    expect(mapped.dy, closeTo(ym * 200, 1e-9));
   });
 }

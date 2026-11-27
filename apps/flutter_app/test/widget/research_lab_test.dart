@@ -44,6 +44,16 @@ ExperimentReport fakeReport({
   );
 }
 
+Future<void> _settleAsync(WidgetTester tester) async {
+  await tester.pump();
+  for (var i = 0; i < 60; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 20));
+    if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
+  }
+  await tester.pump(const Duration(milliseconds: 100));
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -59,8 +69,7 @@ void main() {
         home: const Scaffold(body: ResearchLabScreen()),
       ),
     ));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    await _settleAsync(tester);
 
     expect(find.text('Research Lab'), findsOneWidget);
     expect(find.text('test-model'), findsOneWidget);
@@ -81,8 +90,7 @@ void main() {
         home: const Scaffold(body: ResearchLabScreen()),
       ),
     ));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    await _settleAsync(tester);
 
     await tester.ensureVisible(find.text('Confusion matrix'));
     await tester.tap(find.text('Confusion matrix'));
@@ -108,24 +116,38 @@ void main() {
         home: const Scaffold(body: ResearchLabScreen()),
       ),
     ));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    await _settleAsync(tester);
 
     expect(find.text('Model Registry & Transparency'), findsOneWidget);
     expect(find.textContaining('hagridv2-singlehand-mlp-v1'), findsWidgets);
     expect(find.textContaining('efficientdet-lite0-fp32-v1'), findsWidgets);
     expect(find.textContaining('biosense-esc50-mlp-v1'), findsWidgets);
+    expect(find.textContaining('biosense-efficientdet-tracker-v2'), findsWidgets);
+    expect(find.textContaining('biosense-vad-dsp-v1'), findsWidgets);
+    expect(find.textContaining('biosense-pose-seam-v1'), findsWidgets);
     expect(find.textContaining('isl-bimanual-mlp-v1'), findsWidgets);
     expect(find.textContaining('isl-temporal-seq-v1'), findsWidgets);
+    expect(find.textContaining('asl-temporal-seq-v1'), findsWidgets);
+    expect(find.text('BioSense Visual Living-Being Detector & Tracker'), findsOneWidget);
+    expect(find.text('BioSense Voice Activity Detector (DSP)'), findsOneWidget);
+    expect(find.text('BioSense Human Posture Seam (Pose Landmarker)'), findsOneWidget);
+    expect(find.text('ASL Communication Words'), findsOneWidget);
     expect(find.text('SafePath Monocular Depth'), findsOneWidget);
-    expect(find.text('Trained & Bundled'), findsOneWidget);
-    expect(find.text('Bundled / Experimental'), findsOneWidget);
-    expect(find.text('Trained & Experimental'), findsOneWidget);
+    expect(find.text('Trained & Bundled'), findsNWidgets(2));
+    expect(find.text('Bundled / Experimental'), findsNWidgets(4));
+    expect(find.text('Trained & Experimental'), findsNWidgets(2));
     expect(find.text('Pipeline Ready / Unavailable'), findsNWidgets(2));
-    expect(find.text('Planned / Unavailable'), findsOneWidget);
+    expect(find.textContaining('midas-v2-1-small-fp32'), findsWidgets);
     expect(find.textContaining('Device-unverified'), findsWidgets);
     expect(find.textContaining('7.8 MB'), findsWidgets);
     expect(find.textContaining('13.8 MB'), findsWidgets);
+
+    // BioSense 2.0 Subsystem Evaluation Breakdown loaded from committed JSON asset.
+    expect(find.text('BioSense 2.0 Subsystem Evaluation Breakdown'), findsOneWidget);
+    expect(find.textContaining('43.37% acc · 0.4300 macro-F1 · 83 clips'), findsOneWidget);
+    expect(find.textContaining('not_measured_device_and_annotated_mobile_set_pending'), findsOneWidget);
+    expect(find.textContaining('model_not_bundled'), findsOneWidget);
+    expect(find.textContaining('synthetic_dsp_verified_real_mobile_pending'), findsOneWidget);
   });
 
   testWidgets('Diagnostic export copies sanitized JSON and excludes user PII', (tester) async {
@@ -180,8 +202,7 @@ void main() {
         home: const Scaffold(body: ResearchLabScreen()),
       ),
     ));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    await _settleAsync(tester);
 
     await tester.ensureVisible(find.text('Copy diagnostic JSON'));
     await tester.tap(find.text('Copy diagnostic JSON'));
@@ -193,6 +214,7 @@ void main() {
     expect(decoded['system_readiness'], isA<Map<String, dynamic>>());
     expect(decoded['model_registry'], isA<List<dynamic>>());
     expect(decoded['experiment_reports'], isA<List<dynamic>>());
+    expect(decoded['biosense_v2_benchmark'], isA<Map<String, dynamic>>());
 
     // Never exports observation, conversation, camera, or microphone PII.
     expect(copiedText, isNot(contains('secret keys near safe')));

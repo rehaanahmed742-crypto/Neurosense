@@ -520,9 +520,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       (
         path: AppRoutes.safePath,
         title: AppStrings.safePath,
-        subtitle: 'Supplementary environmental awareness — depth/obstacle model planned',
+        subtitle: 'MiDaS v2.1 Small relative disparity (never metric distance)',
         icon: Icons.explore_outlined,
-        status: 'Planned',
+        status: 'Experimental',
         tone: StatusTone.warning,
       ),
       (
@@ -536,7 +536,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       (
         path: AppRoutes.bioSense,
         title: AppStrings.bioSense,
-        subtitle: 'Experimental animal sound classification across 10 ESC-50 classes',
+        subtitle:
+            'Living-being detection, counting, anonymous tracking, VAD & experimental ESC-50 audio',
         icon: Icons.graphic_eq_outlined,
         status: hasBio ? 'Experimental' : 'Model missing',
         tone: StatusTone.warning,

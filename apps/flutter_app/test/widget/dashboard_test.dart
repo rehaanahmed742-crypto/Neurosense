@@ -140,11 +140,14 @@ void main() {
       expect(find.text('hagridv2-singlehand-mlp-baseline'), findsOneWidget);
       expect(find.text('EfficientDet-Lite0 (COCO)'), findsOneWidget);
       expect(find.text('biosense-esc50-animal-mlp'), findsOneWidget);
+      expect(find.text('MiDaS v2.1 Small (TFLite)'), findsOneWidget);
+      expect(find.text('isl-alphabet-bimanual-mlp-baseline'), findsOneWidget);
+      expect(find.text('asl-citizen-daily-temporal-v1'), findsOneWidget);
 
       // Live permissions reflected accurately.
       expect(find.text('Granted'), findsOneWidget);
       expect(find.text('Denied'), findsOneWidget);
-      expect(find.text('3 models local'), findsOneWidget);
+      expect(find.text('6 models local'), findsOneWidget);
 
       // All 7 modules shown.
       for (final name in [

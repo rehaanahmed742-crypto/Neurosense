@@ -1,0 +1,270 @@
+{
+  "schema": "biosense_v2_benchmark_v1",
+  "benchmark_id": "biosense-v2-multimodal-benchmark",
+  "generated_by": "scripts/evaluate_biosense_v2.py",
+  "audio_esc50_is_synthetic": false,
+  "data_is_synthetic_for_tracking": true,
+  "subsystem_status": {
+    "audio_esc50_classification": "held_out_esc50_evaluated_experimental",
+    "counting_and_tracking": "synthetic_sequence_evaluated_real_video_pending",
+    "audio_vad": "synthetic_dsp_verified_real_mobile_pending",
+    "visual_detection_on_device": "not_measured_device_and_annotated_mobile_set_pending",
+    "pose_estimation": "model_not_bundled"
+  },
+  "honesty_notes": [
+    "ESC-50 metrics come from the real held-out 83-clip test split (CC BY-NC 3.0 non-commercial research).",
+    "Counting and tracking metrics are evaluated on deterministic synthetic sequences, not local mobile camera video.",
+    "Visual detection precision/recall/mAP on mobile camera footage is unmeasured until an annotated device test set is collected.",
+    "Voice activity detection is a pure-DSP baseline verified on synthetic signals; real mobile microphone validation is pending.",
+    "Pose estimation is not bundled; posture remains Unavailable until a validated pose model is approved."
+  ],
+  "audio_esc50": {
+    "experiment_id": "biosense-esc50-animal-mlp",
+    "model_version": "biosense-esc50-mlp-v1",
+    "data_is_synthetic": false,
+    "dataset_source": "ESC-50 animal subset, official archive https://github.com/karoldvl/ESC-50/archive/master.zip ; licence CC BY-NC 3.0 (non-commercial research only); per-clip attributions in the archive LICENSE. 10 animal sound classes, 400 clips, 26 MFCC statistics per clip. source file id is used as signer_id to prevent leakage from the same original recording.",
+    "license": "CC BY-NC 3.0 (non-commercial research only)",
+    "train_samples": 245,
+    "val_samples": 72,
+    "test_samples": 83,
+    "accuracy": 0.43373493975903615,
+    "macro_f1": 0.4300336519046978,
+    "per_class": [
+      {
+        "label": "cat",
+        "precision": 0.125,
+        "recall": 0.16666666666666666,
+        "f1": 0.14285714285714288
+      },
+      {
+        "label": "cow",
+        "precision": 0.2727272727272727,
+        "recall": 0.75,
+        "f1": 0.39999999999999997
+      },
+      {
+        "label": "crow",
+        "precision": 0.4,
+        "recall": 0.5714285714285714,
+        "f1": 0.47058823529411764
+      },
+      {
+        "label": "dog",
+        "precision": 0.42857142857142855,
+        "recall": 0.42857142857142855,
+        "f1": 0.42857142857142855
+      },
+      {
+        "label": "frog",
+        "precision": 0.75,
+        "recall": 0.2727272727272727,
+        "f1": 0.39999999999999997
+      },
+      {
+        "label": "hen",
+        "precision": 0.36363636363636365,
+        "recall": 0.5,
+        "f1": 0.4210526315789474
+      },
+      {
+        "label": "insects",
+        "precision": 0.3333333333333333,
+        "recall": 0.25,
+        "f1": 0.28571428571428575
+      },
+      {
+        "label": "pig",
+        "precision": 0.6,
+        "recall": 0.1875,
+        "f1": 0.2857142857142857
+      },
+      {
+        "label": "rooster",
+        "precision": 0.75,
+        "recall": 1.0,
+        "f1": 0.8571428571428571
+      },
+      {
+        "label": "sheep",
+        "precision": 0.5384615384615384,
+        "recall": 0.7,
+        "f1": 0.608695652173913
+      }
+    ],
+    "source_report": "research/evaluation/biosense-esc50-mlp-v1.json"
+  },
+  "synthetic_tracking_and_counting": {
+    "benchmark_label": "Synthetic multi-object tracking & counting benchmark (not real camera footage)",
+    "data_is_synthetic": true,
+    "sequence_count": 8,
+    "total_frames": 66,
+    "counting": {
+      "mean_absolute_count_error": 0.19696969696969696,
+      "count_accuracy": 0.8939393939393939,
+      "overcount_rate": 0.0,
+      "undercount_rate": 0.10606060606060606
+    },
+    "tracking": {
+      "id_switches": 0,
+      "track_fragmentation": 0,
+      "association_precision": 1.0,
+      "association_recall": 0.8796296296296297,
+      "association_f1": 0.9359605911330049
+    },
+    "guards": {
+      "suppressed_screen_detections": 12,
+      "suppressed_nms_detections": 16,
+      "suppressed_duplicate_detections": 0
+    },
+    "sequences": [
+      {
+        "id": "empty_scene",
+        "description": "Empty room with non-living objects only (chair, bottle)",
+        "frames": 6,
+        "mean_absolute_count_error": 0.0,
+        "count_accuracy": 1.0,
+        "id_switches": 0,
+        "track_fragmentation": 0,
+        "association_f1": 1.0,
+        "suppressed_screen_detections": 0,
+        "suppressed_nms_detections": 0,
+        "suppressed_duplicate_detections": 0
+      },
+      {
+        "id": "single_person",
+        "description": "Single person walking left-to-right across 10 frames",
+        "frames": 10,
+        "mean_absolute_count_error": 0.1,
+        "count_accuracy": 0.9,
+        "id_switches": 0,
+        "track_fragmentation": 0,
+        "association_f1": 0.9473684210526316,
+        "suppressed_screen_detections": 0,
+        "suppressed_nms_detections": 0,
+        "suppressed_duplicate_detections": 0
+      },
+      {
+        "id": "multi_person",
+        "description": "Three people simultaneously visible across left, center, and right",
+        "frames": 8,
+        "mean_absolute_count_error": 0.375,
+        "count_accuracy": 0.875,
+        "id_switches": 0,
+        "track_fragmentation": 0,
+        "association_f1": 0.9333333333333333,
+        "suppressed_screen_detections": 0,
+        "suppressed_nms_detections": 0,
+        "suppressed_duplicate_detections": 0
+      },
+      {
+        "id": "mixed_people_animals",
+        "description": "Two people with one dog and one cat visible across 8 frames",
+        "frames": 8,
+        "mean_absolute_count_error": 0.5,
+        "count_accuracy": 0.875,
+        "id_switches": 0,
+        "track_fragmentation": 0,
+        "association_f1": 0.9333333333333333,
+        "suppressed_screen_detections": 0,
+        "suppressed_nms_detections": 0,
+        "suppressed_duplicate_detections": 0
+      },
+      {
+        "id": "crossing_tracks",
+        "description": "Two people walking in opposite horizontal directions and crossing paths",
+        "frames": 10,
+        "mean_absolute_count_error": 0.2,
+        "count_accuracy": 0.9,
+        "id_switches": 0,
+        "track_fragmentation": 0,
+        "association_f1": 0.9473684210526316,
+        "suppressed_screen_detections": 0,
+        "suppressed_nms_detections": 0,
+        "suppressed_duplicate_detections": 0
+      },
+      {
+        "id": "temporary_2_frame_occlusion",
+        "description": "Person occluded for 2 frames (<= maxMissedFrames=3) and re-identified cleanly",
+        "frames": 10,
+        "mean_absolute_count_error": 0.1,
+        "count_accuracy": 0.9,
+        "id_switches": 0,
+        "track_fragmentation": 0,
+        "association_f1": 0.9333333333333333,
+        "suppressed_screen_detections": 0,
+        "suppressed_nms_detections": 0,
+        "suppressed_duplicate_detections": 0
+      },
+      {
+        "id": "duplicate_overlapping_boxes",
+        "description": "Duplicate overlapping boxes around a single person suppressed by NMS/tracker",
+        "frames": 8,
+        "mean_absolute_count_error": 0.125,
+        "count_accuracy": 0.875,
+        "id_switches": 0,
+        "track_fragmentation": 0,
+        "association_f1": 0.9333333333333333,
+        "suppressed_screen_detections": 0,
+        "suppressed_nms_detections": 16,
+        "suppressed_duplicate_detections": 0
+      },
+      {
+        "id": "screen_contained_photo_suppression",
+        "description": "TV screen containing person & dog detections suppressed while real person counts",
+        "frames": 6,
+        "mean_absolute_count_error": 0.16666666666666666,
+        "count_accuracy": 0.8333333333333334,
+        "id_switches": 0,
+        "track_fragmentation": 0,
+        "association_f1": 0.9090909090909091,
+        "suppressed_screen_detections": 12,
+        "suppressed_nms_detections": 0,
+        "suppressed_duplicate_detections": 0
+      }
+    ]
+  },
+  "synthetic_vad_dsp": {
+    "benchmark_label": "Synthetic DSP voice activity verification (not real mobile microphone recordings)",
+    "data_is_synthetic": true,
+    "cases_evaluated": 4,
+    "cases_passed": 4,
+    "details": [
+      {
+        "id": "silence_zero_signal",
+        "expected": "no_speech",
+        "observed": "no_speech",
+        "passed": true,
+        "speech_frame_ratio": 0.0,
+        "peak_rms_db": -120.0,
+        "analyzed_frames": 48
+      },
+      {
+        "id": "speech_band_harmonic_1000hz",
+        "expected": "speech_detected",
+        "observed": "speech_detected",
+        "passed": true,
+        "speech_frame_ratio": 1.0,
+        "peak_rms_db": -15.670307091255813,
+        "analyzed_frames": 48
+      },
+      {
+        "id": "high_freq_non_speech_3800hz",
+        "expected": "no_speech",
+        "observed": "no_speech",
+        "passed": true,
+        "speech_frame_ratio": 0.0,
+        "peak_rms_db": -15.051499783198548,
+        "analyzed_frames": 48
+      },
+      {
+        "id": "low_freq_rumble_100hz",
+        "expected": "no_speech",
+        "observed": "no_speech",
+        "passed": true,
+        "speech_frame_ratio": 0.0,
+        "peak_rms_db": -15.051499783199056,
+        "analyzed_frames": 48
+      }
+    ]
+  }
+}

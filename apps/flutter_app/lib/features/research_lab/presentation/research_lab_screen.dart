@@ -21,6 +21,148 @@ class ClassMetric {
   final double f1;
 }
 
+class BioSenseBenchmarkReport {
+  const BioSenseBenchmarkReport({
+    required this.schema,
+    required this.benchmarkId,
+    required this.generatedBy,
+    required this.esc50TestSamples,
+    required this.esc50Accuracy,
+    required this.esc50MacroF1,
+    required this.esc50License,
+    required this.sequenceCount,
+    required this.totalFrames,
+    required this.countingMae,
+    required this.countAccuracy,
+    required this.overcountRate,
+    required this.undercountRate,
+    required this.idSwitches,
+    required this.trackFragmentation,
+    required this.associationPrecision,
+    required this.associationRecall,
+    required this.associationF1,
+    required this.suppressedScreenDetections,
+    required this.suppressedNmsDetections,
+    required this.suppressedDuplicateDetections,
+    required this.vadCasesEvaluated,
+    required this.vadCasesPassed,
+    required this.visualDetectionOnDeviceStatus,
+    required this.poseEstimationStatus,
+    required this.audioVadStatus,
+    required this.honestyNotes,
+  });
+
+  final String schema;
+  final String benchmarkId;
+  final String generatedBy;
+  final int esc50TestSamples;
+  final double esc50Accuracy;
+  final double esc50MacroF1;
+  final String esc50License;
+  final int sequenceCount;
+  final int totalFrames;
+  final double countingMae;
+  final double countAccuracy;
+  final double overcountRate;
+  final double undercountRate;
+  final int idSwitches;
+  final int trackFragmentation;
+  final double associationPrecision;
+  final double associationRecall;
+  final double associationF1;
+  final int suppressedScreenDetections;
+  final int suppressedNmsDetections;
+  final int suppressedDuplicateDetections;
+  final int vadCasesEvaluated;
+  final int vadCasesPassed;
+  final String visualDetectionOnDeviceStatus;
+  final String poseEstimationStatus;
+  final String audioVadStatus;
+  final List<String> honestyNotes;
+
+  Map<String, Object?> toDiagnosticJson() => {
+        'schema': schema,
+        'benchmark_id': benchmarkId,
+        'generated_by': generatedBy,
+        'esc50_test_samples': esc50TestSamples,
+        'esc50_accuracy': esc50Accuracy,
+        'esc50_macro_f1': esc50MacroF1,
+        'synthetic_tracking': {
+          'sequence_count': sequenceCount,
+          'total_frames': totalFrames,
+          'mean_absolute_count_error': countingMae,
+          'count_accuracy': countAccuracy,
+          'id_switches': idSwitches,
+          'track_fragmentation': trackFragmentation,
+          'association_f1': associationF1,
+        },
+        'synthetic_vad_dsp': {
+          'cases_evaluated': vadCasesEvaluated,
+          'cases_passed': vadCasesPassed,
+        },
+        'subsystem_status': {
+          'visual_detection_on_device': visualDetectionOnDeviceStatus,
+          'pose_estimation': poseEstimationStatus,
+          'audio_vad': audioVadStatus,
+        },
+      };
+}
+
+final bioSenseBenchmarkProvider = FutureProvider<BioSenseBenchmarkReport?>((ref) async {
+  try {
+    final data = await rootBundle.load('assets/reports/biosense-v2-benchmark.json');
+    final text = utf8.decode(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+    );
+    final raw = jsonDecode(text) as Map<String, dynamic>;
+    final status = raw['subsystem_status'] as Map<String, dynamic>? ?? const {};
+    final esc50 = raw['audio_esc50'] as Map<String, dynamic>? ?? const {};
+    final trackingRoot =
+        raw['synthetic_tracking_and_counting'] as Map<String, dynamic>? ?? const {};
+    final counting = trackingRoot['counting'] as Map<String, dynamic>? ?? const {};
+    final tracking = trackingRoot['tracking'] as Map<String, dynamic>? ?? const {};
+    final guards = trackingRoot['guards'] as Map<String, dynamic>? ?? const {};
+    final vad = raw['synthetic_vad_dsp'] as Map<String, dynamic>? ?? const {};
+    final notes = (raw['honesty_notes'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString())
+        .toList();
+
+    return BioSenseBenchmarkReport(
+      schema: raw['schema'] as String? ?? 'biosense_v2_benchmark_v1',
+      benchmarkId: raw['benchmark_id'] as String? ?? 'biosense-v2-multimodal-benchmark',
+      generatedBy: raw['generated_by'] as String? ?? 'scripts/evaluate_biosense_v2.py',
+      esc50TestSamples: (esc50['test_samples'] as num?)?.toInt() ?? 0,
+      esc50Accuracy: (esc50['accuracy'] as num?)?.toDouble() ?? 0,
+      esc50MacroF1: (esc50['macro_f1'] as num?)?.toDouble() ?? 0,
+      esc50License: esc50['license'] as String? ?? 'CC BY-NC 3.0',
+      sequenceCount: (trackingRoot['sequence_count'] as num?)?.toInt() ?? 0,
+      totalFrames: (trackingRoot['total_frames'] as num?)?.toInt() ?? 0,
+      countingMae: (counting['mean_absolute_count_error'] as num?)?.toDouble() ?? 0,
+      countAccuracy: (counting['count_accuracy'] as num?)?.toDouble() ?? 0,
+      overcountRate: (counting['overcount_rate'] as num?)?.toDouble() ?? 0,
+      undercountRate: (counting['undercount_rate'] as num?)?.toDouble() ?? 0,
+      idSwitches: (tracking['id_switches'] as num?)?.toInt() ?? 0,
+      trackFragmentation: (tracking['track_fragmentation'] as num?)?.toInt() ?? 0,
+      associationPrecision: (tracking['association_precision'] as num?)?.toDouble() ?? 0,
+      associationRecall: (tracking['association_recall'] as num?)?.toDouble() ?? 0,
+      associationF1: (tracking['association_f1'] as num?)?.toDouble() ?? 0,
+      suppressedScreenDetections: (guards['suppressed_screen_detections'] as num?)?.toInt() ?? 0,
+      suppressedNmsDetections: (guards['suppressed_nms_detections'] as num?)?.toInt() ?? 0,
+      suppressedDuplicateDetections:
+          (guards['suppressed_duplicate_detections'] as num?)?.toInt() ?? 0,
+      vadCasesEvaluated: (vad['cases_evaluated'] as num?)?.toInt() ?? 0,
+      vadCasesPassed: (vad['cases_passed'] as num?)?.toInt() ?? 0,
+      visualDetectionOnDeviceStatus:
+          status['visual_detection_on_device'] as String? ?? 'unknown',
+      poseEstimationStatus: status['pose_estimation'] as String? ?? 'unknown',
+      audioVadStatus: status['audio_vad'] as String? ?? 'unknown',
+      honestyNotes: notes,
+    );
+  } catch (_) {
+    return null;
+  }
+});
+
 class ExperimentReport {
   const ExperimentReport({
     required this.name,
@@ -127,23 +269,67 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
     tone: StatusTone.warning,
     deviceVerification: 'Device-unverified',
     assetSummary:
-        'biosense-esc50-mlp-v1.json manifest (26 MFCC features, 10 classes · 43.37% acc / 0.4300 macro-F1)',
+        'biosense-esc50-mlp-v1.json manifest (26 MFCC features, 10 classes, 83 test clips · 43.37% acc / 0.4300 macro-F1)',
     dataset: 'ESC-50 animal subset (400 clips, 10 classes)',
     license: 'CC BY-NC 3.0 (non-commercial research only)',
     limitations:
-        'Research-only baseline with modest accuracy (43.37% acc / 0.4300 macro-F1). Never for safety alerts or animal translation.',
+        'Non-commercial research-only baseline with modest accuracy (43.37% acc / 0.4300 macro-F1). Never for safety alerts or animal translation.',
+  ),
+  ModelRegistryEntry(
+    name: 'BioSense Visual Living-Being Detector & Tracker',
+    modelId: 'biosense-efficientdet-tracker-v2',
+    module: 'BioSense',
+    deploymentStatus: 'Bundled / Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
+    assetSummary:
+        'Reuses object_detector.tflite (13.8 MB) · 11 living COCO classes (person + 10 animals) + session-local IoU/centroid tracker',
+    dataset: 'COCO 80-class (filtered to 11 living classes); synthetic tracking benchmark',
+    license: 'Apache 2.0',
+    limitations:
+        '2D boxes only; apparent image motion cannot separate camera shake; no face recognition or cross-session ID; visual detection precision/recall/mAP unmeasured on local mobile camera footage.',
+  ),
+  ModelRegistryEntry(
+    name: 'BioSense Voice Activity Detector (DSP)',
+    modelId: 'biosense-vad-dsp-v1',
+    module: 'BioSense',
+    deploymentStatus: 'Bundled / Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
+    assetSummary:
+        'Pure-Dart 25 ms Hamming frame DSP (RMS, ZCR, 300–3400 Hz speech-band ratio)',
+    dataset: 'Signal-processing baseline (no trained weights); synthetic VAD verification',
+    license: 'Apache 2.0 (project code)',
+    limitations:
+        'Coarse speech/no-speech/uncertain only; never identifies or counts speakers.',
+  ),
+  ModelRegistryEntry(
+    name: 'BioSense Human Posture Seam (Pose Landmarker)',
+    modelId: 'biosense-pose-seam-v1',
+    module: 'BioSense',
+    deploymentStatus: 'Pipeline Ready / Unavailable',
+    tone: StatusTone.neutral,
+    deviceVerification: 'Not bundled',
+    assetSummary:
+        'PoseEstimator + CoarsePostureClassifier seam; no pose model bundled without approval',
+    dataset: 'Pending approved MediaPipe Pose Landmarker or MoveNet model',
+    license: 'Pending model approval',
+    limitations:
+        'Posture reports Unavailable until a validated pose model is approved and bundled.',
   ),
   ModelRegistryEntry(
     name: 'ISL Alphabet & Numbers',
     modelId: 'isl-bimanual-mlp-v1',
     module: 'GestureMind (ISL)',
-    deploymentStatus: 'Pipeline Ready / Unavailable',
-    tone: StatusTone.neutral,
-    deviceVerification: 'Not bundled',
-    assetSummary: '93 bimanual feature extractor ready (isl-bimanual-static-v1); no trained weights bundled',
-    dataset: 'Gated on dataset download approval',
-    license: 'Pending approved ISL dataset license',
-    limitations: 'Unavailable for live inference until dataset download approval and model training complete.',
+    deploymentStatus: 'Trained & Bundled',
+    tone: StatusTone.success,
+    deviceVerification: 'Device-unverified',
+    assetSummary:
+        'isl-bimanual-mlp-v1.json (710 KB · 93 bimanual features, 36 classes · 75.63% acc / 0.7621 macro-F1)',
+    dataset: 'Singh et al. 2022 ISL Alphabet & Digits (12,960 samples, 6 cohorts)',
+    license: 'CC BY 4.0',
+    limitations:
+        'Static A–Z & 0–9 only (no dynamic J/Z trajectories); cohort-grouped split (per-subject IDs absent in dataset); device-unverified.',
   ),
   ModelRegistryEntry(
     name: 'ISL Isolated Words',
@@ -158,17 +344,31 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
     limitations: 'Unavailable for live inference until INCLUDE-50 approval and sequence training complete.',
   ),
   ModelRegistryEntry(
-    name: 'SafePath Monocular Depth',
-    modelId: 'safepath-depth-planned',
-    module: 'SafePath',
-    deploymentStatus: 'Planned / Unavailable',
-    tone: StatusTone.neutral,
-    deviceVerification: 'Not bundled',
-    assetSummary: 'No depth model bundled (research candidates: MiDaS v2.1 Small / Depth Anything V2 Small)',
-    dataset: 'None bundled — zero large model download without approval',
-    license: 'Pending model card & license review',
+    name: 'ASL Communication Words',
+    modelId: 'asl-temporal-seq-v1',
+    module: 'GestureMind (ASL)',
+    deploymentStatus: 'Trained & Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
+    assetSummary:
+        'asl-temporal-seq-v1.json (11.5 MiB · 30x93 temporal landmarks, 36 classes · 16.63% acc / 0.1694 macro-F1)',
+    dataset: 'Microsoft ASL Citizen curated 36-word subset (1,155 clips, 44 signers, zero signer overlap)',
+    license: 'MSRLA Non-Commercial Research Only',
     limitations:
-        'Relative inverse depth is not metric distance. Never replaces a white cane, guide dog, or mobility aid.',
+        'Experimental 30x93 MLP baseline (16.63% test acc across 36 classes on 475 unseen-signer clips; 2.78% random chance). Non-commercial research only; device-unverified.',
+  ),
+  ModelRegistryEntry(
+    name: 'SafePath Monocular Depth',
+    modelId: 'midas-v2-1-small-fp32',
+    module: 'SafePath',
+    deploymentStatus: 'Bundled / Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
+    assetSummary: 'midas_v2_1_small.tflite (63.3 MB) · 256x256 relative disparity',
+    dataset: 'MiDaS v2.1 Small official release (isl-org/MiDaS)',
+    license: 'MIT',
+    limitations:
+        'Relative inverse depth is not metric distance. Fails on glass, low light, and drop-offs; never replaces a white cane, guide dog, or mobility aid.',
   ),
 ];
 
@@ -181,6 +381,18 @@ final experimentReportsProvider = FutureProvider<List<ExperimentReport>>((ref) a
     (
       manifest: 'assets/models/biosense-esc50-mlp-v1.json',
       report: 'assets/reports/biosense-esc50-mlp-v1.json',
+    ),
+    (
+      manifest: 'assets/models/isl-bimanual-mlp-v1.json',
+      report: 'assets/reports/isl-bimanual-mlp-v1.json',
+    ),
+    (
+      manifest: 'assets/models/isl-temporal-seq-v1.json',
+      report: 'assets/reports/isl-temporal-seq-v1.json',
+    ),
+    (
+      manifest: 'assets/models/asl-temporal-seq-v1.json',
+      report: 'assets/reports/asl-temporal-seq-v1.json',
     ),
   ];
   final reports = <ExperimentReport>[];
@@ -200,15 +412,27 @@ final experimentReportsProvider = FutureProvider<List<ExperimentReport>>((ref) a
       final f1s = (test['f1'] as List<dynamic>? ?? [])
           .map((e) => (e as num).toDouble())
           .toList();
+      final perClassMap = test['per_class'] as Map<String, dynamic>?;
       final classes = <ClassMetric>[
         for (var i = 0; i < labels.length; i++)
-          ClassMetric(
-            labels[i],
-            i < precisions.length ? precisions[i] : 0,
-            i < recalls.length ? recalls[i] : 0,
-            i < f1s.length ? f1s[i] : 0,
-          ),
+          if (perClassMap != null && perClassMap[labels[i]] is Map<String, dynamic>)
+            ClassMetric(
+              labels[i],
+              ((perClassMap[labels[i]] as Map<String, dynamic>)['precision'] as num?)?.toDouble() ?? 0,
+              ((perClassMap[labels[i]] as Map<String, dynamic>)['recall'] as num?)?.toDouble() ?? 0,
+              ((perClassMap[labels[i]] as Map<String, dynamic>)['f1'] as num?)?.toDouble() ?? 0,
+            )
+          else
+            ClassMetric(
+              labels[i],
+              i < precisions.length ? precisions[i] : 0,
+              i < recalls.length ? recalls[i] : 0,
+              i < f1s.length ? f1s[i] : 0,
+            ),
       ];
+      final trainedAt = raw['trained_at'] as String? ??
+          manifest.metrics['trained_at'] as String? ??
+          '';
       reports.add(
         ExperimentReport(
           name: manifest.name,
@@ -225,7 +449,7 @@ final experimentReportsProvider = FutureProvider<List<ExperimentReport>>((ref) a
           confusionMatrix: (test['confusion_matrix'] as List<dynamic>? ?? [])
               .map((row) => (row as List<dynamic>).map((v) => (v as num).toInt()).toList())
               .toList(),
-          trainedAt: raw['trained_at'] as String? ?? '',
+          trainedAt: trainedAt,
         ),
       );
     } catch (_) {
@@ -244,6 +468,7 @@ class ResearchLabScreen extends ConsumerWidget {
     required List<ExperimentReport> reports,
     required List<ModelInfo> bundledModels,
     required SystemStatusSnapshot? systemStatus,
+    BioSenseBenchmarkReport? bioSenseBenchmark,
   }) {
     final payload = <String, Object?>{
       'schema': 'neurosense_x_local_diagnostic_v1',
@@ -288,6 +513,8 @@ class ResearchLabScreen extends ConsumerWidget {
             'trained_at': r.trainedAt,
           },
       ],
+      if (bioSenseBenchmark != null)
+        'biosense_v2_benchmark': bioSenseBenchmark.toDiagnosticJson(),
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
@@ -297,11 +524,13 @@ class ResearchLabScreen extends ConsumerWidget {
     required List<ExperimentReport> reports,
     required List<ModelInfo> bundledModels,
     required SystemStatusSnapshot? systemStatus,
+    BioSenseBenchmarkReport? bioSenseBenchmark,
   }) async {
     final jsonText = buildDiagnosticJson(
       reports: reports,
       bundledModels: bundledModels,
       systemStatus: systemStatus,
+      bioSenseBenchmark: bioSenseBenchmark,
     );
     await Clipboard.setData(ClipboardData(text: jsonText));
     if (!context.mounted) return;
@@ -346,6 +575,7 @@ class ResearchLabScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final reports = ref.watch(experimentReportsProvider);
+    final bioSenseBenchmark = ref.watch(bioSenseBenchmarkProvider);
     final bundledModels = ref.watch(modelStatusProvider);
     final systemStatus = ref.watch(systemStatusProvider);
 
@@ -400,6 +630,26 @@ class ResearchLabScreen extends ConsumerWidget {
                 },
               ),
               const SizedBox(height: AppTokens.spaceL),
+              bioSenseBenchmark.when(
+                loading: () => const LoadingState(
+                  message: 'Reading BioSense 2.0 subsystem benchmark…',
+                ),
+                error: (error, _) => ErrorState(
+                  message: 'Could not read BioSense 2.0 benchmark: $error',
+                ),
+                data: (benchmark) {
+                  if (benchmark == null) {
+                    return const EmptyState(
+                      icon: Icons.assessment_outlined,
+                      title: 'BioSense 2.0 benchmark not bundled',
+                      message:
+                          'Run scripts/evaluate_biosense_v2.py to generate assets/reports/biosense-v2-benchmark.json.',
+                    );
+                  }
+                  return _bioSenseBenchmarkCard(theme, benchmark);
+                },
+              ),
+              const SizedBox(height: AppTokens.spaceL),
               const SectionHeader(
                 title: 'Model Registry & Transparency',
                 subtitle:
@@ -436,6 +686,7 @@ class ResearchLabScreen extends ConsumerWidget {
                         reports: reports.valueOrNull ?? const [],
                         bundledModels: bundledModels.valueOrNull ?? const [],
                         systemStatus: systemStatus.valueOrNull,
+                        bioSenseBenchmark: bioSenseBenchmark.valueOrNull,
                       ),
                     ),
                   ],
@@ -444,6 +695,86 @@ class ResearchLabScreen extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _bioSenseBenchmarkCard(ThemeData theme, BioSenseBenchmarkReport benchmark) {
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'BioSense 2.0 Subsystem Evaluation Breakdown',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Loaded from assets/reports/biosense-v2-benchmark.json · ${benchmark.generatedBy}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceS),
+              const StatusPill(label: 'Mixed real + synthetic', tone: StatusTone.warning),
+            ],
+          ),
+          const SizedBox(height: AppTokens.spaceM),
+          _registryRow(
+            theme,
+            'ESC-50 animal audio (held-out test)',
+            '${(benchmark.esc50Accuracy * 100).toStringAsFixed(2)}% acc · '
+                '${benchmark.esc50MacroF1.toStringAsFixed(4)} macro-F1 · '
+                '${benchmark.esc50TestSamples} clips · ${benchmark.esc50License}',
+          ),
+          _registryRow(
+            theme,
+            'Tracking & counting (synthetic)',
+            'MAE ${benchmark.countingMae.toStringAsFixed(4)} · '
+                'Count acc ${(benchmark.countAccuracy * 100).toStringAsFixed(1)}% · '
+                'Overcount ${(benchmark.overcountRate * 100).toStringAsFixed(1)}% · '
+                'Undercount ${(benchmark.undercountRate * 100).toStringAsFixed(1)}% · '
+                'Assoc F1 ${benchmark.associationF1.toStringAsFixed(4)} '
+                '(P ${benchmark.associationPrecision.toStringAsFixed(2)} / '
+                'R ${benchmark.associationRecall.toStringAsFixed(2)}) · '
+                'ID switches ${benchmark.idSwitches} · '
+                'Fragmentation ${benchmark.trackFragmentation} '
+                '(${benchmark.sequenceCount} sequences, ${benchmark.totalFrames} frames)',
+          ),
+          _registryRow(
+            theme,
+            'Guard suppressions (synthetic)',
+            '${benchmark.suppressedScreenDetections} screen-contained · '
+                '${benchmark.suppressedNmsDetections} NMS · '
+                '${benchmark.suppressedDuplicateDetections} duplicate',
+          ),
+          _registryRow(
+            theme,
+            'Voice activity DSP (synthetic)',
+            '${benchmark.vadCasesPassed}/${benchmark.vadCasesEvaluated} synthetic checks passed · '
+                '${benchmark.audioVadStatus}',
+          ),
+          _registryRow(
+            theme,
+            'Mobile camera vision',
+            benchmark.visualDetectionOnDeviceStatus,
+          ),
+          _registryRow(
+            theme,
+            'Pose estimation',
+            benchmark.poseEstimationStatus,
+          ),
+        ],
       ),
     );
   }

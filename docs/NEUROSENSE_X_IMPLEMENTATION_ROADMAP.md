@@ -99,6 +99,7 @@
 | **Milestone 7** | BioSense & Research Lab Improvements (design system, lifecycle WAV cleanup, experiment history, report export, doc metric sync) | Milestone 2 | Medium |
 | **Milestone 8** | SafePath Improvements Within Validated Capabilities (honest 2D visual awareness via EfficientDet-Lite0 + `DepthEstimator` seam) | Milestone 4 | Small–Medium |
 | **Milestone 9** | Accessibility (TalkBack/contrast/2.0× scale), Android 14+ Service Hardening, Performance & Full Regression Suite | Milestones 2–8 | Medium |
+| **Milestone 10** | SafePath MiDaS v2.1 Small Depth, Bilingual ISL + ASL Translation (`isl-bimanual-mlp-v1`, `asl-temporal-seq-v1`), & BioSense 2.0 Multimodal Living-Being Intelligence | Milestones 7–9 | **Completed (Code + Automated Suites Verified; APK Rebuild Pending Approval; `isl-temporal-seq-v1` Extracting)** |
 
 *(Note: After approval, Milestone 2 should come first because the `AppTheme` `Size.fromHeight(52)` bug and missing `SafeArea`/opaque transitions affect every screen, OR if you prefer tackling GestureMind's crash immediately alongside the button fix, let us know which screen/milestone to start with.)*
 

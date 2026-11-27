@@ -17,6 +17,7 @@ import '../../gesturemind/presentation/preview_transform.dart';
 import '../../mindpicture/data/object_detection.dart';
 import '../data/audio_capture.dart';
 import '../data/audio_features.dart';
+import '../data/biosense_pose_service.dart';
 import '../data/biosense_vision_service.dart';
 import '../domain/audio_events.dart';
 import '../domain/biosense_entity.dart';
@@ -25,6 +26,14 @@ import '../domain/multimodal_fusion.dart';
 import '../domain/multi_object_tracker.dart';
 import '../domain/pose_estimator.dart';
 import '../domain/voice_activity_detector.dart';
+
+enum BioSenseAudioBackend {
+  yamnet521('YAMNet 521 (AudioSet)'),
+  esc50Animal('ESC-50 Animal (10 classes)');
+
+  const BioSenseAudioBackend(this.label);
+  final String label;
+}
 
 enum BioSenseStatus {
   idle,
@@ -116,6 +125,7 @@ class BioSenseController extends ChangeNotifier {
     MultiObjectTracker? tracker,
     VoiceActivityDetector voiceActivityDetector = const VoiceActivityDetector(),
     AudioEventClassifier? audioClassifier,
+    BioSenseAudioBackend initialAudioBackend = BioSenseAudioBackend.yamnet521,
     MultimodalFusionEngine fusionEngine = const MultimodalFusionEngine(),
     this.minDetectionInterval = defaultMinDetectionInterval,
     DateTime Function()? clock,
@@ -130,13 +140,20 @@ class BioSenseController extends ChangeNotifier {
         mode = initialMode,
         _cameraSessionFactory = cameraSessionFactory,
         _injectedLiveDetector = liveDetector,
-        _poseEstimator = poseEstimator ?? const DefaultUnbundledPoseEstimator(),
+        _poseEstimator = poseEstimator ??
+            (cameraSessionFactory == null &&
+                    liveDetector == null &&
+                    !kIsWeb &&
+                    defaultTargetPlatform == TargetPlatform.android
+                ? MediaPipePoseEstimator()
+                : const DefaultUnbundledPoseEstimator()),
         _detectionFilter = detectionFilter,
         _injectedTracker = tracker,
         _liveTracker = tracker ?? MultiObjectTracker(minHitsToConfirm: 2),
         _snapshotTracker = tracker ?? MultiObjectTracker(minHitsToConfirm: 1),
         _voiceActivityDetector = voiceActivityDetector,
         _audioClassifier = audioClassifier,
+        audioBackend = initialAudioBackend,
         _fusionEngine = fusionEngine,
         _clock = clock ?? DateTime.now {
     _lifecycleListener = AppLifecycleListener(onStateChange: _onLifecycle);
@@ -195,6 +212,7 @@ class BioSenseController extends ChangeNotifier {
   List<BioSenseHistoryEntry> history = const [];
 
   // BioSense 2.0 vision, audio, VAD, and fusion state.
+  BioSenseAudioBackend audioBackend;
   Duration minDetectionInterval;
   List<BioSenseEntity> entities = const [];
   BioSenseCounts counts = const BioSenseCounts();
@@ -236,6 +254,12 @@ class BioSenseController extends ChangeNotifier {
   bool _inFlightDetection = false;
   bool _isCameraStreaming = false;
   bool _poseInitialized = false;
+  bool _poseAvailable = false;
+  bool _inFlightPose = false;
+  DateTime? _lastPoseDispatchedAt;
+  List<DetectedPose> _latestLivePoses = const [];
+  DateTime? _latestLivePosesAt;
+  YamnetAudioEventClassifier? _yamnetClassifier;
   final Stopwatch _frameClock = Stopwatch();
   int _lastTimestampMs = -1;
 
@@ -251,7 +275,12 @@ class BioSenseController extends ChangeNotifier {
   bool get isAudioAnalyzing => _isAudioAnalyzing;
   bool get isCameraStreaming => _isCameraStreaming;
   bool get isCameraReady => _cameraSession != null;
-  bool get isPoseModelAvailable => _poseEstimator.isModelAvailable;
+  bool get isPoseModelAvailable => _poseAvailable;
+  void setAudioBackend(BioSenseAudioBackend backend) {
+    if (_disposed || audioBackend == backend) return;
+    audioBackend = backend;
+    _safeNotifyListeners();
+  }
   CameraController? get previewController => _cameraSession?.controller;
   Duration get maxRecordingDuration => _maxRecordingDuration;
   List<String> get supportedClasses =>
@@ -477,10 +506,7 @@ class BioSenseController extends ChangeNotifier {
         return;
       }
 
-      if (_poseEstimator.isModelAvailable && !_poseInitialized) {
-        await _poseEstimator.initialize();
-        _poseInitialized = true;
-      }
+      await _ensurePoseInitialized();
       if (_disposed || gen != _visionGeneration || sessionGen != _sessionGeneration) {
         await session.dispose();
         if (createdDetector != null) await createdDetector.dispose();
@@ -533,6 +559,26 @@ class BioSenseController extends ChangeNotifier {
       errorCode = 'camera';
       errorMessage = 'Could not start camera vision pipeline: $error';
       _safeNotifyListeners();
+    }
+  }
+
+  Future<void> _ensurePoseInitialized() async {
+    if (!_poseEstimator.isModelAvailable) {
+      _poseAvailable = false;
+      return;
+    }
+    if (_poseInitialized) {
+      _poseAvailable = true;
+      return;
+    }
+    try {
+      await _poseEstimator.initialize();
+      _poseInitialized = true;
+      _poseAvailable = true;
+    } catch (_) {
+      // Headless tests or environments lacking native MediaPipe Pose runtime
+      // fall back cleanly to Unavailable posture without failing vision.
+      _poseAvailable = false;
     }
   }
 
@@ -606,10 +652,7 @@ class BioSenseController extends ChangeNotifier {
         return;
       }
 
-      if (_poseEstimator.isModelAvailable && !_poseInitialized) {
-        await _poseEstimator.initialize();
-        _poseInitialized = true;
-      }
+      await _ensurePoseInitialized();
       if (_disposed || gen != _visionGeneration || sessionGen != _sessionGeneration) {
         await session.dispose();
         if (createdDetector != null) await createdDetector.dispose();
@@ -728,7 +771,7 @@ class BioSenseController extends ChangeNotifier {
         imageHeight: rawH,
         timestamp: _clock(),
         poseByDetectionIndex: poseMap,
-        poseModelAvailable: _poseEstimator.isModelAvailable,
+        poseModelAvailable: _poseAvailable,
       );
 
       entities = snap.entities;
@@ -759,33 +802,48 @@ class BioSenseController extends ChangeNotifier {
     required int imageWidth,
     required int imageHeight,
   }) async {
-    if (!_poseEstimator.isModelAvailable) return const {};
-    final people = <BioSenseEntity>[];
-    final now = _clock();
-    for (var i = 0; i < filtered.detections.length; i++) {
-      final det = filtered.detections[i];
-      if (det.category != BioSenseCategory.person) continue;
-      people.add(
-        BioSenseEntity(
-          trackId: 'det_$i',
-          category: BioSenseCategory.person,
-          modelClass: det.modelClass,
-          confidence: det.confidence,
-          boundingBox: det.box,
-          horizontalPosition: det.horizontalPosition,
-          firstDetectedAt: now,
-          lastDetectedAt: now,
-          visibilityStatus: BioSenseVisibilityStatus.visible,
-          motionStatus: BioSenseMotionStatus.unknown,
-          motionDirection: BioSenseMotionDirection.unknown,
-          posture: BioSensePosture.unknown,
-          evidenceSource: 'camera',
-          modelVersion: BioSenseVisualCatalog.detectorModelVersion,
-        ),
-      );
-    }
+    if (!_poseAvailable) return const {};
+    final people = <BioSenseEntity>[
+      for (var i = 0; i < filtered.detections.length; i++)
+        if (filtered.detections[i].category == BioSenseCategory.person)
+          BioSenseEntity(
+            trackId: 'det_$i',
+            category: BioSenseCategory.person,
+            modelClass: filtered.detections[i].modelClass,
+            confidence: filtered.detections[i].confidence,
+            boundingBox: filtered.detections[i].box,
+            horizontalPosition: filtered.detections[i].horizontalPosition,
+            firstDetectedAt: _clock(),
+            lastDetectedAt: _clock(),
+            visibilityStatus: BioSenseVisibilityStatus.visible,
+            motionStatus: BioSenseMotionStatus.unknown,
+            motionDirection: BioSenseMotionDirection.unknown,
+            posture: BioSensePosture.unknown,
+            evidenceSource: 'camera',
+            modelVersion: BioSenseVisualCatalog.detectorModelVersion,
+          ),
+    ];
     if (people.isEmpty) return const {};
-    final poses = await _poseEstimator.estimatePoses(imagePath);
+    try {
+      final poses = await _poseEstimator.estimatePoses(imagePath);
+      return _mapPosesToDetectionIndices(
+        poses: poses,
+        people: people,
+        imageWidth: imageWidth,
+        imageHeight: imageHeight,
+      );
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Map<int, BioSensePosture> _mapPosesToDetectionIndices({
+    required List<DetectedPose> poses,
+    required List<BioSenseEntity> people,
+    required int imageWidth,
+    required int imageHeight,
+  }) {
+    if (poses.isEmpty || people.isEmpty) return const {};
     final matched = matchPosesToPeople(
       poses: poses,
       people: people,
@@ -859,6 +917,32 @@ class BioSenseController extends ChangeNotifier {
         timestampMilliseconds: ts,
         rotationDegrees: rotation,
       );
+
+      // Run PoseLandmarker throttled (>= 800 ms) only when people are tracked.
+      final poseEst = _poseEstimator;
+      if (_poseAvailable &&
+          poseEst is MediaPipePoseEstimator &&
+          !_inFlightPose &&
+          counts.visiblePeople > 0 &&
+          (_lastPoseDispatchedAt == null ||
+              now.difference(_lastPoseDispatchedAt!) >=
+                  const Duration(milliseconds: 800))) {
+        _inFlightPose = true;
+        _lastPoseDispatchedAt = now;
+        final visionGen = _visionGeneration;
+        unawaited(
+          poseEst
+              .estimateVisionImage(visionImage, rotationDegrees: rotation)
+              .then((poses) {
+            if (!_disposed && visionGen == _visionGeneration) {
+              _latestLivePoses = poses;
+              _latestLivePosesAt = _clock();
+            }
+          }).catchError((_) {}).whenComplete(() {
+            _inFlightPose = false;
+          }),
+        );
+      }
     } catch (_) {
       if (_pendingFrameMeta.isNotEmpty) {
         _pendingFrameMeta.removeLast();
@@ -945,12 +1029,48 @@ class BioSenseController extends ChangeNotifier {
       imageWidth: uprightW,
       imageHeight: uprightH,
     );
+
+    final nowTs = _clock();
+    Map<int, BioSensePosture> livePoseMap = const {};
+    if (_poseAvailable &&
+        _latestLivePoses.isNotEmpty &&
+        _latestLivePosesAt != null &&
+        nowTs.difference(_latestLivePosesAt!) <= const Duration(seconds: 2)) {
+      final personEntities = <BioSenseEntity>[
+        for (var i = 0; i < filtered.detections.length; i++)
+          if (filtered.detections[i].category == BioSenseCategory.person)
+            BioSenseEntity(
+              trackId: 'det_$i',
+              category: BioSenseCategory.person,
+              modelClass: filtered.detections[i].modelClass,
+              confidence: filtered.detections[i].confidence,
+              boundingBox: filtered.detections[i].box,
+              horizontalPosition: filtered.detections[i].horizontalPosition,
+              firstDetectedAt: nowTs,
+              lastDetectedAt: nowTs,
+              visibilityStatus: BioSenseVisibilityStatus.visible,
+              motionStatus: BioSenseMotionStatus.unknown,
+              motionDirection: BioSenseMotionDirection.unknown,
+              posture: BioSensePosture.unknown,
+              evidenceSource: 'camera',
+              modelVersion: BioSenseVisualCatalog.detectorModelVersion,
+            ),
+      ];
+      livePoseMap = _mapPosesToDetectionIndices(
+        poses: _latestLivePoses,
+        people: personEntities,
+        imageWidth: uprightW,
+        imageHeight: uprightH,
+      );
+    }
+
     final snap = _liveTracker.update(
       filtered: filtered,
       imageWidth: uprightW,
       imageHeight: uprightH,
-      timestamp: _clock(),
-      poseModelAvailable: _poseEstimator.isModelAvailable,
+      timestamp: nowTs,
+      poseByDetectionIndex: livePoseMap,
+      poseModelAvailable: _poseAvailable,
     );
 
     entities = snap.entities;
@@ -1218,60 +1338,57 @@ class BioSenseController extends ChangeNotifier {
         if (_disposed || gen != _audioGeneration || sessionGen != _sessionGeneration) {
           return;
         }
-        final top = classified.topPrediction;
-        final labels = classified.predictions.isNotEmpty
-            ? classified.predictions.map((p) => p.label).toList(growable: false)
-            : _audioClassifier.supportedClasses;
-        final probs = classified.predictions.isNotEmpty
-            ? classified.predictions.map((p) => p.confidence).toList(growable: false)
-            : List<double>.filled(labels.length, 0.0);
-        legacyPrediction = top != null
-            ? GesturePrediction(
-                label: classified.isUncertain ? 'unknown' : top.label,
-                confidence: top.confidence,
-                probabilities: probs,
-                unknown: classified.isUncertain,
-                labels: labels,
-                threshold: 0.5,
-              )
-            : GesturePrediction(
-                label: 'unknown',
-                confidence: 0.0,
-                probabilities: probs,
-                unknown: true,
-                labels: labels,
-                threshold: 0.5,
-              );
-      } else {
-        _engineCache ??= _loadEngine();
-        final engine = await _engineCache!;
+        legacyPrediction = _predictionFromAudioResult(
+          classified,
+          fallbackLabels: _audioClassifier.supportedClasses,
+        );
+      } else if (_engine == null &&
+          _engineLoader == null &&
+          audioBackend == BioSenseAudioBackend.yamnet521 &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android) {
+        AudioClassificationResult? yamnetClassified;
+        try {
+          _yamnetClassifier ??= YamnetAudioEventClassifier(clock: _clock);
+          yamnetClassified = await _yamnetClassifier!.classify(
+            bundle.wav,
+            bundle.features,
+            bundle.diagnostics,
+          );
+        } on MissingPluginException {
+          yamnetClassified = null;
+        } on PlatformException {
+          yamnetClassified = null;
+        }
         if (_disposed || gen != _audioGeneration || sessionGen != _sessionGeneration) {
           return;
         }
-        final classifier = Esc50AudioEventClassifier(
-          engine: engine,
-          clock: _clock,
-        );
-        classified = await classifier.classify(
-          bundle.wav,
-          bundle.features,
-          bundle.diagnostics,
-        );
-        if (_disposed || gen != _audioGeneration || sessionGen != _sessionGeneration) {
-          return;
-        }
-        if (bundle.diagnostics.isNearSilence) {
-          legacyPrediction = GesturePrediction(
-            label: 'unknown',
-            confidence: 0.0,
-            probabilities: List<double>.filled(engine.model.labels.length, 0.0),
-            unknown: true,
-            labels: engine.model.labels,
-            threshold: 0.5,
+        if (yamnetClassified != null) {
+          classified = yamnetClassified;
+          legacyPrediction = _predictionFromAudioResult(
+            classified,
+            fallbackLabels: _yamnetClassifier!.supportedClasses,
+            threshold: _yamnetClassifier!.confidenceThreshold,
           );
         } else {
-          legacyPrediction = engine.classify(bundle.features, threshold: 0.5);
+          final esc = await _classifyWithEsc50(
+            bundle: bundle,
+            gen: gen,
+            sessionGen: sessionGen,
+          );
+          if (esc == null) return;
+          classified = esc.$1;
+          legacyPrediction = esc.$2;
         }
+      } else {
+        final esc = await _classifyWithEsc50(
+          bundle: bundle,
+          gen: gen,
+          sessionGen: sessionGen,
+        );
+        if (esc == null) return;
+        classified = esc.$1;
+        legacyPrediction = esc.$2;
       }
 
       audioResult = classified;
@@ -1338,6 +1455,73 @@ class BioSenseController extends ChangeNotifier {
       }
       _activeRecordingPath = null;
     }
+  }
+
+  GesturePrediction _predictionFromAudioResult(
+    AudioClassificationResult classified, {
+    required List<String> fallbackLabels,
+    double threshold = 0.5,
+  }) {
+    final top = classified.topPrediction;
+    final labels = classified.predictions.isNotEmpty
+        ? classified.predictions.map((p) => p.label).toList(growable: false)
+        : fallbackLabels;
+    final probs = classified.predictions.isNotEmpty
+        ? classified.predictions.map((p) => p.confidence).toList(growable: false)
+        : List<double>.filled(labels.length, 0.0);
+    if (top == null) {
+      return GesturePrediction(
+        label: 'unknown',
+        confidence: 0.0,
+        probabilities: probs,
+        unknown: true,
+        labels: labels,
+        threshold: threshold,
+      );
+    }
+    return GesturePrediction(
+      label: classified.isUncertain ? 'unknown' : top.label,
+      confidence: top.confidence,
+      probabilities: probs,
+      unknown: classified.isUncertain,
+      labels: labels,
+      threshold: threshold,
+    );
+  }
+
+  Future<(AudioClassificationResult, GesturePrediction)?> _classifyWithEsc50({
+    required AudioFeaturesAndDiagnostics bundle,
+    required int gen,
+    required int sessionGen,
+  }) async {
+    _engineCache ??= _loadEngine();
+    final engine = await _engineCache!;
+    if (_disposed || gen != _audioGeneration || sessionGen != _sessionGeneration) {
+      return null;
+    }
+    final classifier = Esc50AudioEventClassifier(
+      engine: engine,
+      clock: _clock,
+    );
+    final classified = await classifier.classify(
+      bundle.wav,
+      bundle.features,
+      bundle.diagnostics,
+    );
+    if (_disposed || gen != _audioGeneration || sessionGen != _sessionGeneration) {
+      return null;
+    }
+    final legacy = bundle.diagnostics.isNearSilence
+        ? GesturePrediction(
+            label: 'unknown',
+            confidence: 0.0,
+            probabilities: List<double>.filled(engine.model.labels.length, 0.0),
+            unknown: true,
+            labels: engine.model.labels,
+            threshold: 0.5,
+          )
+        : engine.classify(bundle.features, threshold: 0.5);
+    return (classified, legacy);
   }
 
   /// Speaks the current deterministic [FusedBioSenseState.summaryText] on demand.
@@ -1619,6 +1803,11 @@ class BioSenseController extends ChangeNotifier {
       if (poseInitialized) {
         try {
           await _poseEstimator.dispose();
+        } catch (_) {}
+      }
+      if (_yamnetClassifier != null) {
+        try {
+          await _yamnetClassifier!.dispose();
         } catch (_) {}
       }
       if (capture != null) {

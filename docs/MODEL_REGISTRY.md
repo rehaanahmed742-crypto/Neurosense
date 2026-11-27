@@ -17,6 +17,8 @@
 | **SafePath Monocular Depth** | `midas-v2-1-small-fp32` | `apps/flutter_app/assets/models/midas_v2_1_small.tflite` | 63.3 MiB | Verified in `docs/setup/MIDAS_DEPTH_MODEL.md` | MIT (`isl-org/MiDaS`) | 256×256 relative inverse disparity TFLite | **Bundled / Experimental** · Relative disparity only (never metric meters) · **Device-unverified** |
 | **ISL Alphabet & Numbers** | `isl-bimanual-mlp-v1` | `assets/models/isl-bimanual-mlp-v1.json`<br>`models/manifests/isl-bimanual-mlp-v1.json` | 710 KB | Verified on export | Singh et al. 2022 (`CC BY 4.0`) | 93-float bimanual landmarks → 36 classes (`0–9`, `A–Z`) | **Trained & Bundled** · Test acc `75.63%`, macro-F1 `0.7621` (`12,960` samples, 6 cohorts) · Parity `4.788e-09` · **Device-unverified** |
 | **ASL Communication Words** | `asl-temporal-seq-v1` | `assets/models/asl-temporal-seq-v1.json`<br>`models/manifests/asl-temporal-seq-v1.json` | 11.5 MiB | `6a9cb0112e9c446c3c9e2f523de6f406e3244c5012cf63d198f256f1f2545b8d` | Microsoft ASL Citizen (`MSRLA` Non-Commercial Research) | `30×93 = 2790` temporal landmarks → 36 everyday/emergency words | **Trained & Experimental** · Test acc `16.63%`, macro-F1 `0.1694` (`475` unseen-signer clips, 44 signers) · Parity `4.706e-09` · **Device-unverified** |
+| **BioSense YAMNet AudioSet** | `yamnet-audioset-tflite` | `apps/flutter_app/assets/models/yamnet.tflite` | 3.9 MiB | `4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf` | Apache 2.0 (Google AudioSet YAMNet) | `16 kHz / 15,600`-sample sliding window → 521 multi-label AudioSet classes | **Bundled / Experimental** · Android TFLite native channel (`YamnetAudioChannel.kt`) · **Device-unverified** |
+| **BioSense Human Posture** | `pose-landmarker-lite-fp16-v1` | `apps/flutter_app/assets/mediapipe/pose_landmarker_lite.task` | 5.5 MiB | `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a` | Apache 2.0 (Google MediaPipe) | 33 body landmarks → `CoarsePostureClassifier` (`standing`, `sitting`, `other`, `unknown`) | **Bundled / Experimental** · Snapshot + throttled live pose (`>= 800 ms` when people visible) · **Device-unverified** |
 
 ---
 
@@ -25,8 +27,6 @@
 | Model / Capability | Planned ID / Schema | Implementation Status | Blocker / Gate |
 |---|---|---|---|
 | **ISL Isolated-Word Temporal** | `isl-temporal-seq-v1` (`T=30 × 93` floats) | `scripts/prepare_include50.py` + `temporal_pipeline.py` running in background (`isl_include50_temporal.jsonl`) | Extracting remaining INCLUDE-50 clips before training & bundling |
-| **BioSense Human Posture Seam** | `biosense-pose-seam-v1` | `PoseEstimator` + `CoarsePostureClassifier` implemented & tested | **Unavailable** — Pending user approval to download Pose Landmarker / MoveNet |
-| **BioSense Advanced Audio Seam** | `yamnet-audioset-tflite` (521 classes, `3.7 MB`, Apache 2.0) | `AudioEventClassifier` multi-label seam + research catalog implemented | **Unavailable** — Pending user approval to download YAMNet |
 
 ---
 

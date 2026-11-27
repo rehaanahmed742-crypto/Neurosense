@@ -362,9 +362,8 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
         Text('Pose estimation', style: theme.textTheme.titleMedium),
         const SizedBox(height: AppTokens.spaceXS),
         Text(
-          _controller.isPoseModelAvailable
-              ? 'Coarse pose estimator active.'
-              : 'No pose model bundled; posture is honestly reported as Unavailable.',
+          'MediaPipe Pose Landmarker Lite (pose-landmarker-lite-fp16-v1, 5.5 MiB, Apache 2.0) '
+          'is bundled for coarse standing/sitting/other posture on Android.',
           style: theme.textTheme.bodyMedium,
         ),
         const SizedBox(height: AppTokens.spaceM),
@@ -378,7 +377,7 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
           style: theme.textTheme.bodyMedium,
         ),
         const SizedBox(height: AppTokens.spaceM),
-        Text('Researched audio upgrade (not bundled)', style: theme.textTheme.titleMedium),
+        Text('Bundled AudioSet multi-label classifier', style: theme.textTheme.titleMedium),
         const SizedBox(height: AppTokens.spaceXS),
         Text(
           '${AudioModelResearchCatalog.yamnetAudioSet.displayName} — '
@@ -1240,7 +1239,7 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
                 Text(
                   'Uncertainty: camera motion is not separated from object motion. '
                   '${entity.partialVisibility ? 'Partially visible near frame edge. ' : ''}'
-                  '${entity.posture == BioSensePosture.unknown ? 'Posture unavailable (no validated pose model bundled).' : ''}',
+                  '${entity.posture == BioSensePosture.unknown ? 'Posture unavailable for this detection.' : 'Coarse posture from pose landmarks.'}',
                   style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
                 ),
               ],
@@ -1311,6 +1310,21 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
               ),
             ),
           ],
+          const SizedBox(height: AppTokens.spaceM),
+          Wrap(
+            spacing: AppTokens.spaceXS,
+            runSpacing: AppTokens.spaceXS,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Audio classifier:', style: theme.textTheme.labelLarge),
+              for (final backend in BioSenseAudioBackend.values)
+                ChoiceChip(
+                  label: Text(backend.label),
+                  selected: _controller.audioBackend == backend,
+                  onSelected: (_) => _controller.setAudioBackend(backend),
+                ),
+            ],
+          ),
           const SizedBox(height: AppTokens.spaceM),
           Wrap(
             spacing: AppTokens.spaceS,
@@ -1413,6 +1427,8 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
 
   Widget _resultCard(ThemeData theme) {
     final prediction = _controller.prediction!;
+    final audioRes = _controller.audioResult;
+    final isYamnet = audioRes?.isMultiLabel ?? false;
     final canSave =
         !_savedCurrentResult && (!prediction.unknown || _acknowledgedUncertain);
 
@@ -1420,7 +1436,10 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Possible sound class', style: theme.textTheme.titleLarge),
+          Text(
+            isYamnet ? 'Detected audio events (YAMNet 521)' : 'Possible sound class',
+            style: theme.textTheme.titleLarge,
+          ),
           const SizedBox(height: 10),
           Text(
             prediction.unknown ? 'Uncertain — no class reported' : prediction.label,
@@ -1432,10 +1451,10 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
           ),
           const SizedBox(height: 10),
           if (prediction.unknown) ...[
-            const Align(
+            Align(
               alignment: Alignment.centerLeft,
               child: StatusPill(
-                label: 'Below 50% threshold',
+                label: isYamnet ? 'Below 25% threshold' : 'Below 50% threshold',
                 tone: StatusTone.warning,
               ),
             ),
@@ -1444,18 +1463,38 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
           ConfidenceMeter(
             value: prediction.confidence,
             uncertain: prediction.unknown,
-            uncertainMessage:
-                'Below 50% threshold — result is too uncertain to report a class.',
+            uncertainMessage: isYamnet
+                ? 'Below 25% threshold — audio event prediction is uncertain.'
+                : 'Below 50% threshold — result is too uncertain to report a class.',
           ),
+          if (isYamnet && audioRes != null && audioRes.predictions.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: AppTokens.spaceXS,
+              runSpacing: AppTokens.spaceXS,
+              children: [
+                for (final score in audioRes.predictions.take(5))
+                  StatusPill(
+                    label:
+                        '${score.label} ${(score.confidence * 100).toStringAsFixed(0)}%',
+                    tone: score.uncertain ? StatusTone.neutral : StatusTone.info,
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 8),
           Text(
-            'Extracted ${_controller.featureCount} acoustic MFCC features.',
+            isYamnet
+                ? 'Evaluated across 521 AudioSet classes (16 kHz / 0.975 s windows).'
+                : 'Extracted ${_controller.featureCount} acoustic MFCC features.',
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: 8),
           Text(
-            'Warning: Do not confuse prediction confidence with the 43.37% model accuracy, '
-            'and never treat BioSense outputs as hazard or safety alerts.',
+            isYamnet
+                ? 'Warning: Multi-label acoustic event scores do not count speakers or attribute sounds to visible individuals.'
+                : 'Warning: Do not confuse prediction confidence with the 43.37% model accuracy, '
+                    'and never treat BioSense outputs as hazard or safety alerts.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.error,
               fontWeight: FontWeight.w500,

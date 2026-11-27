@@ -103,19 +103,19 @@ abstract final class AudioModelResearchCatalog {
     statusNote: 'Bundled baseline (43.37% accuracy / 0.4300 macro-F1 on held-out split).',
   );
 
-  /// Researched multi-label general environmental audio upgrade candidate.
-  /// Explicitly NOT bundled until approved and integrated.
+  /// Bundled multi-label general environmental audio classifier (521 AudioSet classes).
   static const AudioModelSpec yamnetAudioSet = AudioModelSpec(
     id: 'yamnet-audioset-tflite',
     displayName: 'YAMNet (AudioSet 521-class)',
-    approximateSizeMb: 3.7,
+    approximateSizeMb: 3.9,
     license: 'Apache 2.0',
     classCount: 521,
     sampleRateHz: 16000,
     windowSeconds: 0.975,
     isMultiLabel: true,
-    bundled: false,
-    statusNote: 'Researched candidate awaiting approval; not bundled in assets.',
+    bundled: true,
+    statusNote:
+        'Bundled Apache 2.0 521-class AudioSet multi-label classifier (16 kHz / 0.975 s window).',
   );
 
   static const List<AudioModelSpec> catalog = [
@@ -239,5 +239,225 @@ class Esc50AudioEventClassifier implements AudioEventClassifier {
       diagnostics: diagnostics,
       timestamp: timestamp,
     );
+  }
+}
+
+/// Multi-label 521-class Google AudioSet YAMNet classifier backed by Android
+/// TFLite (`YamnetAudioChannel`).
+class YamnetAudioEventClassifier implements AudioEventClassifier {
+  YamnetAudioEventClassifier({
+    MethodChannel? channel,
+    Future<Map<String, dynamic>> Function(List<double> samples, int sampleRate)?
+        invoker,
+    Future<void> Function()? initializer,
+    this.confidenceThreshold = 0.25,
+    this.maxPredictions = 8,
+    DateTime Function()? clock,
+  })  : _channel = channel ?? const MethodChannel(channelName),
+        _invoker = invoker,
+        _initializer = initializer,
+        _clock = clock ?? DateTime.now;
+
+  static const String channelName = 'com.neurosense.neurosense_x/yamnet';
+  static const String defaultModelVersion = 'yamnet-audioset-tflite';
+  static const String defaultDatasetSource =
+      'Google AudioSet YAMNet (Apache 2.0, 521 classes; local mobile accuracy unmeasured)';
+  static const int defaultSupportedClassCount = 521;
+  static const double minReportedScore = 0.05;
+  static const List<String> defaultSupportedClasses = [
+    'Speech',
+    'Child speech, kid speaking',
+    'Conversation',
+    'Dog',
+    'Bark',
+    'Cat',
+    'Meow',
+    'Bird',
+    'Music',
+    'Vehicle',
+  ];
+
+  final MethodChannel _channel;
+  final Future<Map<String, dynamic>> Function(
+    List<double> samples,
+    int sampleRate,
+  )? _invoker;
+  final Future<void> Function()? _initializer;
+  final double confidenceThreshold;
+  final int maxPredictions;
+  final DateTime Function() _clock;
+
+  bool _initialized = false;
+  Future<void>? _initFuture;
+  int _supportedClassCount = defaultSupportedClassCount;
+  List<String>? _dynamicSupportedClasses;
+
+  @override
+  String get modelVersion => defaultModelVersion;
+
+  @override
+  bool get isMultiLabel => true;
+
+  int get supportedClassCount => _supportedClassCount;
+
+  @override
+  List<String> get supportedClasses =>
+      _dynamicSupportedClasses ?? defaultSupportedClasses;
+
+  @override
+  Future<void> initialize() async {
+    if (_initialized) return;
+    _initFuture ??= _performInitialize();
+    try {
+      await _initFuture;
+    } finally {
+      _initFuture = null;
+    }
+  }
+
+  Future<void> _performInitialize() async {
+    final initializer = _initializer;
+    if (initializer != null) {
+      await initializer();
+      _initialized = true;
+      return;
+    }
+    if (_invoker != null) {
+      _initialized = true;
+      return;
+    }
+    final raw = await _channel.invokeMapMethod<Object?, Object?>('initialize');
+    final count = (raw?['supportedClassCount'] as num?)?.toInt();
+    if (count != null && count > 0) {
+      _supportedClassCount = count;
+    }
+    final labelsRaw = raw?['supportedClasses'];
+    if (labelsRaw is List) {
+      final parsedLabels = labelsRaw
+          .whereType<String>()
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+      if (parsedLabels.isNotEmpty) {
+        _dynamicSupportedClasses = List.unmodifiable(parsedLabels);
+      }
+    }
+    _initialized = true;
+  }
+
+  @override
+  Future<AudioClassificationResult> classify(
+    WavAudioData wav,
+    List<double> mfccFeatures,
+    AudioInputDiagnostics diagnostics,
+  ) async {
+    final timestamp = _clock();
+
+    if (diagnostics.isNearSilence) {
+      return AudioClassificationResult(
+        modelVersion: modelVersion,
+        datasetSource: defaultDatasetSource,
+        reportedModelAccuracy: 0.0,
+        reportedMacroF1: 0.0,
+        predictions: const [],
+        topPrediction: null,
+        isMultiLabel: true,
+        isUncertain: true,
+        uncertainReason: 'Input audio was near silence (< -55 dBFS)',
+        diagnostics: diagnostics,
+        timestamp: timestamp,
+      );
+    }
+
+    await initialize();
+
+    final samples = wav.samples.toList(growable: false);
+    final response = _invoker != null
+        ? await _invoker(samples, wav.rate)
+        : _normalizeResponseMap(
+            await _channel.invokeMapMethod<Object?, Object?>(
+              'classifySamples',
+              <String, Object?>{
+                'samples': samples,
+                'sampleRate': wav.rate,
+              },
+            ),
+          );
+
+    final count = (response['supportedClassCount'] as num?)?.toInt();
+    if (count != null && count > 0) {
+      _supportedClassCount = count;
+    }
+
+    final rawPredictions = response['predictions'];
+    final parsed = <AudioClassScore>[];
+    if (rawPredictions is List) {
+      for (final item in rawPredictions) {
+        if (item is Map) {
+          final label = item['label']?.toString().trim() ?? '';
+          final rawScore = item['confidence'];
+          if (label.isNotEmpty && rawScore is num && rawScore.isFinite) {
+            final score = rawScore.toDouble().clamp(0.0, 1.0);
+            parsed.add(
+              AudioClassScore(
+                label: label,
+                confidence: score,
+                uncertain: score < confidenceThreshold,
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    parsed.sort((a, b) => b.confidence.compareTo(a.confidence));
+    final filtered = parsed
+        .where((score) => score.confidence >= minReportedScore)
+        .take(maxPredictions)
+        .toList(growable: false);
+
+    final top = filtered.isEmpty ? null : filtered.first;
+    final uncertain = top == null || top.confidence < confidenceThreshold;
+    final reason = uncertain
+        ? (top == null
+            ? 'No AudioSet class exceeded the ${(minReportedScore * 100).toStringAsFixed(0)}% minimum score.'
+            : 'Top confidence (${(top.confidence * 100).toStringAsFixed(0)}%) was below the ${(confidenceThreshold * 100).toStringAsFixed(0)}% threshold.')
+        : null;
+
+    return AudioClassificationResult(
+      modelVersion: modelVersion,
+      datasetSource: defaultDatasetSource,
+      reportedModelAccuracy: 0.0,
+      reportedMacroF1: 0.0,
+      predictions: List.unmodifiable(filtered),
+      topPrediction: top,
+      isMultiLabel: true,
+      isUncertain: uncertain,
+      uncertainReason: reason,
+      diagnostics: diagnostics,
+      timestamp: timestamp,
+    );
+  }
+
+  /// Best-effort native interpreter cleanup.
+  Future<void> dispose() async {
+    if (!_initialized) return;
+    _initialized = false;
+    if (_invoker != null || _initializer != null) return;
+    try {
+      await _channel.invokeMethod<bool>('dispose');
+    } catch (_) {
+      // Best-effort native cleanup.
+    }
+  }
+
+  static Map<String, dynamic> _normalizeResponseMap(
+    Map<Object?, Object?>? raw,
+  ) {
+    if (raw == null) return const {};
+    return {
+      for (final entry in raw.entries)
+        if (entry.key != null) entry.key.toString(): entry.value,
+    };
   }
 }

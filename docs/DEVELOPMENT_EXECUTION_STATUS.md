@@ -27,8 +27,9 @@
 | **SafePath MiDaS v2.1 Small** | `apps/flutter_app/assets/models/midas_v2_1_small.tflite` | **Bundled / Experimental** (`63.3 MiB`, MIT, 256×256 relative inverse disparity only), device-unverified |
 | **ISL Alphabet/Number Model** | `models/manifests/isl-bimanual-mlp-v1.json` (+ `assets/models/`) | **Trained & Bundled** (`75.63%` acc / `0.7621` macro-F1 across 36 classes, 12,960 Singh et al. 2022 samples), parity `4.788e-09`, device-unverified |
 | **ASL Communication Words** | `models/manifests/asl-temporal-seq-v1.json` (+ `assets/models/`) | **Trained & Experimental** (`16.63%` acc / `0.1694` macro-F1 across 36 classes, 1,155 ASL Citizen clips, zero signer overlap, MSRLA non-commercial), parity `4.706e-09`, device-unverified |
+| **BioSense YAMNet AudioSet** | `apps/flutter_app/assets/models/yamnet.tflite` | **Bundled / Experimental** (`3.9 MiB`, Apache 2.0, 521 AudioSet multi-label classes via `YamnetAudioChannel.kt`), device-unverified |
+| **BioSense Human Posture** | `apps/flutter_app/assets/mediapipe/pose_landmarker_lite.task` | **Bundled / Experimental** (`5.5 MiB`, Apache 2.0, 33 body landmarks via `MediaPipePoseEstimator`), device-unverified |
 | **ISL Isolated-Word Model** | `models/manifests/isl-temporal-seq-v1.json` | **Extracting** (`prepare_include50.py` running in background) |
-| **BioSense Pose Seam / YAMNet Candidate** | `pose_estimator.dart` / `audio_events.dart` | **Pipeline Ready / Unbundled** (awaiting model download approval) |
 
 ---
 

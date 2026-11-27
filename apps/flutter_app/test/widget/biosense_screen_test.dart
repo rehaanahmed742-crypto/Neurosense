@@ -468,7 +468,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('BioSense model information'), findsOneWidget);
     expect(find.text('Vision detector'), findsOneWidget);
-    expect(find.textContaining('YAMNet'), findsOneWidget);
+    expect(find.textContaining('YAMNet (AudioSet 521-class)'), findsOneWidget);
     await tester.ensureVisible(find.text('Close'));
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();

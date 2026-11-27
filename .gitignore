@@ -99,6 +99,7 @@ models/manifests/generated/*
 apps/flutter_app/assets/mediapipe/
 apps/flutter_app/assets/models/object_detector.tflite
 apps/flutter_app/assets/models/midas_v2_1_small.tflite
+apps/flutter_app/assets/models/yamnet.tflite
 datasets/raw/
 datasets/processed/
 datasets/recordings/

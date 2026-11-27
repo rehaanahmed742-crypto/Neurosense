@@ -106,7 +106,14 @@ class BioSenseV2EvalTest(unittest.TestCase):
                 status["visual_detection_on_device"],
                 "not_measured_device_and_annotated_mobile_set_pending",
             )
-            self.assertEqual(status["pose_estimation"], "model_not_bundled")
+            self.assertEqual(
+                status["pose_estimation"],
+                "pose_landmarker_lite_bundled_mobile_eval_pending",
+            )
+            self.assertEqual(
+                status["audio_yamnet_classification"],
+                "yamnet_521_bundled_mobile_eval_pending",
+            )
             self.assertEqual(
                 status["audio_vad"],
                 "synthetic_dsp_verified_real_mobile_pending",

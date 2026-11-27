@@ -304,18 +304,32 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
         'Coarse speech/no-speech/uncertain only; never identifies or counts speakers.',
   ),
   ModelRegistryEntry(
-    name: 'BioSense Human Posture Seam (Pose Landmarker)',
-    modelId: 'biosense-pose-seam-v1',
+    name: 'BioSense YAMNet AudioSet Classifier',
+    modelId: 'yamnet-audioset-tflite',
     module: 'BioSense',
-    deploymentStatus: 'Pipeline Ready / Unavailable',
-    tone: StatusTone.neutral,
-    deviceVerification: 'Not bundled',
+    deploymentStatus: 'Bundled / Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
     assetSummary:
-        'PoseEstimator + CoarsePostureClassifier seam; no pose model bundled without approval',
-    dataset: 'Pending approved MediaPipe Pose Landmarker or MoveNet model',
-    license: 'Pending model approval',
+        'yamnet.tflite (3.9 MiB · 16 kHz / 15,600-sample sliding window, 521 AudioSet classes)',
+    dataset: 'Google AudioSet YAMNet (521 multi-label audio event classes)',
+    license: 'Apache 2.0',
     limitations:
-        'Posture reports Unavailable until a validated pose model is approved and bundled.',
+        'Multi-label acoustic event detection only; cannot count speakers or attribute sounds to visible individuals; local mobile accuracy unmeasured.',
+  ),
+  ModelRegistryEntry(
+    name: 'BioSense Human Posture (MediaPipe Pose Landmarker Lite)',
+    modelId: 'pose-landmarker-lite-fp16-v1',
+    module: 'BioSense',
+    deploymentStatus: 'Bundled / Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
+    assetSummary:
+        'pose_landmarker_lite.task (5.5 MiB · 33 landmarks) + CoarsePostureClassifier (standing, sitting, other, unknown)',
+    dataset: 'Google MediaPipe Pose Landmarker Lite',
+    license: 'Apache 2.0',
+    limitations:
+        'Coarse posture only when landmarks pass visibility >= 0.5 and match an unambiguous person box; never claims medical assessment or injury detection.',
   ),
   ModelRegistryEntry(
     name: 'ISL Alphabet & Numbers',

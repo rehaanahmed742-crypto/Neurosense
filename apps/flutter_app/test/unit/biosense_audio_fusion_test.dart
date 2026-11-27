@@ -313,9 +313,9 @@ void main() {
       expect(result.predictions.length, 10);
     });
 
-    test('declares unbundled YAMNet research specification', () {
-      expect(AudioModelResearchCatalog.yamnetAudioSet.bundled, isFalse);
-      expect(AudioModelResearchCatalog.yamnetAudioSet.approximateSizeMb, 3.7);
+    test('declares bundled YAMNet AudioSet specification', () {
+      expect(AudioModelResearchCatalog.yamnetAudioSet.bundled, isTrue);
+      expect(AudioModelResearchCatalog.yamnetAudioSet.approximateSizeMb, 3.9);
       expect(AudioModelResearchCatalog.yamnetAudioSet.license, 'Apache 2.0');
       expect(AudioModelResearchCatalog.yamnetAudioSet.classCount, 521);
       expect(AudioModelResearchCatalog.yamnetAudioSet.sampleRateHz, 16000);

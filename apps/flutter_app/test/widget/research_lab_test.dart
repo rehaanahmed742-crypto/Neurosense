@@ -124,19 +124,21 @@ void main() {
     expect(find.textContaining('biosense-esc50-mlp-v1'), findsWidgets);
     expect(find.textContaining('biosense-efficientdet-tracker-v2'), findsWidgets);
     expect(find.textContaining('biosense-vad-dsp-v1'), findsWidgets);
-    expect(find.textContaining('biosense-pose-seam-v1'), findsWidgets);
+    expect(find.textContaining('yamnet-audioset-tflite'), findsWidgets);
+    expect(find.textContaining('pose-landmarker-lite-fp16-v1'), findsWidgets);
     expect(find.textContaining('isl-bimanual-mlp-v1'), findsWidgets);
     expect(find.textContaining('isl-temporal-seq-v1'), findsWidgets);
     expect(find.textContaining('asl-temporal-seq-v1'), findsWidgets);
     expect(find.text('BioSense Visual Living-Being Detector & Tracker'), findsOneWidget);
     expect(find.text('BioSense Voice Activity Detector (DSP)'), findsOneWidget);
-    expect(find.text('BioSense Human Posture Seam (Pose Landmarker)'), findsOneWidget);
+    expect(find.text('BioSense YAMNet AudioSet Classifier'), findsOneWidget);
+    expect(find.text('BioSense Human Posture (MediaPipe Pose Landmarker Lite)'), findsOneWidget);
     expect(find.text('ASL Communication Words'), findsOneWidget);
     expect(find.text('SafePath Monocular Depth'), findsOneWidget);
     expect(find.text('Trained & Bundled'), findsNWidgets(2));
-    expect(find.text('Bundled / Experimental'), findsNWidgets(4));
+    expect(find.text('Bundled / Experimental'), findsNWidgets(6));
     expect(find.text('Trained & Experimental'), findsNWidgets(2));
-    expect(find.text('Pipeline Ready / Unavailable'), findsNWidgets(2));
+    expect(find.text('Pipeline Ready / Unavailable'), findsOneWidget);
     expect(find.textContaining('midas-v2-1-small-fp32'), findsWidgets);
     expect(find.textContaining('Device-unverified'), findsWidgets);
     expect(find.textContaining('7.8 MB'), findsWidgets);
@@ -146,7 +148,7 @@ void main() {
     expect(find.text('BioSense 2.0 Subsystem Evaluation Breakdown'), findsOneWidget);
     expect(find.textContaining('43.37% acc · 0.4300 macro-F1 · 83 clips'), findsOneWidget);
     expect(find.textContaining('not_measured_device_and_annotated_mobile_set_pending'), findsOneWidget);
-    expect(find.textContaining('model_not_bundled'), findsOneWidget);
+    expect(find.textContaining('pose_landmarker_lite_bundled_mobile_eval_pending'), findsOneWidget);
     expect(find.textContaining('synthetic_dsp_verified_real_mobile_pending'), findsOneWidget);
   });
 

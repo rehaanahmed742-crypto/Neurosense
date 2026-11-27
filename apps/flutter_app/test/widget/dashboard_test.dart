@@ -143,11 +143,13 @@ void main() {
       expect(find.text('MiDaS v2.1 Small (TFLite)'), findsOneWidget);
       expect(find.text('isl-alphabet-bimanual-mlp-baseline'), findsOneWidget);
       expect(find.text('asl-citizen-daily-temporal-v1'), findsOneWidget);
+      expect(find.text('YAMNet AudioSet Classifier'), findsOneWidget);
+      expect(find.text('MediaPipe Pose Landmarker Lite'), findsOneWidget);
 
       // Live permissions reflected accurately.
       expect(find.text('Granted'), findsOneWidget);
       expect(find.text('Denied'), findsOneWidget);
-      expect(find.text('6 models local'), findsOneWidget);
+      expect(find.text('8 models local'), findsOneWidget);
 
       // All 7 modules shown.
       for (final name in [

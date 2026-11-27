@@ -15,6 +15,8 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var depthChannel: MethodChannel? = null
     private var depthHandler: MidasDepthChannel? = null
+    private var yamnetChannel: MethodChannel? = null
+    private var yamnetHandler: YamnetAudioChannel? = null
     private var receiver: BroadcastReceiver? = null
 
     companion object {
@@ -33,6 +35,11 @@ class MainActivity : FlutterActivity() {
         depthHandler = midas
         depthChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MidasDepthChannel.CHANNEL)
         depthChannel?.setMethodCallHandler(midas)
+
+        val yamnet = YamnetAudioChannel(applicationContext)
+        yamnetHandler = yamnet
+        yamnetChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, YamnetAudioChannel.CHANNEL)
+        yamnetChannel?.setMethodCallHandler(yamnet)
 
         receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -107,6 +114,10 @@ class MainActivity : FlutterActivity() {
         depthChannel = null
         depthHandler?.shutdown()
         depthHandler = null
+        yamnetChannel?.setMethodCallHandler(null)
+        yamnetChannel = null
+        yamnetHandler?.shutdown()
+        yamnetHandler = null
         super.onDestroy()
     }
 }

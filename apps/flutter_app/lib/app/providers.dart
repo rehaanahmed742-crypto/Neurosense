@@ -278,6 +278,44 @@ final modelStatusProvider = FutureProvider<List<ModelInfo>>((ref) async {
     // Omitted if manifest is not yet bundled.
   }
 
+  // 8. BioSense (YAMNet AudioSet 521-class TFLite).
+  const yamnetPath = 'assets/models/yamnet.tflite';
+  if (await _assetPresent(yamnetPath, bundledKeys)) {
+    models.add(
+      const ModelInfo(
+        name: 'YAMNet AudioSet Classifier',
+        version: 'yamnet-audioset-tflite',
+        inputSize: 15600,
+        labels: 521,
+        accuracy: null,
+        macroF1: null,
+        datasetSource: 'Google AudioSet YAMNet (Apache 2.0, 521 classes)',
+        moduleLabel: 'BioSense',
+        isExperimental: true,
+        assetNote: '16 kHz / 0.975 s multi-label environmental & speech audio',
+      ),
+    );
+  }
+
+  // 9. BioSense (MediaPipe Pose Landmarker Lite).
+  const posePath = 'assets/mediapipe/pose_landmarker_lite.task';
+  if (await _assetPresent(posePath, bundledKeys)) {
+    models.add(
+      const ModelInfo(
+        name: 'MediaPipe Pose Landmarker Lite',
+        version: 'pose-landmarker-lite-fp16-v1',
+        inputSize: 33,
+        labels: 4,
+        accuracy: null,
+        macroF1: null,
+        datasetSource: 'Google MediaPipe Pose Landmarker Lite (Apache 2.0)',
+        moduleLabel: 'BioSense',
+        isExperimental: true,
+        assetNote: '33 body landmarks · coarse standing/sitting/other posture',
+      ),
+    );
+  }
+
   return models;
 });
 

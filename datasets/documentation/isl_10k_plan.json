@@ -1,0 +1,147 @@
+{
+  "status": "plan_only",
+  "dataset_repo": "silentone0725/Indian_Sign_Language_Data.gov_Rencoded",
+  "feature_schema": "isl-bimanual-temporal-30x93-v1",
+  "temporal_frames": 30,
+  "feature_dim": 2790,
+  "total_files": 13665,
+  "unique_normalized_classes": 12485,
+  "total_bytes": 77984835854,
+  "total_gib": 72.629,
+  "folder_counts": {
+    "A": 1158,
+    "B": 954,
+    "C": 1496,
+    "D": 758,
+    "E": 543,
+    "F": 613,
+    "G": 446,
+    "H": 529,
+    "I": 452,
+    "J": 127,
+    "K": 127,
+    "L": 503,
+    "M": 682,
+    "N": 330,
+    "O": 330,
+    "P": 991,
+    "Q": 45,
+    "R": 621,
+    "S": 1404,
+    "T": 655,
+    "U": 146,
+    "V": 255,
+    "W": 375,
+    "X": 7,
+    "Y": 42,
+    "Z": 33,
+    "Numbers": 43
+  },
+  "sample_entries": [
+    {
+      "path": "A/A-roll.mp4",
+      "category": "A",
+      "label": "A-roll",
+      "variant_tag": "",
+      "size_bytes": 6761030
+    },
+    {
+      "path": "A/AABBA_(Rhyme_Scheme).mp4",
+      "category": "A",
+      "label": "AABBA (Rhyme Scheme)",
+      "variant_tag": "",
+      "size_bytes": 16646327
+    },
+    {
+      "path": "A/AB Testing- English.mp4",
+      "category": "A",
+      "label": "AB Testing- English",
+      "variant_tag": "",
+      "size_bytes": 11443507
+    },
+    {
+      "path": "A/AC_Adapter.mp4",
+      "category": "A",
+      "label": "AC Adapter",
+      "variant_tag": "",
+      "size_bytes": 5807317
+    },
+    {
+      "path": "A/AC_Express_Train.mp4",
+      "category": "A",
+      "label": "AC Express Train",
+      "variant_tag": "",
+      "size_bytes": 1140775
+    },
+    {
+      "path": "A/AC_to_DC_Converter.mp4",
+      "category": "A",
+      "label": "AC to DC Converter",
+      "variant_tag": "",
+      "size_bytes": 10559726
+    },
+    {
+      "path": "A/AGM.mp4",
+      "category": "A",
+      "label": "AGM",
+      "variant_tag": "",
+      "size_bytes": 9484588
+    },
+    {
+      "path": "A/ASCII.mp4",
+      "category": "A",
+      "label": "ASCII",
+      "variant_tag": "",
+      "size_bytes": 11516736
+    },
+    {
+      "path": "A/ATM.mp4",
+      "category": "A",
+      "label": "ATM",
+      "variant_tag": "",
+      "size_bytes": 798037
+    },
+    {
+      "path": "A/A_Line_Dress.mp4",
+      "category": "A",
+      "label": "A Line Dress",
+      "variant_tag": "",
+      "size_bytes": 2887446
+    },
+    {
+      "path": "A/A_Line_Silhouette.mp4",
+      "category": "A",
+      "label": "A Line Silhouette",
+      "variant_tag": "",
+      "size_bytes": 1705655
+    },
+    {
+      "path": "A/A_Line_Skirt.mp4",
+      "category": "A",
+      "label": "A Line Skirt",
+      "variant_tag": "",
+      "size_bytes": 1678480
+    },
+    {
+      "path": "A/A_Lot.mp4",
+      "category": "A",
+      "label": "A Lot",
+      "variant_tag": "",
+      "size_bytes": 844392
+    },
+    {
+      "path": "A/A_bird_in_the_hand_is_worth_two_in_the_bush.mp4",
+      "category": "A",
+      "label": "A bird in the hand is worth two in the bush",
+      "variant_tag": "",
+      "size_bytes": 16170626
+    },
+    {
+      "path": "A/A_blessing_in_disguise.mp4",
+      "category": "A",
+      "label": "A blessing in disguise",
+      "variant_tag": "",
+      "size_bytes": 12650632
+    }
+  ]
+}

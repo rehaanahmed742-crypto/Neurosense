@@ -9,7 +9,14 @@ class ConversationMessage {
     this.confirmed = true,
     String? provenance,
     this.edited = false,
-  }) : provenance = provenance ?? (channel == 'speech' ? 'speech' : 'typed');
+  }) : provenance = provenance ??
+            (channel == 'speech'
+                ? 'speech'
+                : channel == 'isl'
+                    ? 'isl_confirmed'
+                    : channel == 'asl'
+                        ? 'asl_confirmed'
+                        : 'typed');
 
   final String id;
   final String text;
@@ -17,18 +24,19 @@ class ConversationMessage {
   /// blind_user | non_speaking_user
   final String sender;
 
-  /// speech | text | isl
+  /// speech | text | isl | asl
   final String channel;
   final DateTime createdAt;
   final bool confirmed;
 
-  /// typed | speech | isl_confirmed
+  /// typed | speech | isl_confirmed | asl_confirmed
   final String provenance;
   final bool edited;
 
   String get provenanceLabel => switch (provenance) {
         'speech' => 'Speech transcript',
         'isl_confirmed' => 'Confirmed ISL',
+        'asl_confirmed' => 'Confirmed ASL',
         _ => 'Typed',
       };
 
@@ -75,11 +83,12 @@ class ConversationMessage {
       createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
       confirmed: json['confirmed'] as bool? ?? true,
       provenance: json['provenance'] as String? ??
-          (channel == 'speech'
-              ? 'speech'
-              : channel == 'isl'
-                  ? 'isl_confirmed'
-                  : 'typed'),
+          switch (channel) {
+            'speech' => 'speech',
+            'isl' => 'isl_confirmed',
+            'asl' => 'asl_confirmed',
+            _ => 'typed',
+          },
       edited: json['edited'] as bool? ?? false,
     );
   }

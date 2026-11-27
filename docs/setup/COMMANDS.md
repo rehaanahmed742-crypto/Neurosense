@@ -53,6 +53,20 @@ python3 -m unittest discover -s tests/python -p 'test_bio_features.py' -v
 ESC-50 is CC BY-NC 3.0 — non-commercial research only. No commercial-use
 clearance is claimed.
 
+## ISL pipelines (Alphabet & Isolated Words)
+```bash
+PYTHONPATH=engines/python python3 scripts/export_isl_parity_fixture.py
+PYTHONPATH=engines/python python3 scripts/prepare_isl_alphabet.py
+PYTHONPATH=engines/python python3 -m neurosense_isl.pipeline run \
+  --config research/experiments/isl_alphabet_baseline.json --root .
+python3 scripts/verify_exported_model.py models/manifests/isl-bimanual-mlp-v1.json
+
+PYTHONPATH=engines/python python3 scripts/prepare_include50.py --stream-zenodo
+PYTHONPATH=engines/python python3 -m neurosense_isl.temporal_pipeline run \
+  --config research/experiments/isl_include50_temporal.json --root .
+python3 scripts/verify_exported_model.py models/manifests/isl-temporal-seq-v1.json
+```
+
 ## C++ engine
 ```bash
 cmake -S engines/cpp -B engines/cpp/build -DCMAKE_BUILD_TYPE=Release

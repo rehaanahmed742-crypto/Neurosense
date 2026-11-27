@@ -19,6 +19,7 @@ import '../../../../shared/widgets/app_card.dart';
 import '../../../../shared/widgets/confidence_meter.dart';
 import '../../../../shared/widgets/state_view.dart';
 import '../../../../shared/widgets/status_pill.dart';
+import '../data/asl_reference_catalog.dart';
 import '../data/isl_inference_service.dart';
 import '../data/isl_learning_store.dart';
 import '../data/isl_reference_catalog.dart';
@@ -26,6 +27,17 @@ import 'gesturemind_controller.dart';
 import 'preview_transform.dart';
 
 enum GestureMindSection { live, reference, learn }
+
+const _quickPhrases = [
+  'Help',
+  'Water',
+  'Pain',
+  'Doctor',
+  'Yes',
+  'No',
+  'Thank you',
+  'Wait',
+];
 
 const _supportedGestures = [
   'call',
@@ -60,6 +72,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   late final bool _ownsController;
 
   GestureMindSection _section = GestureMindSection.live;
+  SignLanguageCatalog _catalogLanguage = SignLanguageCatalog.isl;
   bool _showLandmarks = true;
 
   // Reference view state
@@ -79,6 +92,13 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   bool _learningLoaded = false;
   String? _appliedPendingSection;
   String? _appliedPendingQuery;
+  String? _appliedPendingLanguage;
+
+  bool get _isAslMode => _controller.mode == GestureRecognitionMode.asl;
+  bool get _isSignLanguageMode =>
+      _controller.mode == GestureRecognitionMode.isl ||
+      _controller.mode == GestureRecognitionMode.asl;
+  String get _activeSignCode => _isAslMode ? 'ASL' : 'ISL';
 
   @override
   void initState() {
@@ -116,14 +136,18 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   void _consumePendingHandoffs() {
     final pendingSection = ref.read(pendingGestureMindSectionProvider);
     final pendingQuery = ref.read(pendingIslLookupQueryProvider);
+    final pendingLanguage = ref.read(pendingSignLanguageProvider);
     final hasNewSection =
         pendingSection != null && pendingSection != _appliedPendingSection;
     final hasNewQuery = pendingQuery != null &&
         pendingQuery.trim().isNotEmpty &&
         pendingQuery != _appliedPendingQuery;
-    if (!hasNewSection && !hasNewQuery) return;
+    final hasNewLanguage =
+        pendingLanguage != null && pendingLanguage != _appliedPendingLanguage;
+    if (!hasNewSection && !hasNewQuery && !hasNewLanguage) return;
 
     var nextSection = _section;
+    var nextLanguage = _catalogLanguage;
     if (hasNewSection) {
       _appliedPendingSection = pendingSection;
       if (pendingSection == 'reference') {
@@ -134,6 +158,12 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         nextSection = GestureMindSection.live;
       }
     }
+    if (hasNewLanguage) {
+      _appliedPendingLanguage = pendingLanguage;
+      nextLanguage = pendingLanguage == 'asl'
+          ? SignLanguageCatalog.asl
+          : SignLanguageCatalog.isl;
+    }
     if (hasNewQuery) {
       _appliedPendingQuery = pendingQuery;
       _referenceSearchController.text = pendingQuery.trim();
@@ -141,7 +171,10 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     }
 
     if (mounted) {
-      setState(() => _section = nextSection);
+      setState(() {
+        _section = nextSection;
+        _catalogLanguage = nextLanguage;
+      });
     }
   }
 
@@ -179,27 +212,49 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     await AppVoice.speakNow(trimmed, rate: rate);
   }
 
+  Future<void> _confirmAndSpeakCandidate() async {
+    final rate = ref.read(settingsProvider).value?.speechRate ?? 1.0;
+    await _controller.confirmAndSpeakCandidateSign(rate: rate);
+  }
+
+  void _addReferenceEntryToComposer(IslSignEntry entry) {
+    _controller.appendComposedToken(entry.label);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Added "${entry.label}" to Composer.')),
+    );
+  }
+
   Future<void> _copyComposedText() async {
     final text = _controller.composedText.trim();
     if (text.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Copied composed ISL text to clipboard.')),
+      SnackBar(
+        content: Text('Copied composed $_activeSignCode text to clipboard.'),
+      ),
     );
   }
 
   Future<void> _sendComposedToSharedContext() async {
     final text = _controller.composedText.trim();
     if (text.isEmpty) return;
+    final isAsl = _isAslMode;
     await handoffIslTextToSharedContext(
       ref,
       text: text,
-      modelVersion: _controller.islModelVersion ?? 'isl-user-composed',
+      isAsl: isAsl,
+      modelVersion: _controller.islModelVersion ??
+          (isAsl ? 'asl-user-composed' : 'isl-user-composed'),
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Sent confirmed ISL text to SharedContext.')),
+      SnackBar(
+        content: Text(
+          'Sent confirmed $_activeSignCode text to SharedContext.',
+        ),
+      ),
     );
     if (GoRouter.maybeOf(context) != null) {
       context.go(AppRoutes.sharedContext);
@@ -259,6 +314,13 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         });
       }
     });
+    ref.listen<String?>(pendingSignLanguageProvider, (_, next) {
+      if (next != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _consumePendingHandoffs();
+        });
+      }
+    });
 
     final theme = Theme.of(context);
     final status = _controller.status;
@@ -307,7 +369,6 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   }
 
   Widget _buildHeader(ThemeData theme, GestureMindStatus status) {
-    final isIsl = _controller.mode == GestureRecognitionMode.isl;
     final buttonLabel = switch (status) {
       GestureMindStatus.running => 'Stop camera',
       GestureMindStatus.starting => 'Starting…',
@@ -317,15 +378,22 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     final enabled = status != GestureMindStatus.starting &&
         status != GestureMindStatus.stopping;
 
+    final subtitleText = switch (_controller.mode) {
+      GestureRecognitionMode.isl =>
+        'Indian Sign Language (ISL) bimanual mode — independent from HaGRIDv2 generic gestures.',
+      GestureRecognitionMode.asl =>
+        'American Sign Language (ASL) mode — independent from HaGRIDv2 generic gestures.',
+      GestureRecognitionMode.genericGestures =>
+        '10 active generic single-hand gestures (+ no_gesture negative class) — not ISL or ASL translation.',
+    };
+
     final titleBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('GestureMind', style: theme.textTheme.headlineMedium),
         const SizedBox(height: 4),
         Text(
-          isIsl
-              ? 'Indian Sign Language (ISL) bimanual mode — independent from HaGRIDv2 generic gestures.'
-              : '10 active generic single-hand gestures (+ no_gesture negative class) — not ISL or ASL translation.',
+          subtitleText,
           style: theme.textTheme.bodyMedium,
         ),
       ],
@@ -415,10 +483,20 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                       value: GestureRecognitionMode.isl,
                       label: Text('ISL'),
                     ),
+                    ButtonSegment<GestureRecognitionMode>(
+                      value: GestureRecognitionMode.asl,
+                      label: Text('ASL'),
+                    ),
                   ],
                   selected: {_controller.mode},
                   onSelectionChanged: (selection) {
-                    unawaited(_controller.setMode(selection.first));
+                    final next = selection.first;
+                    if (next == GestureRecognitionMode.asl) {
+                      setState(() => _catalogLanguage = SignLanguageCatalog.asl);
+                    } else if (next == GestureRecognitionMode.isl) {
+                      setState(() => _catalogLanguage = SignLanguageCatalog.isl);
+                    }
+                    unawaited(_controller.setMode(next));
                   },
                 ),
             ],
@@ -431,6 +509,22 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 _buildReadinessPill(),
+                if (_controller.mode == GestureRecognitionMode.isl) ...[
+                  ChoiceChip(
+                    label: const Text('A–Z / 0–9'),
+                    selected: _controller.islTaskMode == IslTaskMode.alphabetDigits,
+                    onSelected: (_) => unawaited(
+                      _controller.setIslTaskMode(IslTaskMode.alphabetDigits),
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Words (INCLUDE-50)'),
+                    selected: _controller.islTaskMode == IslTaskMode.isolatedWords,
+                    onSelected: (_) => unawaited(
+                      _controller.setIslTaskMode(IslTaskMode.isolatedWords),
+                    ),
+                  ),
+                ],
                 FilterChip(
                   selected: _showLandmarks,
                   label: const Text('Show landmarks'),
@@ -466,6 +560,23 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
             ),
           IslModelAvailability.unavailable || IslModelAvailability.unknown => (
               'ISL model not bundled',
+              tokens.warning,
+              Icons.warning_amber_outlined,
+            ),
+        },
+      GestureRecognitionMode.asl => switch (_controller.islModelAvailability) {
+          IslModelAvailability.available => (
+              'ASL ready · ${_controller.islModelVersion ?? 'asl-temporal'}',
+              tokens.positive,
+              Icons.check_circle_outline,
+            ),
+          IslModelAvailability.error => (
+              'ASL model invalid / error',
+              tokens.negative,
+              Icons.error_outline,
+            ),
+          IslModelAvailability.unavailable || IslModelAvailability.unknown => (
+              'ASL model not bundled',
               tokens.warning,
               Icons.warning_amber_outlined,
             ),
@@ -520,7 +631,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildLiveContent(theme, status, camera),
-            if (_controller.mode == GestureRecognitionMode.isl) ...[
+            if (_isSignLanguageMode) ...[
               const SizedBox(height: 12),
               _islComposerCard(theme),
             ],
@@ -601,7 +712,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
       );
     }
     if (camera == null || !camera.value.isInitialized) {
-      if (_controller.mode == GestureRecognitionMode.isl) {
+      if (_isSignLanguageMode) {
         return SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Column(
@@ -648,9 +759,17 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   }
 
   Widget _islAvailabilityCard(ThemeData theme) {
-    final available = _controller.islModelAvailable;
+    final available = _controller.activeSignModelAvailable;
     final hasError =
         _controller.islModelAvailability == IslModelAvailability.error;
+    final isAsl = _isAslMode;
+    final code = _activeSignCode;
+    final expectedAsset = isAsl
+        ? IslInferenceService.defaultAslAssetPath
+        : (_controller.islTaskMode == IslTaskMode.isolatedWords
+            ? IslInferenceService.defaultTemporalAssetPath
+            : IslInferenceService.defaultModelAssetPath);
+
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -671,10 +790,12 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               Expanded(
                 child: Text(
                   available
-                      ? 'ISL Bimanual Recognition Ready'
+                      ? (isAsl
+                          ? 'ASL Recognition Ready'
+                          : 'ISL Bimanual Recognition Ready')
                       : hasError
-                          ? 'ISL Model Load Error'
-                          : 'ISL Recognition Model Unavailable',
+                          ? '$code Model Load Error'
+                          : '$code Recognition Model Unavailable',
                   style: theme.textTheme.titleMedium,
                 ),
               ),
@@ -683,11 +804,13 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
           const SizedBox(height: 8),
           Text(
             available
-                ? 'Start the camera to run dedicated bimanual ISL recognition (${_controller.islModelVersion ?? 'isl-bimanual'}).'
+                ? (isAsl
+                    ? 'Start the camera to run dedicated ASL recognition (${_controller.islModelVersion ?? 'asl-temporal'}).'
+                    : 'Start the camera to run dedicated bimanual ISL recognition (${_controller.islModelVersion ?? 'isl-bimanual'}).')
                 : hasError
                     ? (_controller.islModelError ??
-                        'Dedicated ISL manifest failed validation.')
-                    : 'No trained ISL model (assets/models/isl-bimanual-mlp-v1.json) is bundled in this build. HaGRIDv2 generic gesture outputs are never substituted for ISL. You can still start the camera for live 2-hand MediaPipe landmark preview, or use the Reference and Learn tabs.',
+                        'Dedicated $code manifest failed validation.')
+                    : 'No trained $code model ($expectedAsset) is bundled in this build. HaGRIDv2 generic gesture outputs are never substituted for $code. You can still start the camera for live MediaPipe hand landmark preview, use the Text & Speech Composer and Quick Phrases, or browse $code Reference and Learn.',
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: 12),
@@ -701,16 +824,24 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 onPressed: _controller.start,
               ),
               SecondaryAction(
-                label: 'Open ISL Reference',
+                label: 'Open Reference',
                 icon: Icons.menu_book_outlined,
-                onPressed: () =>
-                    setState(() => _section = GestureMindSection.reference),
+                onPressed: () => setState(() {
+                  _catalogLanguage = isAsl
+                      ? SignLanguageCatalog.asl
+                      : SignLanguageCatalog.isl;
+                  _section = GestureMindSection.reference;
+                }),
               ),
               SecondaryAction(
                 label: 'Open Learn Center',
                 icon: Icons.school_outlined,
-                onPressed: () =>
-                    setState(() => _section = GestureMindSection.learn),
+                onPressed: () => setState(() {
+                  _catalogLanguage = isAsl
+                      ? SignLanguageCatalog.asl
+                      : SignLanguageCatalog.isl;
+                  _section = GestureMindSection.learn;
+                }),
               ),
             ],
           ),
@@ -763,7 +894,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
             ? const Size(480, 640)
             : const Size(640, 480));
     final frame = _controller.frameSize ?? fallbackFrame;
-    final handsToPaint = _controller.mode == GestureRecognitionMode.isl
+    final handsToPaint = _isSignLanguageMode
         ? _controller.overlayHands
         : (_controller.overlayLandmarks != null
             ? [_controller.overlayLandmarks!]
@@ -840,7 +971,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   }
 
   String _handOverlayBannerText() {
-    if (_controller.mode == GestureRecognitionMode.isl) {
+    if (_isSignLanguageMode) {
       return '${_controller.handCount} hand(s) · Buffer ${_controller.temporalBufferedFrames}/30';
     }
     if (_controller.handCount == 1) return '1 hand detected';
@@ -853,7 +984,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     GesturePrediction? prediction, {
     bool scrollable = true,
   }) {
-    final content = _controller.mode == GestureRecognitionMode.isl
+    final content = _isSignLanguageMode
         ? _islPredictionPanelContent(theme, prediction)
         : _genericPredictionPanelContent(theme, prediction);
 
@@ -1000,6 +1131,13 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   ) {
     final stabilized = _controller.islStabilizedLabel;
     final candidate = _controller.pendingCandidate;
+    final isAsl = _isAslMode;
+    final code = _activeSignCode;
+    final expectedAsset = isAsl
+        ? IslInferenceService.defaultAslAssetPath
+        : (_controller.islTaskMode == IslTaskMode.isolatedWords
+            ? IslInferenceService.defaultTemporalAssetPath
+            : IslInferenceService.defaultModelAssetPath);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1011,25 +1149,25 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'ISL Bimanual Recognition',
+                  isAsl ? 'ASL Sign Recognition' : 'ISL Bimanual Recognition',
                   style: theme.textTheme.titleLarge,
                 ),
                 const SizedBox(height: 10),
-                if (!_controller.islModelAvailable) ...[
-                  const StatusPill(
-                    label: 'ISL Model Unavailable',
+                if (!_controller.activeSignModelAvailable) ...[
+                  StatusPill(
+                    label: '$code Model Unavailable',
                     tone: StatusTone.warning,
                   ),
                   const SizedBox(height: 10),
                   Text(
                     _controller.islModelError ??
-                        'No trained ISL model is bundled in assets/models/isl-bimanual-mlp-v1.json. HaGRIDv2 generic outputs are never substituted.',
+                        'No trained $code model is bundled in $expectedAsset. HaGRIDv2 generic outputs are never substituted.',
                     style: theme.textTheme.bodyMedium,
                   ),
                 ] else ...[
                   if (prediction == null) ...[
                     Text(
-                      'Waiting for ISL sign…',
+                      'Waiting for $code sign…',
                       style: theme.textTheme.bodyLarge,
                     ),
                     const SizedBox(height: 6),
@@ -1040,8 +1178,10 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   ] else ...[
                     Text(
                       prediction.unknown
-                          ? 'Unknown / No active ISL sign'
-                          : prediction.label,
+                          ? 'Unknown / No active $code sign'
+                          : GestureMindController.formatSignLabel(
+                              prediction.label,
+                            ),
                       style: theme.textTheme.headlineMedium?.copyWith(
                         color: prediction.unknown
                             ? theme.colorScheme.error
@@ -1058,7 +1198,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     const SizedBox(height: 10),
                     if (stabilized != null)
                       StatusPill(
-                        label: 'Stabilized sign: $stabilized',
+                        label:
+                            'Stabilized sign: ${GestureMindController.formatSignLabel(stabilized)}',
                         tone: StatusTone.success,
                       ),
                   ],
@@ -1076,7 +1217,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
-                            'Candidate sign ready: $candidate',
+                            'Candidate sign ready: ${GestureMindController.formatSignLabel(candidate)}',
                             style: theme.textTheme.titleSmall,
                           ),
                           const SizedBox(height: 8),
@@ -1085,9 +1226,16 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                             runSpacing: 8,
                             children: [
                               PrimaryAction(
-                                label: 'Confirm "$candidate"',
+                                label:
+                                    'Confirm "${GestureMindController.formatSignLabel(candidate)}"',
                                 icon: Icons.check,
                                 onPressed: _controller.confirmCandidateSign,
+                              ),
+                              PrimaryAction(
+                                label: 'Confirm & Speak',
+                                icon: Icons.volume_up,
+                                onPressed: () =>
+                                    unawaited(_confirmAndSpeakCandidate()),
                               ),
                               SecondaryAction(
                                 label: 'Dismiss',
@@ -1126,6 +1274,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     final composed = _controller.composedText;
     final hasText = composed.trim().isNotEmpty;
     final candidate = _controller.pendingCandidate;
+    final code = _activeSignCode;
 
     return AppCard(
       child: Column(
@@ -1135,7 +1284,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
             children: [
               Expanded(
                 child: Text(
-                  'ISL Text & Speech Composer',
+                  '$code Text & Speech Composer',
                   style: theme.textTheme.titleMedium,
                 ),
               ),
@@ -1147,7 +1296,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Unstable predictions are never auto-spoken. Confirm recognized signs or append tokens below, then speak or send to SharedContext.',
+            'Unstable predictions are never auto-spoken. Confirm recognized signs, tap Quick Phrases, or append tokens below, then speak or send to SharedContext.',
             style: theme.textTheme.bodySmall,
           ),
           if (candidate != null) ...[
@@ -1157,9 +1306,15 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               runSpacing: 8,
               children: [
                 PrimaryAction(
-                  label: 'Confirm "$candidate"',
+                  label:
+                      'Confirm "${GestureMindController.formatSignLabel(candidate)}"',
                   icon: Icons.add_task,
                   onPressed: _controller.confirmCandidateSign,
+                ),
+                PrimaryAction(
+                  label: 'Confirm & Speak',
+                  icon: Icons.volume_up,
+                  onPressed: () => unawaited(_confirmAndSpeakCandidate()),
                 ),
                 SecondaryAction(
                   label: 'Dismiss',
@@ -1178,13 +1333,33 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               ),
             ),
             child: SelectableText(
-              hasText ? composed : 'No composed ISL text yet.',
+              hasText ? composed : 'No composed $code text yet.',
               style: hasText
                   ? theme.textTheme.titleMedium
                   : theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
             ),
+          ),
+          const SizedBox(height: 12),
+          Text('Quick Phrases', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final phrase in _quickPhrases)
+                InputChip(
+                  label: Text(phrase),
+                  onPressed: () => _controller.appendComposedToken(phrase),
+                  deleteIcon: const Icon(Icons.volume_up_outlined, size: 16),
+                  deleteButtonTooltipMessage: 'Speak "$phrase"',
+                  onDeleted: () {
+                    _controller.appendComposedToken(phrase);
+                    unawaited(_speakText(phrase));
+                  },
+                ),
+            ],
           ),
           const SizedBox(height: 10),
           Row(
@@ -1281,47 +1456,110 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     );
   }
 
+  Widget _buildCatalogLanguageToggle() {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: SegmentedButton<SignLanguageCatalog>(
+        segments: const [
+          ButtonSegment<SignLanguageCatalog>(
+            value: SignLanguageCatalog.isl,
+            label: Text('ISL'),
+          ),
+          ButtonSegment<SignLanguageCatalog>(
+            value: SignLanguageCatalog.asl,
+            label: Text('ASL'),
+          ),
+        ],
+        selected: {_catalogLanguage},
+        onSelectionChanged: (selection) =>
+            setState(() => _catalogLanguage = selection.first),
+      ),
+    );
+  }
+
+  List<IslSignEntry> get _activeCatalogEntries =>
+      _catalogLanguage == SignLanguageCatalog.asl
+          ? AslReferenceCatalog.allEntries
+          : IslReferenceCatalog.allEntries;
+
+  String get _activeCatalogCode => _catalogLanguage.label;
+
+  String get _activeCatalogGrammarLabel =>
+      _catalogLanguage == SignLanguageCatalog.asl
+          ? AslReferenceCatalog.grammarUnavailableLabel
+          : IslReferenceCatalog.grammarUnavailableLabel;
+
+  String get _activeCatalogGrammarDisclaimer =>
+      _catalogLanguage == SignLanguageCatalog.asl
+          ? AslReferenceCatalog.grammarDisclaimer
+          : IslReferenceCatalog.grammarDisclaimer;
+
+  List<IslSignEntry> _searchActiveCatalog(
+    String query, {
+    IslCategory? category,
+  }) =>
+      _catalogLanguage == SignLanguageCatalog.asl
+          ? AslReferenceCatalog.search(query, category: category)
+          : IslReferenceCatalog.search(query, category: category);
+
+  LookupOutcome _lookupActiveCatalog(
+    String query, {
+    required bool allowFingerspellingFallback,
+  }) =>
+      _catalogLanguage == SignLanguageCatalog.asl
+          ? AslReferenceCatalog.lookup(
+              query,
+              allowFingerspellingFallback: allowFingerspellingFallback,
+            )
+          : IslReferenceCatalog.lookup(
+              query,
+              allowFingerspellingFallback: allowFingerspellingFallback,
+            );
+
   Widget _buildReferenceView(ThemeData theme) {
     final query = _referenceSearchController.text;
     final hasQuery = query.trim().isNotEmpty;
+    final code = _activeCatalogCode;
     final outcome = hasQuery
-        ? IslReferenceCatalog.lookup(
+        ? _lookupActiveCatalog(
             query,
             allowFingerspellingFallback: _allowFingerspelling,
           )
         : null;
     final browseEntries = hasQuery
         ? const <IslSignEntry>[]
-        : IslReferenceCatalog.search('', category: _referenceCategory);
+        : _searchActiveCatalog('', category: _referenceCategory);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _buildCatalogLanguageToggle(),
+        const SizedBox(height: 12),
         AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Wrap(
+              Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   StatusPill(
-                    label: IslReferenceCatalog.grammarUnavailableLabel,
+                    label: _activeCatalogGrammarLabel,
                     tone: StatusTone.warning,
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               Text(
-                IslReferenceCatalog.grammarDisclaimer,
+                _activeCatalogGrammarDisclaimer,
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _referenceSearchController,
                 decoration: InputDecoration(
-                  labelText: 'Look up word, letter, or number in ISL',
+                  labelText: 'Look up word, letter, or number in $code',
                   hintText: 'Try Help, Water, A, 5, or a name to fingerspell',
                   prefixIcon: const Icon(Icons.search),
                   suffixIcon: hasQuery
@@ -1401,11 +1639,11 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     if (tile.entry != null)
                       _signReferenceCard(theme, tile.entry!),
                 ] else
-                  const EmptyState(
+                  EmptyState(
                     icon: Icons.search_off,
-                    title: 'No matching ISL reference entry',
+                    title: 'No matching $code reference entry',
                     message:
-                        'Enable fingerspelling fallback or search an ISL letter (A–Z), number (0–9), or common word.',
+                        'Enable fingerspelling fallback or search an $code letter (A–Z), number (0–9), or common word.',
                   ),
               ],
             ),
@@ -1436,17 +1674,27 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   }
 
   Widget _buildLearnView(ThemeData theme) {
-    final total = IslReferenceCatalog.allEntries.length;
-    final practicedCount = _practicedIds.length;
+    final activeEntries = _activeCatalogEntries;
+    final total = activeEntries.length;
+    final practicedCount =
+        activeEntries.where((entry) => _practicedIds.contains(entry.id)).length;
     final progress = total == 0 ? 0.0 : (practicedCount / total).clamp(0.0, 1.0);
-    final entries = IslReferenceCatalog.search(
+    final entries = _searchActiveCatalog(
       _learnSearchController.text,
       category: _learnCategory,
     );
+    final code = _activeCatalogCode;
+    final matchingLiveMode = _catalogLanguage == SignLanguageCatalog.asl
+        ? _controller.mode == GestureRecognitionMode.asl &&
+            _controller.activeSignModelAvailable
+        : _controller.mode == GestureRecognitionMode.isl &&
+            _controller.activeSignModelAvailable;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _buildCatalogLanguageToggle(),
+        const SizedBox(height: 12),
         AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1455,7 +1703,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 children: [
                   Expanded(
                     child: Text(
-                      'ISL Learning Center',
+                      '$code Learning Center',
                       style: theme.textTheme.titleLarge,
                     ),
                   ),
@@ -1469,9 +1717,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               LinearProgressIndicator(value: progress),
               const SizedBox(height: 10),
               Text(
-                _controller.islModelAvailable
-                    ? 'Live ISL model loaded (${_controller.islModelVersion ?? 'isl-bimanual'}). Switch to Live -> ISL to test signs; educator review is still recommended.'
-                    : 'Self-guided reference mode: automated live ISL accuracy scoring is unavailable because no trained ISL model is bundled. Mark signs practiced locally after reviewing the guidance.',
+                matchingLiveMode
+                    ? 'Live $code model loaded (${_controller.islModelVersion ?? code}). Switch to Live -> $code to test signs; educator review is still recommended.'
+                    : 'Self-guided reference mode: automated live $code accuracy scoring is unavailable when no matching live $code model is active/bundled. Mark signs practiced locally after reviewing the guidance.',
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 10),
@@ -1482,7 +1730,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   SecondaryAction(
                     label: 'Reset progress',
                     onPressed:
-                        practicedCount == 0 ? null : _clearPracticeProgress,
+                        _practicedIds.isEmpty ? null : _clearPracticeProgress,
                   ),
                 ],
               ),
@@ -1493,7 +1741,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         TextField(
           controller: _learnSearchController,
           decoration: InputDecoration(
-            labelText: 'Search ISL signs to practice',
+            labelText: 'Search $code signs to practice',
             prefixIcon: const Icon(Icons.search),
             suffixIcon: _learnSearchController.text.isNotEmpty
                 ? IconButton(
@@ -1530,9 +1778,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         if (!_learningLoaded)
           const LoadingState(message: 'Loading local practice progress…')
         else if (entries.isEmpty)
-          const EmptyState(
+          EmptyState(
             icon: Icons.school_outlined,
-            title: 'No matching ISL signs',
+            title: 'No matching $code signs',
             message: 'Try clearing the search query or choosing All categories.',
           )
         else
@@ -1592,6 +1840,11 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   label: 'Speak',
                   icon: Icons.volume_up,
                   onPressed: () => _speakText(entry.label),
+                ),
+                SecondaryAction(
+                  label: 'Add to Composer',
+                  icon: Icons.add,
+                  onPressed: () => _addReferenceEntryToComposer(entry),
                 ),
                 if (showPracticeToggle)
                   practiced

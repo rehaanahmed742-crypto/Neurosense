@@ -348,7 +348,8 @@ void main() {
 
       final payload =
           jsonDecode(fixtureFile.readAsStringSync()) as Map<String, dynamic>;
-      final cases = payload['cases'] as List<dynamic>? ?? const [];
+      final cases = payload['frame_cases'] as List<dynamic>? ?? const [];
+      expect(cases, isNotEmpty);
       for (final rawCase in cases) {
         final c = rawCase as Map<String, dynamic>;
         final rotation = (c['rotation_degrees'] as num?)?.toInt() ?? 0;

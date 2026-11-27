@@ -208,6 +208,7 @@ class SharedContextController extends ChangeNotifier {
           switch (channel) {
             'speech' => 'speech',
             'isl' => 'isl_confirmed',
+            'asl' => 'asl_confirmed',
             _ => 'typed',
           };
       final message = ConversationMessage(

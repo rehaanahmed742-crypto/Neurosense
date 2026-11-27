@@ -395,6 +395,15 @@ def _train_isl_model(
     epochs = int(config.training.get("epochs", 50))
     patience = int(config.training.get("early_stopping_patience", 5))
     batch_size = int(config.training.get("batch_size", 32))
+    optimizer_name = str(config.training.get("optimizer", "adam")).strip().lower()
+
+    if len(train) >= 200 and optimizer_name == "adam":
+        try:
+            from .temporal_pipeline import _train_temporal_mlp_numpy
+
+            return _train_temporal_mlp_numpy(config, train, val, labels, normalization)  # type: ignore[arg-type]
+        except ImportError:
+            pass
 
     model = _build_isl_model(config, len(train[0].features), labels, normalization)
     lookup = {label: index for index, label in enumerate(labels)}

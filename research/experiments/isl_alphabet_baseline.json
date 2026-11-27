@@ -3,7 +3,7 @@
   "dataset": {
     "format": "jsonl",
     "path": "datasets/processed/isl_alphabet_bimanual.jsonl",
-    "source": "Pending explicit approval: Singh et al. 2022 Indian Sign Language (ISL) Alphabet & Digits dataset (Mendeley Data, CC BY 4.0) converted to 93-dim isl-bimanual-static-v1 landmarks. Not downloaded until approved.",
+    "source": "Singh et al. 2022 Indian Sign Language (ISL) Alphabet & Digits dataset (Mendeley Data 10.17632/7tsw22y96w.1, CC BY 4.0) converted to 93-dim isl-bimanual-static-v1 landmarks via MediaPipe HandLandmarker.",
     "schema": "isl-bimanual-static-v1",
     "feature_dim": 93,
     "signer_column": "signer_id",
@@ -17,7 +17,7 @@
     "input_size": 93,
     "hidden_units": [128, 64],
     "activation": "relu",
-    "model_version": "isl-alphabet-bimanual-mlp-v1"
+    "model_version": "isl-bimanual-mlp-v1"
   },
   "evaluation": {
     "confidence_threshold": 0.6,
@@ -32,7 +32,7 @@
     "early_stopping_patience": 8
   },
   "output": {
-    "model_path": "models/manifests/isl-alphabet-bimanual-mlp-v1.json",
-    "report_path": "research/evaluation/isl-alphabet-bimanual-mlp-v1.json"
+    "model_path": "models/manifests/isl-bimanual-mlp-v1.json",
+    "report_path": "research/evaluation/isl-bimanual-mlp-v1.json"
   }
 }

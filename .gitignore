@@ -98,6 +98,7 @@ models/manifests/generated/*
 # docs/setup/MEDIAPIPE_MODEL.md; never committed.
 apps/flutter_app/assets/mediapipe/
 apps/flutter_app/assets/models/object_detector.tflite
+apps/flutter_app/assets/models/midas_v2_1_small.tflite
 datasets/raw/
 datasets/processed/
 datasets/recordings/

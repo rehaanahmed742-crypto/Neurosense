@@ -226,26 +226,26 @@ class IslPipelineTest(unittest.TestCase):
             self.assertFalse((tmp_root / config.output["model_path"]).exists())
             self.assertFalse((tmp_root / config.output["report_path"]).exists())
 
-        for cmd in ("validate", "run"):
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "neurosense_isl.pipeline",
-                    cmd,
-                    "--config",
-                    str(config_path),
-                    "--root",
-                    str(ROOT),
-                ],
-                cwd=str(ROOT),
-                env={"PYTHONPATH": str(ROOT / "engines" / "python")},
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-            self.assertIn("[no_dataset]", proc.stdout)
+            for cmd in ("validate", "run"):
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "neurosense_isl.pipeline",
+                        cmd,
+                        "--config",
+                        str(config_path),
+                        "--root",
+                        str(tmp_root),
+                    ],
+                    cwd=str(ROOT),
+                    env={"PYTHONPATH": str(ROOT / "engines" / "python")},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("[no_dataset]", proc.stdout)
 
     def test_signer_and_video_grouped_split_prevents_leakage(self) -> None:
         samples = [

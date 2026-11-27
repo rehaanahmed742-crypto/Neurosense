@@ -125,6 +125,8 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
 
   void _lookupInIsl(ConversationMessage message) {
     ref.read(pendingIslLookupQueryProvider.notifier).state = message.text;
+    ref.read(pendingSignLanguageProvider.notifier).state =
+        message.channel == 'asl' ? 'asl' : 'isl';
     ref.read(pendingGestureMindSectionProvider.notifier).state = 'reference';
     if (GoRouter.maybeOf(context) != null) {
       context.go(AppRoutes.gestureMind);
@@ -452,8 +454,8 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
             const SizedBox(height: AppTokens.spaceS),
           ],
           Text(
-            'Your text is never silently rewritten. Use "Look up in ISL" on any message '
-            'to open it in GestureMind ISL Reference.',
+            'Your text is never silently rewritten. Use "Look up in ISL" or "Look up in ASL" on any message '
+            'to open it in GestureMind Reference.',
             style: theme.textTheme.bodySmall,
           ),
         ],
@@ -565,7 +567,11 @@ class _MessageBubble extends StatelessWidget {
                   TextButton.icon(
                     onPressed: onLookupIsl,
                     icon: const Icon(Icons.sign_language_outlined, size: 18),
-                    label: const Text('Look up in ISL'),
+                    label: Text(
+                      message.channel == 'asl'
+                          ? 'Look up in ASL'
+                          : 'Look up in ISL',
+                    ),
                   ),
                 ],
               ),

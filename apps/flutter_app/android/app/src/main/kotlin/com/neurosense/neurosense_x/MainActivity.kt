@@ -13,6 +13,8 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
+    private var depthChannel: MethodChannel? = null
+    private var depthHandler: MidasDepthChannel? = null
     private var receiver: BroadcastReceiver? = null
 
     companion object {
@@ -26,6 +28,11 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         channel?.setMethodCallHandler { call, result -> handle(call, result) }
+
+        val midas = MidasDepthChannel(applicationContext)
+        depthHandler = midas
+        depthChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MidasDepthChannel.CHANNEL)
+        depthChannel?.setMethodCallHandler(midas)
 
         receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -96,6 +103,10 @@ class MainActivity : FlutterActivity() {
         }
         receiver = null
         channel = null
+        depthChannel?.setMethodCallHandler(null)
+        depthChannel = null
+        depthHandler?.shutdown()
+        depthHandler = null
         super.onDestroy()
     }
 }

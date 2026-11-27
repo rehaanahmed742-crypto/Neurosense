@@ -396,4 +396,119 @@ void main() {
     expect(find.text('Water'), findsWidgets);
     controller.dispose();
   });
+
+  testWidgets('ASL mode shows honest unavailable state, Quick Phrases, Confirm & Speak, SharedContext handoff, and ASL Reference/Learn',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = null;
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+
+    final spoken = <String>[];
+    AppVoice.speakerOverride = (msg) async => spoken.add(msg);
+    AppVoice.stopOverride = () async {};
+    AppVoice.rateOverride = (_) async {};
+
+    final controller = GestureMindController(
+      islService: IslInferenceService(assetLoader: (_) async => null),
+      aslService: IslInferenceService(
+        assetLoader: (_) async => null,
+        assetPath: IslInferenceService.defaultAslAssetPath,
+      ),
+    );
+    final learningStore = InMemoryIslLearningStore();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          initialPreferencesProvider.overrideWithValue(prefs),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: InkRipple.splashFactory),
+          home: Scaffold(
+            body: GestureMindScreen(
+              controller: controller,
+              learningStore: learningStore,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Switch to ASL mode.
+    await tester.tap(find.text('ASL'));
+    await tester.pumpAndSettle();
+    expect(find.text('ASL Recognition Model Unavailable'), findsOneWidget);
+    expect(find.text('ASL Text & Speech Composer'), findsOneWidget);
+    expect(find.text('ASL model not bundled'), findsOneWidget);
+    expect(find.text('A–Z / 0–9'), findsNothing);
+    expect(find.text('Words (INCLUDE-50)'), findsNothing);
+
+    // Quick Phrases row appends to composer.
+    final quickDoctor = find.widgetWithText(InputChip, 'Doctor');
+    await tester.ensureVisible(quickDoctor);
+    await tester.tap(quickDoctor);
+    await tester.pump();
+    expect(find.text('Doctor'), findsWidgets);
+
+    // Candidate sign supports Confirm & Speak.
+    controller.setPendingCandidateForTest('thank_you');
+    await tester.pump();
+    final confirmSpeak = find.widgetWithText(FilledButton, 'Confirm & Speak');
+    expect(confirmSpeak, findsOneWidget);
+    await tester.ensureVisible(confirmSpeak);
+    await tester.tap(confirmSpeak);
+    await tester.pumpAndSettle();
+    expect(spoken, contains('thank you'));
+    expect(controller.composedText, 'Doctor thank you');
+
+    // Send confirmed ASL text to SharedContext.
+    final sendBtn = find.widgetWithText(FilledButton, 'Send to SharedContext');
+    await tester.ensureVisible(sendBtn);
+    await tester.tap(sendBtn);
+    await tester.pumpAndSettle();
+
+    final savedMessages = await PreferencesConversationStore(prefs).load();
+    expect(savedMessages.length, 1);
+    expect(savedMessages.first.text, 'Doctor thank you');
+    expect(savedMessages.first.channel, 'asl');
+    expect(savedMessages.first.provenance, 'asl_confirmed');
+    expect(savedMessages.first.provenanceLabel, 'Confirmed ASL');
+
+    // Reference tab auto-selected ASL after Live ASL mode and can toggle ISL/ASL.
+    final refTab = find.text('Reference');
+    await tester.ensureVisible(refTab);
+    await tester.tap(refTab);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Full ASL Grammar Translation: Not available'),
+      findsOneWidget,
+    );
+    expect(
+      find.widgetWithText(TextField, 'Look up word, letter, or number in ASL'),
+      findsOneWidget,
+    );
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Look up word, letter, or number in ASL'),
+      'Bathroom',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Dictionary Lookup'), findsOneWidget);
+    final addToComposerBtn = find.widgetWithText(OutlinedButton, 'Add to Composer').first;
+    await tester.ensureVisible(addToComposerBtn);
+    await tester.tap(addToComposerBtn);
+    await tester.pumpAndSettle();
+    expect(controller.composedText, contains('Bathroom'));
+
+    // Learn tab displays ASL Learning Center.
+    final learnTab = find.text('Learn');
+    await tester.ensureVisible(learnTab);
+    await tester.tap(learnTab);
+    await tester.pumpAndSettle();
+    expect(find.text('ASL Learning Center'), findsOneWidget);
+    expect(find.text('0 / 72 practiced'), findsOneWidget);
+
+    controller.dispose();
+  });
 }

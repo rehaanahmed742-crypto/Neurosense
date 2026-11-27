@@ -187,6 +187,97 @@ final modelStatusProvider = FutureProvider<List<ModelInfo>>((ref) async {
     // Omitted if manifest cannot be loaded.
   }
 
+    // 4. SafePath: MiDaS v2.1 Small TFLite relative disparity model.
+  const midasDepthPath = 'assets/models/midas_v2_1_small.tflite';
+  if (await _assetPresent(midasDepthPath, bundledKeys)) {
+    models.add(
+      const ModelInfo(
+        name: 'MiDaS v2.1 Small (TFLite)',
+        version: 'midas-v2-1-small-fp32',
+        inputSize: 256,
+        labels: 1,
+        accuracy: null,
+        macroF1: null,
+        datasetSource: 'isl-org/MiDaS v2.1 official TFLite (MIT)',
+        moduleLabel: 'SafePath',
+        isExperimental: true,
+        assetNote: '256x256 relative inverse disparity only (never metric meters)',
+      ),
+    );
+  }
+
+  // 5. GestureMind (ISL Alphabet & Digits): 93-feature bimanual MLP.
+  try {
+    final manifest = parseManifestString(
+      await _loadTextAsset('assets/models/isl-bimanual-mlp-v1.json'),
+    );
+    final metadata = manifest.metrics;
+    models.add(
+      ModelInfo(
+        name: manifest.name,
+        version: manifest.modelVersion,
+        inputSize: manifest.inputSize,
+        labels: manifest.labels.length,
+        accuracy: (metadata['accuracy'] as num?)?.toDouble(),
+        macroF1: (metadata['macro_f1'] as num?)?.toDouble(),
+        datasetSource: (metadata['source'] as String?) ??
+            'Singh et al. 2022 ISL Alphabet & Digits (CC BY 4.0)',
+        moduleLabel: 'GestureMind (ISL)',
+        assetNote: '93 bimanual landmark features · A–Z & 0–9 static ISL',
+      ),
+    );
+  } catch (_) {
+    // Omitted if manifest is not yet bundled.
+  }
+
+  // 6. GestureMind (ISL Isolated Words): T=30 x 93 temporal sequence MLP.
+  try {
+    final manifest = parseManifestString(
+      await _loadTextAsset('assets/models/isl-temporal-seq-v1.json'),
+    );
+    final metadata = manifest.metrics;
+    models.add(
+      ModelInfo(
+        name: manifest.name,
+        version: manifest.modelVersion,
+        inputSize: manifest.inputSize,
+        labels: manifest.labels.length,
+        accuracy: (metadata['accuracy'] as num?)?.toDouble(),
+        macroF1: (metadata['macro_f1'] as num?)?.toDouble(),
+        datasetSource: (metadata['source'] as String?) ??
+            'INCLUDE-50 Isolated ISL Words (CC BY 4.0)',
+        moduleLabel: 'GestureMind (ISL)',
+        assetNote: '30x93 temporal landmark sequence · 50 isolated ISL words',
+      ),
+    );
+  } catch (_) {
+    // Omitted if manifest is not yet bundled.
+  }
+
+  // 7. GestureMind (ASL Communication Words): T=30 x 93 temporal sequence MLP.
+  try {
+    final manifest = parseManifestString(
+      await _loadTextAsset('assets/models/asl-temporal-seq-v1.json'),
+    );
+    final metadata = manifest.metrics;
+    models.add(
+      ModelInfo(
+        name: manifest.name,
+        version: manifest.modelVersion,
+        inputSize: manifest.inputSize,
+        labels: manifest.labels.length,
+        accuracy: (metadata['accuracy'] as num?)?.toDouble(),
+        macroF1: (metadata['macro_f1'] as num?)?.toDouble(),
+        datasetSource: (metadata['source'] as String?) ??
+            'Microsoft ASL Citizen (MSRLA Non-Commercial Research)',
+        moduleLabel: 'GestureMind (ASL)',
+        assetNote: '30x93 temporal landmark sequence · ASL communication signs',
+      ),
+    );
+  } catch (_) {
+    // Omitted if manifest is not yet bundled.
+  }
+
   return models;
 });
 
@@ -358,8 +449,11 @@ final islModelBundledProvider = FutureProvider<bool>((ref) async {
 /// Cross-module navigation handoff into GestureMind sections ('live' | 'reference' | 'learn').
 final pendingGestureMindSectionProvider = StateProvider<String?>((ref) => null);
 
-/// Cross-module lookup query handed off from SharedContext into GestureMind ISL Reference.
+/// Cross-module lookup query handed off from SharedContext into GestureMind Reference.
 final pendingIslLookupQueryProvider = StateProvider<String?>((ref) => null);
+
+/// Cross-module sign language target ('isl' | 'asl') for Reference handoffs.
+final pendingSignLanguageProvider = StateProvider<String?>((ref) => null);
 
 /// Bounded in-memory log of local typed events across modules (never uploaded).
 class AppEventLogNotifier extends Notifier<List<AppEvent>> {
@@ -428,12 +522,13 @@ Future<void> saveConfirmedObservation(
       );
 }
 
-/// Appends user-confirmed ISL text into SharedContext local storage and logs an AppEvent.
+/// Appends user-confirmed ISL or ASL text into SharedContext local storage and logs an AppEvent.
 Future<void> handoffIslTextToSharedContext(
   WidgetRef ref, {
   required String text,
   String sender = 'non_speaking_user',
   String? modelVersion,
+  bool isAsl = false,
 }) async {
   final trimmed = text.trim();
   if (trimmed.isEmpty) return;
@@ -441,12 +536,15 @@ Future<void> handoffIslTextToSharedContext(
   final store = PreferencesConversationStore(prefs);
   final existing = await store.load();
   final now = DateTime.now();
+  final channel = isAsl ? 'asl' : 'isl';
+  final provenance = isAsl ? 'asl_confirmed' : 'isl_confirmed';
+  final languageLabel = isAsl ? 'ASL' : 'ISL';
   final msg = ConversationMessage(
     id: now.microsecondsSinceEpoch.toString(),
     text: trimmed,
     sender: sender,
-    channel: 'isl',
-    provenance: 'isl_confirmed',
+    channel: channel,
+    provenance: provenance,
     createdAt: now,
   );
   await store.save([...existing, msg]);
@@ -454,13 +552,13 @@ Future<void> handoffIslTextToSharedContext(
   ref.read(appEventLogProvider.notifier).record(
         AppEvent(
           id: msg.id,
-          sourceModule: 'isl',
+          sourceModule: channel,
           timestamp: now,
-          eventType: 'isl_handoff',
+          eventType: isAsl ? 'asl_handoff' : 'isl_handoff',
           modelVersion: modelVersion,
           label: trimmed,
           userConfirmed: true,
-          summary: 'Confirmed ISL text sent to SharedContext',
+          summary: 'Confirmed $languageLabel text sent to SharedContext',
         ),
       );
 }

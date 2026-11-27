@@ -1,4 +1,13 @@
-/// Categories in the offline Indian Sign Language (ISL) reference catalog.
+/// Supported sign language reference catalogs.
+enum SignLanguageCatalog {
+  isl('ISL'),
+  asl('ASL');
+
+  const SignLanguageCatalog(this.label);
+  final String label;
+}
+
+/// Categories in an offline sign language reference catalog.
 enum IslCategory {
   alphabet('Alphabet A–Z'),
   numbers('Numbers 0–9'),
@@ -636,18 +645,63 @@ abstract final class IslReferenceCatalog {
     ),
   ];
 
-  static List<IslSignEntry> byCategory(IslCategory category) => allEntries
-      .where((entry) => entry.category == category)
-      .toList(growable: false);
+  static List<IslSignEntry> byCategory(IslCategory category) =>
+      SignCatalogHelper.byCategory(allEntries, category);
 
   static List<IslSignEntry> get alphabet => byCategory(IslCategory.alphabet);
   static List<IslSignEntry> get numbers => byCategory(IslCategory.numbers);
   static List<IslSignEntry> get vocabulary => byCategory(IslCategory.vocabulary);
 
   /// Searches entries by label, keywords, or guidance text.
-  static List<IslSignEntry> search(String query, {IslCategory? category}) {
+  static List<IslSignEntry> search(String query, {IslCategory? category}) =>
+      SignCatalogHelper.search(allEntries, query, category: category);
+
+  /// Returns an exact label or keyword match, or `null`.
+  static IslSignEntry? findExact(String query) =>
+      SignCatalogHelper.findExact(allEntries, query);
+
+  /// Generates A–Z / 0–9 fingerspelling tiles for alphanumeric characters in [text].
+  static List<FingerspellingTile> fingerspell(String text) =>
+      SignCatalogHelper.fingerspell(allEntries, text);
+
+  /// Resolves a word, letter, number, or phrase via Dictionary Lookup first,
+  /// optionally falling back to A–Z / 0–9 Fingerspelling when missing from the
+  /// dictionary. Never performs full ISL grammar translation.
+  static LookupOutcome lookup(
+    String rawQuery, {
+    bool allowFingerspellingFallback = true,
+  }) =>
+      SignCatalogHelper.lookup(
+        allEntries,
+        rawQuery,
+        disclaimer: grammarDisclaimer,
+        allowFingerspellingFallback: allowFingerspellingFallback,
+      );
+}
+
+/// Shared search, exact-match, fingerspelling, and lookup helpers reused by
+/// both [IslReferenceCatalog] and [AslReferenceCatalog].
+abstract final class SignCatalogHelper {
+  static const String dictionaryModeLabel = 'Dictionary Lookup';
+  static const String fingerspellingModeLabel = 'Fingerspelling';
+
+  /// Filters [entries] to those matching [category].
+  static List<IslSignEntry> byCategory(
+    List<IslSignEntry> entries,
+    IslCategory category,
+  ) =>
+      entries
+          .where((entry) => entry.category == category)
+          .toList(growable: false);
+
+  /// Searches [entries] by label, keywords, or guidance text.
+  static List<IslSignEntry> search(
+    List<IslSignEntry> entries,
+    String query, {
+    IslCategory? category,
+  }) {
     final normalized = query.trim().toLowerCase();
-    final pool = category == null ? allEntries : byCategory(category);
+    final pool = category == null ? entries : byCategory(entries, category);
     if (normalized.isEmpty) return pool;
 
     final exact = <IslSignEntry>[];
@@ -672,11 +726,11 @@ abstract final class IslReferenceCatalog {
     return [...exact, ...prefix, ...partial];
   }
 
-  /// Returns an exact label or keyword match, or `null`.
-  static IslSignEntry? findExact(String query) {
+  /// Returns an exact label or keyword match in [entries], or `null`.
+  static IslSignEntry? findExact(List<IslSignEntry> entries, String query) {
     final normalized = query.trim().toLowerCase();
     if (normalized.isEmpty) return null;
-    for (final entry in allEntries) {
+    for (final entry in entries) {
       if (entry.label.toLowerCase() == normalized ||
           entry.keywords.contains(normalized)) {
         return entry;
@@ -686,34 +740,40 @@ abstract final class IslReferenceCatalog {
   }
 
   /// Generates A–Z / 0–9 fingerspelling tiles for alphanumeric characters in [text].
-  static List<FingerspellingTile> fingerspell(String text) {
+  static List<FingerspellingTile> fingerspell(
+    List<IslSignEntry> entries,
+    String text,
+  ) {
     final tiles = <FingerspellingTile>[];
     for (final rune in text.toUpperCase().runes) {
       final ch = String.fromCharCode(rune);
       final isLetter = rune >= 65 && rune <= 90;
       final isDigit = rune >= 48 && rune <= 57;
       if (!isLetter && !isDigit) continue;
-      tiles.add(FingerspellingTile(character: ch, entry: findExact(ch)));
+      tiles.add(
+        FingerspellingTile(character: ch, entry: findExact(entries, ch)),
+      );
     }
     return List<FingerspellingTile>.unmodifiable(tiles);
   }
 
-  /// Resolves a word, letter, number, or phrase via Dictionary Lookup first,
-  /// optionally falling back to A–Z / 0–9 Fingerspelling when missing from the
-  /// dictionary. Never performs full ISL grammar translation.
+  /// Resolves [rawQuery] via Dictionary Lookup first, optionally falling back
+  /// to A–Z / 0–9 Fingerspelling when absent from the catalog.
   static LookupOutcome lookup(
+    List<IslSignEntry> entries,
     String rawQuery, {
+    required String disclaimer,
     bool allowFingerspellingFallback = true,
   }) {
     final query = rawQuery.trim();
     if (query.isEmpty) {
-      return const LookupOutcome(
+      return LookupOutcome(
         query: '',
         kind: LookupKind.missing,
-        matches: [],
-        fingerspelling: [],
+        matches: const [],
+        fingerspelling: const [],
         modeLabel: dictionaryModeLabel,
-        disclaimer: grammarDisclaimer,
+        disclaimer: disclaimer,
       );
     }
 
@@ -721,7 +781,7 @@ abstract final class IslReferenceCatalog {
     final exactMatches = <IslSignEntry>[];
     final partialMatches = <IslSignEntry>[];
 
-    for (final entry in allEntries) {
+    for (final entry in entries) {
       final lowerLabel = entry.label.toLowerCase();
       if (lowerLabel == normalized || entry.keywords.contains(normalized)) {
         exactMatches.add(entry);
@@ -739,12 +799,12 @@ abstract final class IslReferenceCatalog {
         matches: List<IslSignEntry>.unmodifiable(matches),
         fingerspelling: const [],
         modeLabel: dictionaryModeLabel,
-        disclaimer: grammarDisclaimer,
+        disclaimer: disclaimer,
       );
     }
 
     if (allowFingerspellingFallback) {
-      final tiles = fingerspell(query);
+      final tiles = fingerspell(entries, query);
       if (tiles.isNotEmpty) {
         return LookupOutcome(
           query: query,
@@ -752,7 +812,7 @@ abstract final class IslReferenceCatalog {
           matches: const [],
           fingerspelling: tiles,
           modeLabel: fingerspellingModeLabel,
-          disclaimer: grammarDisclaimer,
+          disclaimer: disclaimer,
         );
       }
     }
@@ -763,7 +823,7 @@ abstract final class IslReferenceCatalog {
       matches: const [],
       fingerspelling: const [],
       modeLabel: dictionaryModeLabel,
-      disclaimer: grammarDisclaimer,
+      disclaimer: disclaimer,
     );
   }
 }

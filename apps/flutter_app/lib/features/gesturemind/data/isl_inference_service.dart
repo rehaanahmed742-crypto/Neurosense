@@ -30,6 +30,10 @@ class IslInferenceService {
 
   static const String defaultModelAssetPath =
       'assets/models/isl-bimanual-mlp-v1.json';
+  static const String defaultTemporalAssetPath =
+      'assets/models/isl-temporal-seq-v1.json';
+  static const String defaultAslAssetPath =
+      'assets/models/asl-temporal-seq-v1.json';
   static const Set<String> defaultNegativeLabels = {
     'no_gesture',
     'no_sign',

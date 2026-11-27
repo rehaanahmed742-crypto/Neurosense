@@ -21,7 +21,9 @@ import 'preview_transform.dart';
 
 enum GestureMindStatus { idle, starting, running, stopping, error, unsupported }
 
-enum GestureRecognitionMode { genericGestures, isl }
+enum GestureRecognitionMode { genericGestures, isl, asl }
+
+enum IslTaskMode { alphabetDigits, isolatedWords }
 
 /// Narrow camera session boundary so [GestureMindController] can be unit-tested
 /// without platform camera channels.
@@ -130,10 +132,13 @@ class GestureMindController extends ChangeNotifier {
     DateTime Function()? clock,
     this.confidenceThreshold = 0.6,
     IslInferenceService? islService,
+    IslInferenceService? islTemporalService,
+    IslInferenceService? aslService,
     TemporalLandmarkBuffer? temporalBuffer,
     TemporalSignStabilizer? signStabilizer,
     BimanualFeatureExtractor? bimanualExtractor,
     GestureRecognitionMode initialMode = GestureRecognitionMode.genericGestures,
+    IslTaskMode initialIslTaskMode = IslTaskMode.alphabetDigits,
   })  : _engine = engine,
         _engineLoader = engineLoader,
         _enumerateCameras = cameraEnumerator ?? availableCameras,
@@ -142,11 +147,16 @@ class GestureMindController extends ChangeNotifier {
         _landmarkerFactory = landmarkerFactory ?? _defaultLandmarkerFactory,
         _now = clock ?? DateTime.now,
         _islService = islService ?? IslInferenceService(),
+        _islTemporalService = islTemporalService ??
+            IslInferenceService(assetPath: IslInferenceService.defaultTemporalAssetPath),
+        _aslService = aslService ??
+            IslInferenceService(assetPath: IslInferenceService.defaultAslAssetPath),
         _temporalBuffer = temporalBuffer ?? TemporalLandmarkBuffer(),
         _signStabilizer = signStabilizer ?? TemporalSignStabilizer(),
         _bimanualExtractor =
             bimanualExtractor ?? const BimanualFeatureExtractor(),
-        _mode = initialMode {
+        _mode = initialMode,
+        _islTaskMode = initialIslTaskMode {
     _lifecycleListener = AppLifecycleListener(onStateChange: _onLifecycle);
   }
 
@@ -165,12 +175,25 @@ class GestureMindController extends ChangeNotifier {
   final Future<HandLandmarkerSession> Function() _landmarkerFactory;
   final DateTime Function() _now;
   final IslInferenceService _islService;
+  final IslInferenceService _islTemporalService;
+  final IslInferenceService _aslService;
   final TemporalLandmarkBuffer _temporalBuffer;
   final TemporalSignStabilizer _signStabilizer;
   final BimanualFeatureExtractor _bimanualExtractor;
 
   GestureRecognitionMode _mode;
   GestureRecognitionMode get mode => _mode;
+  IslTaskMode _islTaskMode;
+  IslTaskMode get islTaskMode => _islTaskMode;
+  bool get _isSignLanguageMode =>
+      _mode == GestureRecognitionMode.isl ||
+      _mode == GestureRecognitionMode.asl;
+  IslInferenceService get _activeSignService {
+    if (_mode == GestureRecognitionMode.asl) return _aslService;
+    return _islTaskMode == IslTaskMode.alphabetDigits
+        ? _islService
+        : _islTemporalService;
+  }
 
   double confidenceThreshold;
   GestureMindStatus status = GestureMindStatus.idle;
@@ -237,10 +260,11 @@ class GestureMindController extends ChangeNotifier {
   CameraController? get camera => _camera?.controller;
   bool get isRunning => status == GestureMindStatus.running;
 
-  bool get islModelAvailable => _islService.isAvailable;
-  IslModelAvailability get islModelAvailability => _islService.availability;
-  String? get islModelError => _islService.errorMessage;
-  String? get islModelVersion => _islService.modelVersion;
+  bool get activeSignModelAvailable => _activeSignService.isAvailable;
+  bool get islModelAvailable => _activeSignService.isAvailable;
+  IslModelAvailability get islModelAvailability => _activeSignService.availability;
+  String? get islModelError => _activeSignService.errorMessage;
+  String? get islModelVersion => _activeSignService.modelVersion;
   int get temporalBufferedFrames => _temporalBuffer.length;
   bool get temporalWindowValid => _temporalBuffer.hasValidWindow;
 
@@ -306,8 +330,13 @@ class GestureMindController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  /// Switches between [GestureRecognitionMode.genericGestures] and
-  /// [GestureRecognitionMode.isl] without leaking camera resources.
+  /// Formats a raw sign label (e.g. `thank_you`) cleanly for display/speech.
+  static String formatSignLabel(String rawLabel) =>
+      rawLabel.trim().replaceAll('_', ' ');
+
+  /// Switches between [GestureRecognitionMode.genericGestures],
+  /// [GestureRecognitionMode.isl], and [GestureRecognitionMode.asl] without
+  /// leaking camera resources.
   Future<void> setMode(GestureRecognitionMode nextMode) async {
     if (_disposed || _mode == nextMode) return;
     _mode = nextMode;
@@ -327,16 +356,36 @@ class GestureMindController extends ChangeNotifier {
     pendingCandidate = null;
     _safeNotifyListeners();
 
-    if (nextMode == GestureRecognitionMode.isl) {
+    if (_isSignLanguageMode) {
+      await _ensureIslLoaded(modeGen);
+    }
+  }
+
+  Future<void> setIslTaskMode(IslTaskMode nextTaskMode) async {
+    if (_disposed || _islTaskMode == nextTaskMode) return;
+    _islTaskMode = nextTaskMode;
+    final modeGen = ++_generation;
+    _inferenceGeneration++;
+    _temporalBuffer.reset();
+    _signStabilizer.reset();
+    _lastIslTimestamp = -1;
+    _lastFeatures = null;
+    prediction = null;
+    islStabilizedLabel = null;
+    pendingCandidate = null;
+    _safeNotifyListeners();
+
+    if (_mode == GestureRecognitionMode.isl) {
       await _ensureIslLoaded(modeGen);
     }
   }
 
   Future<void> _ensureIslLoaded(int expectedGeneration) async {
-    if (_disposed || _loadingIsl || _islService.isAvailable) return;
+    final service = _activeSignService;
+    if (_disposed || _loadingIsl || service.isAvailable) return;
     _loadingIsl = true;
     try {
-      await _islService.load();
+      await service.load();
     } finally {
       _loadingIsl = false;
     }
@@ -344,15 +393,29 @@ class GestureMindController extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
-  /// Appends [pendingCandidate] to composed text and clears [pendingCandidate].
-  void confirmCandidateSign() {
-    if (_disposed) return;
+  String? _consumePendingCandidate() {
+    if (_disposed) return null;
     final candidate = pendingCandidate?.trim();
-    if (candidate == null || candidate.isEmpty) return;
+    if (candidate == null || candidate.isEmpty) return null;
+    final formatted = formatSignLabel(candidate);
     _pushCompositionSnapshot();
-    _composedTokens.add(candidate);
+    _composedTokens.add(formatted);
     pendingCandidate = null;
     _safeNotifyListeners();
+    return formatted;
+  }
+
+  /// Appends [pendingCandidate] to composed text and clears [pendingCandidate].
+  void confirmCandidateSign() {
+    _consumePendingCandidate();
+  }
+
+  /// Confirms [pendingCandidate] into composed text and immediately speaks it
+  /// aloud via [AppVoice.speakNow]. Unstable predictions are never auto-spoken.
+  Future<void> confirmAndSpeakCandidateSign({double rate = 1.0}) async {
+    final confirmed = _consumePendingCandidate();
+    if (confirmed == null) return;
+    await AppVoice.speakNow(confirmed, rate: rate);
   }
 
   /// Dismisses [pendingCandidate] without appending it.
@@ -530,8 +593,8 @@ class GestureMindController extends ChangeNotifier {
 
       // Preload the active mode's model in parallel with camera initialization
       // and HandLandmarker creation so first-hand inference has no extra latency.
-      final modelFuture = _mode == GestureRecognitionMode.isl
-          ? _islService.load().then((_) {})
+      final modelFuture = _isSignLanguageMode
+          ? _activeSignService.load().then((_) {})
           : (_engineCache ??= _loadEngine()).then((engine) {
               _loadedEngine = engine;
             });
@@ -656,7 +719,7 @@ class GestureMindController extends ChangeNotifier {
       frameMirrored = meta.mirrored;
     }
 
-    if (_mode == GestureRecognitionMode.isl) {
+    if (_isSignLanguageMode) {
       _onIslResult(result, ts: ts, rotation: rotation);
       return;
     }
@@ -789,11 +852,12 @@ class GestureMindController extends ChangeNotifier {
     _lastFeatures = features;
     _inferenceGeneration++;
 
-    if (!_islService.isAvailable) {
-      if (_islService.availability == IslModelAvailability.unknown) {
+    final activeSign = _activeSignService;
+    if (!activeSign.isAvailable) {
+      if (activeSign.availability == IslModelAvailability.unknown) {
         unawaited(_ensureIslLoaded(_generation));
       }
-      // Never substitute HaGRIDv2 generic gesture outputs for ISL.
+      // Never substitute HaGRIDv2 generic gesture outputs for ISL or ASL.
       prediction = null;
       islStabilizedLabel = null;
       _notifyThrottled();
@@ -808,7 +872,7 @@ class GestureMindController extends ChangeNotifier {
       return;
     }
 
-    final rawPrediction = _islService.classify(
+    final rawPrediction = activeSign.classify(
       frameFeatures: features,
       sequence: _temporalBuffer.sequence(),
       threshold: confidenceThreshold,
@@ -820,7 +884,7 @@ class GestureMindController extends ChangeNotifier {
       pendingCandidate = stabilized.confirmedLabel;
       AppFeedback.light();
     }
-    // Never auto-speak unstable ISL predictions; user speaks composed text on demand.
+    // Never auto-speak unstable sign predictions; user speaks or confirms on demand.
     _notifyThrottled();
   }
 
@@ -951,9 +1015,10 @@ class GestureMindController extends ChangeNotifier {
     final index = _thresholds.indexOf(confidenceThreshold);
     confidenceThreshold = _thresholds[(index + 1) % _thresholds.length];
     final features = _lastFeatures;
-    if (_mode == GestureRecognitionMode.isl) {
-      if (features != null && _islService.isAvailable && handCount > 0) {
-        prediction = _islService.classify(
+    if (_isSignLanguageMode) {
+      final activeSign = _activeSignService;
+      if (features != null && activeSign.isAvailable && handCount > 0) {
+        prediction = activeSign.classify(
           frameFeatures: features,
           sequence: _temporalBuffer.sequence(),
           threshold: confidenceThreshold,

@@ -137,8 +137,8 @@ void main() {
     expect(find.text('SafePath Monocular Depth'), findsOneWidget);
     expect(find.text('Trained & Bundled'), findsNWidgets(2));
     expect(find.text('Bundled / Experimental'), findsNWidgets(6));
-    expect(find.text('Trained & Experimental'), findsNWidgets(2));
-    expect(find.text('Pipeline Ready / Unavailable'), findsOneWidget);
+    expect(find.text('Trained & Experimental'), findsNWidgets(3));
+    expect(find.text('Pipeline Ready / Unavailable'), findsNothing);
     expect(find.textContaining('midas-v2-1-small-fp32'), findsWidgets);
     expect(find.textContaining('Device-unverified'), findsWidgets);
     expect(find.textContaining('7.8 MB'), findsWidgets);

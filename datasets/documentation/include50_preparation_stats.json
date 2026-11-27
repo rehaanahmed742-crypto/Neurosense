@@ -12,19 +12,19 @@
   },
   "stream_zenodo": true,
   "resume": true,
-  "resumed_existing": 0,
+  "resumed_existing": 3,
   "resumed_by_split": {
-    "train": 0,
-    "val": 0,
-    "test": 0
-  },
-  "written": 3,
-  "written_by_split": {
     "train": 3,
     "val": 0,
     "test": 0
   },
-  "total_written": 3,
+  "written": 866,
+  "written_by_split": {
+    "train": 620,
+    "val": 68,
+    "test": 178
+  },
+  "total_written": 869,
   "required_zenodo_zips": [
     "Adjectives_1of8.zip",
     "Adjectives_2of8.zip",
@@ -72,10 +72,66 @@
     "Society_3of3.zip"
   ],
   "processed_zips": [
-    "Adjectives_1of8.zip"
+    "Adjectives_1of8.zip",
+    "Adjectives_2of8.zip",
+    "Adjectives_3of8.zip",
+    "Adjectives_4of8.zip",
+    "Adjectives_5of8.zip",
+    "Adjectives_6of8.zip",
+    "Adjectives_7of8.zip",
+    "Adjectives_8of8.zip",
+    "Animals_1of2.zip",
+    "Animals_2of2.zip",
+    "Clothes_1of2.zip",
+    "Clothes_2of2.zip",
+    "Colours_1of2.zip",
+    "Colours_2of2.zip",
+    "Days_and_Time_1of3.zip",
+    "Days_and_Time_2of3.zip",
+    "Days_and_Time_3of3.zip",
+    "Electronics_1of2.zip",
+    "Electronics_2of2.zip",
+    "Greetings_1of2.zip",
+    "Greetings_2of2.zip",
+    "Home_1of4.zip",
+    "Home_2of4.zip",
+    "Home_3of4.zip",
+    "Home_4of4.zip",
+    "Jobs_1of2.zip",
+    "Jobs_2of2.zip",
+    "Means_of_Transportation_1of2.zip",
+    "Means_of_Transportation_2of2.zip",
+    "People_1of5.zip",
+    "People_2of5.zip",
+    "People_3of5.zip",
+    "People_4of5.zip",
+    "People_5of5.zip",
+    "Places_1of4.zip",
+    "Places_2of4.zip",
+    "Places_3of4.zip",
+    "Places_4of4.zip",
+    "Pronouns_1of2.zip",
+    "Pronouns_2of2.zip",
+    "Seasons_1of1.zip",
+    "Society_1of3.zip",
+    "Society_2of3.zip",
+    "Society_3of3.zip"
   ],
   "missing_zips": [],
-  "unmatched_entries": 955,
-  "failed_videos": [],
+  "unmatched_entries": 86,
+  "failed_videos": [
+    {
+      "video_id": "Animals/4. Bird/MVI_3070.MOV",
+      "error": "range fetch failed: IncompleteRead(7296776 bytes read, 10681948 more expected)"
+    },
+    {
+      "video_id": "Home/34. Pen/MVI_4390.MOV",
+      "error": "range fetch failed: IncompleteRead(12146336 bytes read, 32035 more expected)"
+    },
+    {
+      "video_id": "Pronouns/40. I/MVI_0065.MOV",
+      "error": "range fetch failed: IncompleteRead(14827988 bytes read, 659828 more expected)"
+    }
+  ],
   "output_path": "/run/media/irfan/0ADF-7DAE/neurosense-x/datasets/processed/isl_include50_temporal.jsonl"
 }

@@ -354,4 +354,43 @@ void main() {
 
     controller.dispose();
   });
+
+  test('IslInferenceService loads real bundled isl-temporal-seq-v1 and asl-temporal-seq-v1 assets cleanly', () async {
+    final sequence = TemporalSequenceResult(
+      frames: List.generate(
+        TemporalLandmarkBuffer.defaultMaxFrames,
+        (_) => List<double>.filled(BimanualFeatureExtractor.featureDim, 0.0),
+      ),
+      mask: List<double>.filled(TemporalLandmarkBuffer.defaultMaxFrames, 1.0),
+    );
+    final frameZeros = List<double>.filled(BimanualFeatureExtractor.featureDim, 0.0);
+
+    final islTemporal = IslInferenceService(
+      assetPath: IslInferenceService.defaultTemporalAssetPath,
+    );
+    expect(await islTemporal.load(), IslModelAvailability.available);
+    expect(islTemporal.modelVersion, 'isl-temporal-seq-v1');
+    expect(islTemporal.labels.length, 50);
+    final islPred = islTemporal.classify(
+      frameFeatures: frameZeros,
+      sequence: sequence,
+      threshold: 0.001,
+    );
+    expect(islPred, isNotNull);
+    expect(islPred!.unknown, isFalse);
+
+    final aslTemporal = IslInferenceService(
+      assetPath: IslInferenceService.defaultAslAssetPath,
+    );
+    expect(await aslTemporal.load(), IslModelAvailability.available);
+    expect(aslTemporal.modelVersion, 'asl-temporal-seq-v1');
+    expect(aslTemporal.labels.length, 36);
+    final aslPred = aslTemporal.classify(
+      frameFeatures: frameZeros,
+      sequence: sequence,
+      threshold: 0.001,
+    );
+    expect(aslPred, isNotNull);
+    expect(aslPred!.unknown, isFalse);
+  });
 }

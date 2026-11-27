@@ -379555,7 +379555,7 @@
       },
       "config_source": "research/experiments/asl_citizen_temporal.json"
     },
-    "trained_at": "2026-11-27T16:01:54.436633+00:00",
+    "trained_at": "2026-11-27T17:24:15.760850+00:00",
     "metrics_source": "held-out official test split",
     "metrics": {
       "accuracy": 0.16631578947368422,

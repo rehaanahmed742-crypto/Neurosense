@@ -349,13 +349,15 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
     name: 'ISL Isolated Words',
     modelId: 'isl-temporal-seq-v1',
     module: 'GestureMind (ISL)',
-    deploymentStatus: 'Pipeline Ready / Unavailable',
-    tone: StatusTone.neutral,
-    deviceVerification: 'Not bundled',
-    assetSummary: 'T=30 temporal sequence pipeline ready; no trained weights bundled',
-    dataset: 'Gated on INCLUDE-50 approval',
-    license: 'Pending INCLUDE-50 dataset approval',
-    limitations: 'Unavailable for live inference until INCLUDE-50 approval and sequence training complete.',
+    deploymentStatus: 'Trained & Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
+    assetSummary:
+        'isl-temporal-seq-v1.json (11.5 MiB · 30x93 temporal landmarks, 50 classes · 22.47% acc / 0.1805 macro-F1)',
+    dataset: 'AI4Bharat INCLUDE-50 (869 extracted clips across 50 words, official split)',
+    license: 'CC BY 4.0',
+    limitations:
+        'Experimental low-sample 30x93 temporal MLP baseline (22.47% test acc / 0.1805 macro-F1 across 50 classes; 2.00% random chance); device-unverified.',
   ),
   ModelRegistryEntry(
     name: 'ASL Communication Words',

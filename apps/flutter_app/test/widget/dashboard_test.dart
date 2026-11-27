@@ -142,6 +142,7 @@ void main() {
       expect(find.text('biosense-esc50-animal-mlp'), findsOneWidget);
       expect(find.text('MiDaS v2.1 Small (TFLite)'), findsOneWidget);
       expect(find.text('isl-alphabet-bimanual-mlp-baseline'), findsOneWidget);
+      expect(find.text('isl-include50-temporal-seq'), findsOneWidget);
       expect(find.text('asl-citizen-daily-temporal-v1'), findsOneWidget);
       expect(find.text('YAMNet AudioSet Classifier'), findsOneWidget);
       expect(find.text('MediaPipe Pose Landmarker Lite'), findsOneWidget);
@@ -149,7 +150,7 @@ void main() {
       // Live permissions reflected accurately.
       expect(find.text('Granted'), findsOneWidget);
       expect(find.text('Denied'), findsOneWidget);
-      expect(find.text('8 models local'), findsOneWidget);
+      expect(find.text('9 models local'), findsOneWidget);
 
       // All 7 modules shown.
       for (final name in [

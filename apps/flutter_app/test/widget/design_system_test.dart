@@ -27,6 +27,20 @@ void main() {
     expect(AppTheme.buildTheme(dark: false, highContrast: true).useMaterial3, isTrue);
   });
 
+  testWidgets('card theme uses the dark surface token', (tester) async {
+    Color? cardColour;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.buildTheme(dark: true),
+      home: Builder(
+        builder: (context) {
+          cardColour = CardTheme.of(context).color;
+          return const SizedBox.shrink();
+        },
+      ),
+    ));
+    expect(cardColour, AppTokens.dark.surface);
+  });
+
   testWidgets('buttons and icon actions expose labels and 48px targets', (tester) async {
     await tester.pumpWidget(_harness(Column(
       children: [

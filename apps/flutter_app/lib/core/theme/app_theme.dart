@@ -146,6 +146,15 @@ abstract final class AppTheme {
           borderSide: BorderSide(color: tokens.accent, width: 2),
         ),
       ),
+      expansionTileTheme: ExpansionTileThemeData(
+        backgroundColor: tokens.surface,
+        collapsedBackgroundColor: tokens.surface,
+        textColor: tokens.ink,
+        collapsedTextColor: tokens.ink,
+        iconColor: tokens.accent,
+        collapsedIconColor: tokens.muted,
+        tilePadding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceL),
+      ),
       dialogTheme: DialogThemeData(
         backgroundColor: tokens.surface,
         surfaceTintColor: tokens.surface,

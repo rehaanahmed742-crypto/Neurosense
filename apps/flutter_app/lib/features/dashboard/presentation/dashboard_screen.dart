@@ -10,6 +10,7 @@ import '../../../../shared/widgets/app_button.dart';
 import '../../../../shared/widgets/app_card.dart';
 import '../../../../shared/widgets/app_sheet.dart';
 import '../../../../shared/widgets/app_shell.dart';
+import '../../../../shared/widgets/orb_hero.dart';
 import '../../../../shared/widgets/confidence_meter.dart';
 import '../../../../shared/widgets/status_pill.dart';
 
@@ -36,7 +37,14 @@ class DashboardScreen extends ConsumerWidget {
             children: [
               _header(theme, context),
               const SizedBox(height: AppTokens.spaceXL),
-              _assistanceHero(theme, context),
+              OrbHero(
+                child: PrimaryAction(
+                  label: 'Start Assistance',
+                  icon: Icons.bolt,
+                  expand: true,
+                  onPressed: () => _showAssistanceSheet(context),
+                ),
+              ),
               const SizedBox(height: AppTokens.spaceXL),
               _modelStatus(theme, models),
               const SizedBox(height: AppTokens.spaceXL),
@@ -106,52 +114,6 @@ class DashboardScreen extends ConsumerWidget {
           onPressed: () => context.go(AppRoutes.settings),
         ),
       ],
-    );
-  }
-
-  Widget _assistanceHero(ThemeData theme, BuildContext context) {
-    return Semantics(
-      container: true,
-      label: 'Start assistance',
-      child: Container(
-        padding: const EdgeInsets.all(AppTokens.spaceXL),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppTokens.radiusHero),
-          gradient: LinearGradient(
-            colors: [
-              theme.colorScheme.surface,
-              theme.colorScheme.surface.withValues(alpha: 0.65),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.auto_awesome, color: theme.colorScheme.primary),
-                const SizedBox(width: AppTokens.spaceS),
-                Text('Assistance', style: theme.textTheme.titleLarge),
-                const SizedBox(width: AppTokens.spaceS),
-                const StatusPill(label: 'Offline ready', tone: StatusTone.success),
-              ],
-            ),
-            const SizedBox(height: AppTokens.spaceL),
-            Text(
-              'Choose how you want to communicate or understand your surroundings right now.',
-              style: theme.textTheme.bodyLarge,
-            ),
-            const SizedBox(height: AppTokens.spaceL),
-            PrimaryAction(
-              label: 'Start Assistance',
-              icon: Icons.bolt,
-              onPressed: () => _showAssistanceSheet(context),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -267,30 +229,57 @@ class DashboardScreen extends ConsumerWidget {
           crossAxisCount: columns,
           mainAxisSpacing: AppTokens.spaceL,
           crossAxisSpacing: AppTokens.spaceL,
-          childAspectRatio: 2.4,
+          childAspectRatio: 1.7,
           children: [
             for (var i = 0; i < paths.length; i++)
               AppCard(
                 onTap: () => context.go(paths[i]),
                 semanticLabel: AppNavigation.destinations[
                     AppNavigation.selectedIndex(paths[i])].label,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                child: Stack(
                   children: [
-                    Icon(
-                      AppNavigation.destinations[AppNavigation.selectedIndex(paths[i])].icon,
-                      color: theme.colorScheme.primary,
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          AppNavigation.destinations[AppNavigation.selectedIndex(paths[i])].label,
-                          style: theme.textTheme.titleMedium,
+                    Positioned(
+                      right: -20,
+                      top: -20,
+                      child: Container(
+                        width: 90,
+                        height: 90,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: theme.colorScheme.primary.withValues(alpha: 0.08),
                         ),
-                        Text(subtitles[i], style: theme.textTheme.bodySmall),
-                      ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(AppTokens.spaceL),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Icon(
+                            AppNavigation.destinations[AppNavigation.selectedIndex(paths[i])].icon,
+                            color: theme.colorScheme.primary,
+                            size: 26,
+                          ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      AppNavigation.destinations[AppNavigation.selectedIndex(paths[i])].label,
+                                      style: theme.textTheme.titleMedium,
+                                    ),
+                                    Text(subtitles[i], style: theme.textTheme.bodySmall),
+                                  ],
+                                ),
+                              ),
+                              const Icon(Icons.arrow_forward_rounded, size: 18),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),

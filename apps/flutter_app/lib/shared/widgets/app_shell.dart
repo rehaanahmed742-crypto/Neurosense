@@ -36,9 +36,13 @@ abstract final class AppNavigation {
   }
 
   /// Secondary routes select "More" in the bottom bar, never Dashboard.
+  /// The centre mic position represents SharedContext.
   static int bottomIndex(String path) {
-    final primary = primaryMobilePaths.indexOf(path);
-    return primary >= 0 ? primary : primaryMobilePaths.length;
+    if (path == AppRoutes.dashboard) return 0;
+    if (path == AppRoutes.gestureMind) return 1;
+    if (path == AppRoutes.sharedContext) return 2;
+    if (path == AppRoutes.mindPicture) return 3;
+    return 4;
   }
 }
 
@@ -151,25 +155,70 @@ class AppShell extends StatelessWidget {
             path: '__more__',
           ),
         ];
-        return Scaffold(
-          body: child,
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: AppNavigation.bottomIndex(currentPath),
-            onDestinationSelected: (index) {
-              if (index == destinations.length - 1) {
-                _openMore(context);
-                return;
-              }
-              navigate(context, AppNavigation.selectedIndex(destinations[index].path));
-            },
-            destinations: [
-              for (final destination in destinations)
-                NavigationDestination(
-                  icon: Icon(destination.icon),
-                  label: destination.label,
+        final navDestinations = [
+          for (final destination in destinations.take(2))
+            NavigationDestination(icon: Icon(destination.icon), label: destination.label),
+          const NavigationDestination(icon: SizedBox.shrink(), label: ''),
+          for (final destination in destinations.skip(2).take(1))
+            NavigationDestination(icon: Icon(destination.icon), label: destination.label),
+          const NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
+        ];
+        return Stack(
+          children: [
+            Scaffold(
+              body: child,
+              bottomNavigationBar: NavigationBar(
+                selectedIndex: AppNavigation.bottomIndex(currentPath),
+                onDestinationSelected: (index) {
+                  if (index == 2) {
+                    context.go(AppRoutes.sharedContext);
+                    return;
+                  }
+                  if (index == 4) {
+                    _openMore(context);
+                    return;
+                  }
+                  final path = index < 2
+                      ? AppNavigation.primaryMobilePaths[index]
+                      : AppNavigation.primaryMobilePaths[2];
+                  navigate(context, AppNavigation.selectedIndex(path));
+                },
+                destinations: navDestinations,
+              ),
+            ),
+            Positioned(
+              bottom: 14,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Semantics(
+                  button: true,
+                  label: 'Open SharedContext voice conversation',
+                  child: GestureDetector(
+                    onTap: () => context.go(AppRoutes.sharedContext),
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Theme.of(context).colorScheme.primary,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.35),
+                            blurRadius: 18,
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        Icons.mic,
+                        color: Theme.of(context).colorScheme.onPrimary,
+                      ),
+                    ),
+                  ),
                 ),
-            ],
-          ),
+              ),
+            ),
+          ],
         );
       },
     );

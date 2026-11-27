@@ -43,7 +43,7 @@ class StatusPill extends StatelessWidget {
           vertical: AppTokens.spaceS,
         ),
         decoration: BoxDecoration(
-          color: colour.withValues(alpha: 0.14),
+          color: Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(AppTokens.radiusPill),
         ),
         child: Row(

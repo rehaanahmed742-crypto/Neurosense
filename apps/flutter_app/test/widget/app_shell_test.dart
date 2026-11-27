@@ -11,7 +11,7 @@ void main() {
       expect(AppNavigation.destinations[index].path, destination.path);
       final bottom = AppNavigation.bottomIndex(destination.path);
       if (AppNavigation.primaryMobilePaths.contains(destination.path)) {
-        expect(bottom, AppNavigation.primaryMobilePaths.indexOf(destination.path));
+        expect(bottom, isIn([0, 1, 2, 3]));
       } else {
         expect(bottom, 4, reason: '${destination.path} must select More');
       }

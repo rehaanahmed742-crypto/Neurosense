@@ -148,6 +148,7 @@ abstract final class AppTokens {
 abstract final class AppTypography {
   static TextTheme build(double scale) {
     TextStyle sized(double size, FontWeight weight, [double? height]) => TextStyle(
+          fontFamily: 'Roboto',
           fontSize: size * scale,
           fontWeight: weight,
           height: height,

@@ -37,9 +37,9 @@
 |---|---|---|---|
 | **0** | Repository Recovery & Checkpoint | **Done** | Verified Git HEAD `d91d476`, model hashes, toolchain, and uncommitted bug-fix milestone |
 | **1** | Storage & Development Safety | **Done** | Verified `3.0G` free on `/` and `29G` free on USB; no `flutter clean`, no cache deletions |
-| **2** | Stabilize Existing Application | **Done** | Fixed default-renderer `InkSparkle` failure via `InkRipple.splashFactory` in `AppTheme` + test theme wiring; both `flutter test --no-pub` and `flutter test --no-pub --enable-impeller` pass **122/122**; `flutter analyze` has **0 errors, 0 warnings** (39 pre-existing `package:flutter/material.dart` infos); Python 36/36, C++ 2/2, JS 3/3, Backend 8/8 pass |
-| **3** | Indian Sign Language Research | **In Progress** | Researching INCLUDE, CISLR, ISL-CSLTR, ISLRTC, and ISL alphabet/number datasets |
-| **4** | Multi-Hand Landmark Engine | **Pending** | — |
+| **2** | Stabilize Existing Application | **Done** | Committed `d00132f`. Fixed `InkSparkle` via `InkRipple.splashFactory`; `flutter test` (`122/122` both default & Impeller), `analyze` (`0` errors/warnings), Python (`36/36`), C++ (`2/2`), JS (`3/3`), Backend (`8/8`) pass |
+| **3** | Indian Sign Language Research | **Done** | Created `docs/ISL_DATASET_RESEARCH.md`, `docs/ISL_MODEL_ARCHITECTURE.md`, `docs/ISL_IMPLEMENTATION_PLAN.md`. Verified INCLUDE (`52.85 GB`, `CC BY 4.0`), CISLR (`AFL-3.0`, ISLRTC caveat), ISL-CSLTR (`CC BY 4.0`), ISLRTC/RKMVERI licensing, and Singh et al. 2022 (`CC BY 4.0`, 102K images, 33 signers). Large dataset downloads gated on user approval; proceeding with independent Steps 4–26 |
+| **4** | Multi-Hand Landmark Engine | **In Progress** | Building Python + Dart `isl-bimanual-static-v1` (`93` features) & `TemporalLandmarkBuffer` with shared parity fixtures |
 | **5** | ISL Alphabet & Number Recognition | **Pending** | — |
 | **6** | GestureMind Dual-Mode Integration | **Pending** | — |
 | **7** | ISL Isolated-Word Recognition | **Pending** | — |

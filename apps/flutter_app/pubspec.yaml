@@ -35,6 +35,7 @@ dependencies:
   vibration: ^3.0.0
   mediapipe_vision: ^0.4.0
   record: ^7.2.0
+  sensors_plus: ^7.1.1
 
   # Networking (optional backend)
   dio: ^5.4.3

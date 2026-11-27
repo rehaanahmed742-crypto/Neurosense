@@ -18,6 +18,10 @@ import '../../../../shared/widgets/state_view.dart';
 import 'gesturemind_controller.dart';
 import 'preview_transform.dart';
 
+const _supportedGestures = [
+  'call', 'fist', 'four', 'like', 'no_gesture', 'ok', 'one', 'palm', 'stop', 'three', 'two_up',
+];
+
 class GestureMindScreen extends ConsumerStatefulWidget {
   const GestureMindScreen({super.key});
 
@@ -280,8 +284,21 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     Text('Waiting for a hand…', style: theme.textTheme.bodyLarge),
                     const SizedBox(height: 8),
                     Text(
-                      'Show one open hand to the camera. Signs: call, fist, four, like, ok, one, palm, stop, three, two_up — plus no_gesture.',
+                      'Show one open hand to the camera. The bundled model recognises '
+                      'only these 11 generic gestures — it is not ISL or ASL translation.',
                       style: theme.textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: AppTokens.spaceS),
+                    Wrap(
+                      spacing: AppTokens.spaceXS,
+                      runSpacing: AppTokens.spaceXS,
+                      children: [
+                        for (final label in _supportedGestures)
+                          Chip(
+                            label: Text(label),
+                            labelStyle: theme.textTheme.labelMedium,
+                          ),
+                      ],
                     ),
                   ] else ...[
                     Text(

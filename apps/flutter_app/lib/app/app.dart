@@ -1,18 +1,47 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 
 import '../app/providers.dart';
 import '../core/accessibility/feedback.dart';
 import '../core/accessibility/voice_feedback.dart';
 import '../core/routing/app_router.dart';
+import '../core/sensors/shake_detector.dart';
 import '../core/theme/app_theme.dart';
 
-class NeuroSenseApp extends ConsumerWidget {
+class NeuroSenseApp extends ConsumerStatefulWidget {
   const NeuroSenseApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<NeuroSenseApp> createState() => _NeuroSenseAppState();
+}
+
+class _NeuroSenseAppState extends ConsumerState<NeuroSenseApp> {
+  late final ShakeDetector _shakeDetector;
+
+  @override
+  void initState() {
+    super.initState();
+    _shakeDetector = ShakeDetector(accelerometerEvents);
+    _shakeDetector.start(_onShake);
+  }
+
+  @override
+  void dispose() {
+    _shakeDetector.stop();
+    super.dispose();
+  }
+
+  void _onShake() {
+    final router = ref.read(routerProvider);
+    if (router.state.uri.path == AppRoutes.gestureMind) return;
+    router.go(AppRoutes.gestureMind);
+    AppFeedback.medium();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
     final settings = ref.watch(settingsProvider);
     final current = settings.value ?? const AccessibilitySettings();

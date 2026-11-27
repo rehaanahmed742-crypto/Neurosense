@@ -380479,7 +380479,7 @@
       },
       "config_source": "research/experiments/isl_include50_temporal.json"
     },
-    "trained_at": "2026-11-27T17:24:12.553967+00:00",
+    "trained_at": "2026-11-27T17:29:44.533151+00:00",
     "metrics_source": "held-out official test split",
     "metrics": {
       "accuracy": 0.2247191011235955,

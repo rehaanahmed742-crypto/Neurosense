@@ -8,7 +8,7 @@
 
 ## 1. Current Checkpoint & Storage Snapshot
 
-- **Current Stage:** SafePath MiDaS v2.1 Small, ISL Alphabet (`isl-bimanual-mlp-v1`), ASL Communication Words (`asl-temporal-seq-v1`), and **BioSense 2.0 Complete Multimodal Upgrade (Steps 0–24)** are **Implemented & Automated-Verified**; **INCLUDE-50 (`isl-temporal-seq-v1`)** is actively extracting in the background (`~504 / 958` clips); **Final APK Rebuild** awaits user approval per Step 23; **Physical-Device Testing** is deferred to owner.
+- **Current Stage:** SafePath MiDaS v2.1 Small, ISL Alphabet (`isl-bimanual-mlp-v1`), **ISL Isolated Words (`isl-temporal-seq-v1`)**, ASL Communication Words (`asl-temporal-seq-v1`), and **BioSense 2.0 Complete Multimodal Upgrade (including Pose Landmarker Lite & YAMNet 521-class AudioSet)** are **Implemented, Bundled & Automated-Verified**; **Physical-Device Testing** is deferred to owner.
 - **Storage Observed:**
   - `/` & `/storage` (`/dev/nvme0n1p1`): `70G` total, `63G` used, `3.0G` free (`96%` used)
   - `/run/media/irfan/0ADF-7DAE` (`/dev/sda1`): `60G` total, `39G` used, `22G` free (`65%` used)
@@ -29,7 +29,7 @@
 | **ASL Communication Words** | `models/manifests/asl-temporal-seq-v1.json` (+ `assets/models/`) | **Trained & Experimental** (`16.63%` acc / `0.1694` macro-F1 across 36 classes, 1,155 ASL Citizen clips, zero signer overlap, MSRLA non-commercial), parity `4.706e-09`, device-unverified |
 | **BioSense YAMNet AudioSet** | `apps/flutter_app/assets/models/yamnet.tflite` | **Bundled / Experimental** (`3.9 MiB`, Apache 2.0, 521 AudioSet multi-label classes via `YamnetAudioChannel.kt`), device-unverified |
 | **BioSense Human Posture** | `apps/flutter_app/assets/mediapipe/pose_landmarker_lite.task` | **Bundled / Experimental** (`5.5 MiB`, Apache 2.0, 33 body landmarks via `MediaPipePoseEstimator`), device-unverified |
-| **ISL Isolated-Word Model** | `models/manifests/isl-temporal-seq-v1.json` | **Extracting** (`prepare_include50.py` running in background) |
+| **ISL Isolated-Word Model** | `models/manifests/isl-temporal-seq-v1.json` (+ `assets/models/`) | **Trained & Experimental** (`22.47%` acc / `24.01%` balanced acc / `0.1805` macro-F1 across 50 classes, 869 INCLUDE-50 clips, `CC BY 4.0`), parity `4.732e-09`, device-unverified |
 
 ---
 

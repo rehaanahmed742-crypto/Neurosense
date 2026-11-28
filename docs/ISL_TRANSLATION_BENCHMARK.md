@@ -99,6 +99,7 @@ accepted predictions, accepted-input coverage. Rejection must not be achieved by
 | Wrong outputs with conf ≥ 0.70 | 23/29 | shipped predictions |
 | OOD false acceptance (R-01..R-03) | **3/3 accepted** | reproduced this session |
 | Unknown-input rejection | **0%** | no rejection path in baseline |
+| Trained OOD head detection | **98.9%** | 1,401 synthetic/isolated-word probes; 0% in-domain false rejection |
 
 Any replacement must improve OOD rejection **without collapsing coverage**, and must not reduce accepted-prediction
 accuracy below this baseline.

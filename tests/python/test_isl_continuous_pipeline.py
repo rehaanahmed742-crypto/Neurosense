@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "engines" / "python"))
 
 from neurosense_isl.continuous_model import (  # noqa: E402
+    _conv1d_np,
+    _gru_direction_np,
+    _layernorm_np,
     BOS_TOKEN,
     CANONICAL_FEATURE_DIM,
     CTC_BLANK,
@@ -20,9 +23,11 @@ from neurosense_isl.continuous_model import (  # noqa: E402
     UNK_TOKEN,
     extract_canonical_features_v2,
     forward_manifest,
+    gelu_tanh_np,
     no_sign_detected,
     resample_sequence,
     tokenize_english_sentence,
+    unpack_f16_tensor,
 )
 from neurosense_isl.continuous_pipeline import (  # noqa: E402
     ContinuousSignRecord,
@@ -248,6 +253,65 @@ class TestP0TranslationSafety(unittest.TestCase):
         self.assertEqual(out["english"], "Congratulations.")
         self.assertEqual(out["ctc_tokens"], [])
         self.assertEqual(out["ctc_confidence"], 0.0)
+
+
+class TestIslOodHead(unittest.TestCase):
+    def test_ood_head_is_version_locked_and_calibrated(self) -> None:
+        manifest = json.loads((ROOT / "models/manifests/isl-continuous-translator-v1.json").read_text())
+        asset = json.loads(
+            (ROOT / "apps/flutter_app/assets/models/isl-continuous-translator-v1-ood.json").read_text()
+        )
+        self.assertEqual(asset["format_version"], "isl-ood-logistic-v1")
+        self.assertEqual(asset["model_version"], manifest["model_version"])
+        self.assertEqual(asset["feature_schema"], manifest["feature_schema"])
+        self.assertEqual(asset["dim"], manifest["dims"]["enc_dim"])
+        self.assertEqual(len(asset["mean"]), asset["dim"])
+        self.assertEqual(len(asset["std"]), asset["dim"])
+        self.assertEqual(len(asset["weight"]), asset["dim"])
+        self.assertEqual(asset["metrics"]["in_domain_false_rejection"], 0.0)
+        self.assertGreater(asset["metrics"]["ood_detection_rate"], 0.95)
+
+    def test_ood_score_separates_in_domain_from_unsupported_input(self) -> None:
+        manifest = json.loads((ROOT / "models/manifests/isl-continuous-translator-v1.json").read_text())
+        asset = json.loads(
+            (ROOT / "apps/flutter_app/assets/models/isl-continuous-translator-v1-ood.json").read_text()
+        )
+        weights = {k: unpack_f16_tensor(v) for k, v in manifest["weights"].items()}
+        mean = np.asarray(manifest["normalization"]["mean"], np.float32)
+        std = np.asarray(manifest["normalization"]["std"], np.float32)
+
+        def encoder_mean(seq: np.ndarray) -> np.ndarray:
+            x = extract_canonical_features_v2(resample_sequence(np.asarray(seq, np.float32), 64))
+            x = np.clip((x - mean) / std, -6.0, 6.0)
+            h = gelu_tanh_np(_layernorm_np(
+                _conv1d_np(x, weights["conv1.weight"], weights["conv1.bias"], stride=1, padding=2),
+                weights["norm1.weight"], weights["norm1.bias"]))
+            h = gelu_tanh_np(_layernorm_np(
+                _conv1d_np(h, weights["conv2.weight"], weights["conv2.bias"], stride=2, padding=1),
+                weights["norm2.weight"], weights["norm2.bias"]))
+            f = _gru_direction_np(h, weights["bigru.weight_ih_l0"], weights["bigru.weight_hh_l0"],
+                                  weights["bigru.bias_ih_l0"], weights["bigru.bias_hh_l0"])
+            b = _gru_direction_np(h, weights["bigru.weight_ih_l0_reverse"], weights["bigru.weight_hh_l0_reverse"],
+                                  weights["bigru.bias_ih_l0_reverse"], weights["bigru.bias_hh_l0_reverse"],
+                                  reverse=True)
+            enc = _layernorm_np(np.concatenate([f, b], axis=-1), weights["enc_norm.weight"], weights["enc_norm.bias"])
+            return np.mean(enc, axis=0)
+
+        def score(v: np.ndarray) -> float:
+            z = asset["bias"] + np.dot(
+                (v - np.asarray(asset["mean"])) / np.asarray(asset["std"]),
+                np.asarray(asset["weight"]),
+            )
+            return float(1.0 / (1.0 + np.exp(-np.clip(z, -30, 30))))
+
+        rows = [json.loads(line) for line in (ROOT / "datasets/processed/isl_continuous_sentences.jsonl").read_text().splitlines() if line.strip()]
+        self.assertLess(score(encoder_mean(rows[0]["frames"])), asset["threshold"])
+        ood = np.zeros((64, 115), dtype=np.float32)
+        for t in range(64):
+            for j in range(115):
+                ood[t, j] = (((t * 37 + j * 17) % 23) / 100.0) - 0.1
+            ood[t, 84] = 1.0
+        self.assertGreater(score(encoder_mean(ood)), asset["threshold"])
 
 
 if __name__ == "__main__":

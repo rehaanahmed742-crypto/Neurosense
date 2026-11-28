@@ -108,9 +108,14 @@ accuracy. Device recording frame 08 shows such outputs auto-entering the "Confir
 **Runtime correction (this session):** the Flutter service rejects inputs with no hand-presence evidence
 at the boundary (`no_sign_detected`, schema indices 84/85) before invoking the decoder; 0/90 held-out clips
 are affected. Model output is now a labelled draft; only explicit signer confirmation creates a transcript
-entry or permits speech. **Unsupported signing with visible hands is still not reliably rejected** — the
-model has no abstention training, and no false-acceptance rate has been measured. Do not treat a fluent draft
-as correct.
+entry or permits speech.
+
+**Trained OOD head (`isl-continuous-translator-v1-ood`):** a version-locked logistic head on the 256-d encoder
+mean, trained on 684 in-domain clips vs 1,401 OOD probes (INCLUDE-50 words, random landmarks, no-sign).
+At threshold 0.880 it yields **0% in-domain false rejection and 98.9% OOD detection** on those probes. The
+7.5 KB asset is applied as an `out_of_distribution` rejection before the sanity guard. It is not trained on
+real unsupported continuous ISL signing, so that case remains unverified. The core model still has no
+abstention training; do not treat a fluent draft as correct.
 
 ---
 

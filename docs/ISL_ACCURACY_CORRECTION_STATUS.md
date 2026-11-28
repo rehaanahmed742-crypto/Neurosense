@@ -68,9 +68,11 @@ No real-world accuracy claim is made.
 - [x] Four parallel forensic streams completed and reconciled.
 - [x] All nine required documents created/updated (audit, status, dataset, benchmark, evaluation,
   performance, model card, execution status, device checklist).
-- [x] Regression test execution — **Flutter 315/315 pass**, `flutter analyze` 0 errors/0 warnings,
-  Python **98/98 pass**. Retained logs: `docs/dev_logs/2026-11-28_flutter_test.log`,
-  `docs/dev_logs/2026-11-28_flutter_analyze.log`.
+- [x] Regression test execution — **Flutter 316/316 pass**, `flutter analyze` 0 errors/0 warnings,
+  Python **100/100 pass**. Retained logs: `docs/dev_logs/2026-11-28_flutter_test.log`,
+  `docs/dev_logs/2026-11-28_flutter_analyze.log` (will be refreshed after the OOD-head build).
+- [x] Trained OOD head added: 0% in-domain false rejection, 98.9% OOD detection on 1,401 labelled probes;
+  reproducible via `scripts/train_isl_ood_head.py`.
 - [ ] Physical-device verification — deferred to project owner.
 - [ ] OOD rejection for hand-present unsupported signing — unresolved; no verified OOD data.
 

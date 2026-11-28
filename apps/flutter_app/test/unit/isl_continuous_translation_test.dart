@@ -425,6 +425,59 @@ void main() {
     service.disposeWorker();
   });
 
+  test('P0: trained OOD head accepts in-domain signing and rejects unsupported signing', () async {
+    final manifestJson = _locateRepoFile(
+      'apps/flutter_app/assets/models/isl-continuous-translator-v1.json',
+    ).readAsStringSync();
+    final oodJson = _locateRepoFile(
+      'apps/flutter_app/assets/models/isl-continuous-translator-v1-ood.json',
+    ).readAsStringSync();
+    final fixture = jsonDecode(
+      _locateRepoFile('tests/fixtures/isl_continuous_model_parity.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final firstCase = (fixture['cases'] as List<dynamic>).first as Map<String, dynamic>;
+    final inDomain = (firstCase['frames'] as List<dynamic>)
+        .map((row) => (row as List<dynamic>).map((v) => (v as num).toDouble()).toList())
+        .toList();
+
+    final service = ContinuousIslTranslationService(
+      assetLoader: (path) async => path == ContinuousIslTranslationService.oodAssetPath
+          ? oodJson
+          : manifestJson,
+    );
+    expect(await service.load(), IslModelAvailability.available);
+
+    final accepted = service.translate(
+      sequenceFrames: inDomain,
+      observedTokens: const [],
+      isPartial: false,
+      threshold: 0.6,
+    );
+    expect(accepted, isNotNull);
+    expect(accepted!.isUncertain, isFalse);
+
+    // Deterministic OOD: visible hand-presence flag but meaningless landmarks.
+    final oodFrames = List<List<double>>.generate(64, (t) {
+      final f = List<double>.filled(115, 0.0);
+      for (var j = 0; j < 115; j++) {
+        f[j] = (((t * 37 + j * 17) % 23) / 100.0) - 0.1;
+      }
+      f[84] = 1.0;
+      return f;
+    });
+    final rejected = service.translate(
+      sequenceFrames: oodFrames,
+      observedTokens: const [],
+      isPartial: false,
+      threshold: 0.6,
+    );
+    expect(rejected, isNotNull);
+    expect(rejected!.isUncertain, isTrue);
+    expect(rejected.uncertaintyReason, 'out_of_distribution');
+    expect(rejected.englishText, TranslationSanityGuard.unsupportedSigningMessage);
+    service.disposeWorker();
+  });
+
   test('ContinuousIslTranslationService.translateAsync executes off-UI worker isolate cleanly', () async {
     final manifestJson = _locateRepoFile(
       'apps/flutter_app/assets/models/isl-continuous-translator-v1.json',

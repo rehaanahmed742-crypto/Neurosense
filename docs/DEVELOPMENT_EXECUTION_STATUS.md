@@ -23,8 +23,8 @@
 - **App Config:** `version: 0.1.0+1`, `applicationId = com.neurosense.neurosense_x`, `minSdk = 28`, `compileSdk = 37`
 - **Final APK (built 2026-11-28 22:49, with all P0 safety corrections):**
   `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk`, `402 MB` on disk (`420.8 MB` reported),
-  SHA-256 `b1e56ebc228bc785f96ad9faf4682b5065db32f0b30d1ee6b7e6e06db89a1736`. Verified via `unzip -l` to
-  contain `isl-continuous-translator-v1.json` (2,237,256 B, corrected metadata) and its report. Build log:
+  SHA-256 `7a92684142e91065add8698b8a9e910772bf864a6feb48f91dd99d862b261d4f`. Verified via `unzip -l` to
+  contain `isl-continuous-translator-v1.json` (2,237,256 B), its report, and the 7,550 B trained OOD head. Build log:
   `docs/dev_logs/2026-11-28_apk_build.log`. **Physical-device verification still deferred to owner.**
 
 ---
@@ -66,8 +66,8 @@
 > `/storage/Android/Sdk` and `/storage/jdk21`:
 > - `flutter analyze --no-pub --no-fatal-infos`: exit 0, **0 errors, 0 warnings**, 40 `info` notices
 >   (`material.dart` deprecation) — log: `docs/dev_logs/2026-11-28_flutter_analyze.log`
-> - `flutter test --no-pub --enable-impeller`: exit 0, **315 / 315 passed** — log: `docs/dev_logs/2026-11-28_flutter_test.log`
-> - Python `unittest discover`: **98 / 98 passed** (includes new P0 mapping/no-sign regressions)
+> - `flutter test --no-pub --enable-impeller`: exit 0, **316 / 316 passed** — log: `docs/dev_logs/2026-11-28_flutter_test.log`
+> - Python `unittest discover`: **100 / 100 passed** (includes new P0 mapping/no-sign regressions)
 
 ---
 
@@ -88,4 +88,4 @@
 - **Approved items completed:** Flutter tests/analyze run with retained logs; dataset access checked (iSign
   poses ~170 GB, ISLTranslate HTTP 401 — blocked by volume/credentials); no local retrain performed because
   no data improvement is possible and retraining cannot remove the 100-sentence ceiling; final APK built
-  with SHA `b1e56ebc…1736`. Remaining: owner physical-device checklist and human ISL expert review.
+  with SHA `7a926841…261d4f`. Remaining: owner physical-device checklist and human ISL expert review.

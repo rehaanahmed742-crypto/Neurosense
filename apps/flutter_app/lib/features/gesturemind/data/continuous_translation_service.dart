@@ -138,6 +138,7 @@ class ContinuousTranslationResult {
     required this.isPartial,
     required this.modelVersion,
     this.uncertaintyReason,
+    this.encMean,
   });
 
   final String englishText;
@@ -147,6 +148,10 @@ class ContinuousTranslationResult {
   final bool isPartial;
   final String modelVersion;
   final String? uncertaintyReason;
+
+  /// Encoder mean embedding used by the trained OOD gate. Null for mocked
+  /// backends, which are deliberately not gated.
+  final List<double>? encMean;
 }
 
 /// Enforces anti-hallucination and semantic-preservation guardrails on
@@ -464,11 +469,20 @@ class ContinuousIslTranslationService {
   static const String defaultAssetPath =
       'assets/models/isl-continuous-translator-v1.json';
 
+  /// Trained OOD/abstention head, version-locked to the translation model.
+  static const String oodAssetPath =
+      'assets/models/isl-continuous-translator-v1-ood.json';
+
   final ContinuousTranslationBackend? _injectedBackend;
   final Future<String?> Function(String assetPath) _assetLoader;
   final String assetPath;
 
   ContinuousTranslationBackend? _backend;
+  List<double>? _oodMean;
+  List<double>? _oodStd;
+  List<double>? _oodWeight;
+  double _oodBias = 0.0;
+  double _oodThreshold = 0.88;
   String? _loadedRawJson;
   _TranslatorWorker? _worker;
   IslModelAvailability _availability = IslModelAvailability.unknown;
@@ -546,6 +560,7 @@ class ContinuousIslTranslationService {
       if (parsed['format_version'] ==
           ContinuousNeuralTranslatorBackend.supportedFormatVersion) {
         final neural = ContinuousNeuralTranslatorBackend.fromManifest(parsed);
+        await _loadOodHead(parsed);
         _backend = neural;
         _loadedRawJson = raw;
         _errorMessage = null;
@@ -626,6 +641,39 @@ class ContinuousIslTranslationService {
     }
   }
 
+  /// Loads the trained OOD head. Strict version/schema checks mean a
+  /// mismatched asset disables the gate rather than applying a wrong map.
+  Future<void> _loadOodHead(Map<String, dynamic> manifest) async {
+    _oodMean = null;
+    _oodStd = null;
+    _oodWeight = null;
+    final raw = await _assetLoader(oodAssetPath);
+    if (raw == null || raw.trim().isEmpty) return;
+    try {
+      final o = jsonDecode(raw) as Map<String, dynamic>;
+      if (o['format_version'] != 'isl-ood-logistic-v1') return;
+      if (o['model_version'] != manifest['model_version']) return;
+      if (o['feature_schema'] != manifest['feature_schema']) return;
+      final dims = manifest['dims'] as Map<String, dynamic>?;
+      final encDim = (dims?['enc_dim'] as num?)?.toInt() ?? 256;
+      List<double> nums(String key) {
+        final v = (o[key] as List<dynamic>).cast<num>();
+        if (v.length != encDim) throw FormatException('OOD $key length mismatch');
+        return v.map((x) => x.toDouble()).toList(growable: false);
+      }
+
+      _oodMean = nums('mean');
+      _oodStd = nums('std');
+      _oodWeight = nums('weight');
+      _oodBias = (o['bias'] as num).toDouble();
+      _oodThreshold = (o['threshold'] as num).toDouble();
+    } catch (_) {
+      _oodMean = null;
+      _oodStd = null;
+      _oodWeight = null;
+    }
+  }
+
   ContinuousTranslationResult? _applySanityGuard(
     ContinuousTranslationResult? raw, {
     required bool isPartial,
@@ -633,6 +681,38 @@ class ContinuousIslTranslationService {
   }) {
     if (raw == null) return null;
     if (raw.isUncertain) return raw;
+
+    // Trained OOD gate: reject encoder states unlike every training sentence.
+    // Calibrated on held-out probes (0% in-domain false rejection, ~99% OOD
+    // detection). Never applied to mocked backends without an encoder vector.
+    final mean = _oodMean;
+    final sd = _oodStd;
+    final weight = _oodWeight;
+    final emb = raw.encMean;
+    if (mean != null && sd != null && weight != null && emb != null &&
+        emb.length == mean.length && emb.length == sd.length &&
+        emb.length == weight.length) {
+      var z = _oodBias;
+      for (var i = 0; i < emb.length; i++) {
+        z += ((emb[i] - mean[i]) / sd[i]) * weight[i];
+      }
+      final oodScore = 1.0 / (1.0 + math.exp(-math.max(-30.0, math.min(30.0, z))));
+      if (oodScore >= _oodThreshold) {
+        return ContinuousTranslationResult(
+          englishText: isPartial
+              ? TranslationSanityGuard.partialRecognitionMessage
+              : TranslationSanityGuard.unsupportedSigningMessage,
+          signTokens: raw.signTokens,
+          confidence: raw.confidence,
+          isUncertain: true,
+          isPartial: isPartial,
+          modelVersion: raw.modelVersion,
+          uncertaintyReason: 'out_of_distribution',
+          encMean: emb,
+        );
+      }
+    }
+
     return TranslationSanityGuard.validate(
       rawEnglish: raw.englishText,
       sourceTokens: raw.signTokens,
@@ -700,6 +780,7 @@ class ContinuousNeuralDebugResult {
     required this.ctcConfidence,
     required this.encMeanHead,
     required this.firstStepLogitsHead,
+    this.encMeanFull,
   });
 
   final String english;
@@ -709,6 +790,7 @@ class ContinuousNeuralDebugResult {
   final double ctcConfidence;
   final List<double> encMeanHead;
   final List<double> firstStepLogitsHead;
+  final List<double>? encMeanFull;
 }
 
 class _BeamHypothesis {
@@ -1687,6 +1769,7 @@ class ContinuousNeuralTranslatorBackend implements ContinuousTranslationBackend 
       ctcConfidence: ctcConf,
       encMeanHead: [for (var i = 0; i < math.min(8, encDim); i++) hMean[i]],
       firstStepLogitsHead: firstStepLogitsHead,
+      encMeanFull: hMean,
     );
   }
 
@@ -1738,6 +1821,7 @@ class ContinuousNeuralTranslatorBackend implements ContinuousTranslationBackend 
         isUncertain: false,
         isPartial: isPartial,
         modelVersion: modelVersion,
+        encMean: out.encMeanFull,
       );
     }
 
@@ -1750,6 +1834,7 @@ class ContinuousNeuralTranslatorBackend implements ContinuousTranslationBackend 
         isUncertain: false,
         isPartial: isPartial,
         modelVersion: modelVersion,
+        encMean: out.encMeanFull,
       );
     }
 

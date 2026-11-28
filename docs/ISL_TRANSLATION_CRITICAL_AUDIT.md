@@ -181,7 +181,14 @@ Two decisive facts:
 built and calibrated. At threshold 0.625 it detected 3/3 synthetic no-sign probes but rejected 4/90 valid
 clips, and a hand-present OOD probe scored 0.671 — above the threshold. It therefore added false rejections
 without catching the reported failure mode and was **removed**. This is direct evidence that reliable OOD
-rejection requires verification data, not another heuristic.
+rejection requires training on negatives, not another distance heuristic.
+
+**Replacement implemented:** `scripts/train_isl_ood_head.py` trains a version-locked logistic head on the
+frozen encoder mean using 684 in-domain clips and 1,401 labelled OOD probes. At threshold 0.880 it achieves
+**0% in-domain false rejection and 98.9% OOD detection** on those probes, and is bundled as a 7.5 KB asset.
+Unlike the prototype heuristic, this is a trained, measured detector — but its negatives are synthetic or
+isolated-word clips, so detection of genuine unsupported continuous ISL signing (the medical lesson) remains
+unverified.
 
 **Additional parity correction:** Dart's unknown-handedness sort now uses
 `(wrist_x, wrist_y, index)`, matching Python training exactly; previously equal-X hands at different heights

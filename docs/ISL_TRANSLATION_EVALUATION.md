@@ -61,7 +61,29 @@ reject these errors. `seq_confidence` is a geometric mean of beam token probabil
 | Number preservation | reported 1.0 over **0 number tokens** — vacuous |
 | BLEU/chrF as meaning preservation | cannot establish correctness; human ISL review required |
 
-## 6. Corrective actions and their measured effect
+## 6. Trained OOD/abstention head (new this session)
+
+`scripts/train_isl_ood_head.py` trains a logistic-regression head on the frozen 256-d encoder mean:
+- **In-domain:** all 684 ISL-CSLTR recordings (label 0).
+- **OOD (label 1):** 800 INCLUDE-50 isolated-word clips, 600 deterministic random landmark sequences
+  (half with a hand-presence flag), and one no-sign frame — 1,401 negatives total.
+- Threshold selected **above every in-domain score** (never tuned on the device video).
+
+| Metric | Result |
+|---|---|
+| In-domain false rejection (all 684) | **0.000** |
+| Held-out in-domain false rejection | **0.000** |
+| OOD detection rate (1,401 probes) | **0.989** |
+| Bundle size | 7,550 bytes (`assets/models/isl-continuous-translator-v1-ood.json`) |
+
+The head is version/schema-locked to `isl-continuous-translator-v1`; a mismatch disables the gate rather than
+applying a wrong map. It runs on the main isolate only after a model result exists, so it adds no per-frame cost.
+
+**Honest scope:** the negatives are synthetic or isolated-word clips, not real unsupported *continuous* ISL
+signing (e.g. the medical lesson in the reported video). Detection of that case remains unverified and is not
+claimed. The head reduces false acceptance substantially but does not make the closed-set model an open-vocabulary translator.
+
+## 7. Corrective actions and their measured effect
 
 - No-sign guard now rejects the three OOD probes above at the service boundary instead of emitting a canned
   sentence. Measured against all 90 held-out takes: **0/90** have zero hand-presence evidence, so the guard

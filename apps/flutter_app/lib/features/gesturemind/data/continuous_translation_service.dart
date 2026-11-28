@@ -467,11 +467,11 @@ class ContinuousIslTranslationService {
   }
 
   static const String defaultAssetPath =
-      'assets/models/isl-continuous-translator-v1.json';
+      'assets/models/isl-continuous-translator-v6.json';
 
   /// Trained OOD/abstention head, version-locked to the translation model.
   static const String oodAssetPath =
-      'assets/models/isl-continuous-translator-v1-ood.json';
+      'assets/models/isl-continuous-translator-v6-ood.json';
 
   final ContinuousTranslationBackend? _injectedBackend;
   final Future<String?> Function(String assetPath) _assetLoader;

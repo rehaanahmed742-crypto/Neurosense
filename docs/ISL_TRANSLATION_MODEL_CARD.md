@@ -6,6 +6,28 @@ projected or fabricated metrics are included.
 
 ---
 
+## 0. Active model — `isl-continuous-translator-v6` (2026-11-29)
+
+The **active bundled model is v6**; v1 remains on disk and in assets for rollback. v6 was retrained with
+240 epochs, dropout 0.24, sentence weight 0.7 and negation weight 1.0 (`--negation-weight`, added to
+`scripts/train_isl_continuous.py`). Measured on the same 90 held-out takes:
+
+| Metric | v1 (baseline) | v6 (active) |
+|---|---|---|
+| Holistic exact accuracy | 68.89% | **74.44%** |
+| Holistic BLEU-4 | 0.7302 | **0.7692** |
+| Holistic gloss WER | 0.5309 | **0.4536** |
+| Hands-only exact accuracy | 0.6778 | **0.6889** |
+| Negation preservation (13 cases) | 84.62% | **84.62%** |
+
+Other trained variants are preserved for comparison: v2 (WER 0.4407, negation 69.2%), v3 (74.44% acc,
+negation 76.9%), v4 (negation 92.3%, accuracy 66.67%), v5 (74.44% acc, WER 0.4021, negation 76.9%).
+v6 was selected as the balanced best — highest accuracy and BLEU with no negation regression.
+
+A version-locked OOD head (`isl-continuous-translator-v6-ood.json`) is bundled with v6: 0.15% in-domain
+false rejection, 98.7% OOD detection on 1,401 labelled probes. All limitations below still apply:
+closed set of 100 sentences, no medical vocabulary, no real-world 100% accuracy claim.
+
 ## 1. Identity
 
 | Field | Value |

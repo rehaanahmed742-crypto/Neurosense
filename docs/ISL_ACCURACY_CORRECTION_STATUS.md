@@ -49,6 +49,18 @@ No real-world accuracy claim is made.
 
 ---
 
+## 3b. Retraining outcome (2026-11-29)
+
+Five genuine retraining runs (v2–v6, logs retained) were evaluated on the same 90 held-out takes.
+**Active model is now `isl-continuous-translator-v6`**: 74.44% exact accuracy (up from 68.89%),
+BLEU-4 0.7692 (up from 0.7302), gloss WER 0.4536 (down from 0.5309), hands-only accuracy 0.6889,
+with negation preservation unchanged at 84.62%. v1 remains bundled for rollback; v2–v5 are preserved
+with their manifests/reports for comparison. A version-locked OOD head was retrained for v6
+(0.15% in-domain false rejection, 98.7% OOD detection on labelled probes).
+
+**Still true:** closed set of 100 sentences, no medical vocabulary, no validation on real unsupported
+continuous signing, and no 100% real-world accuracy claim.
+
 ## 4. Work completed this session
 
 - [x] Step 0: repository state recovered (branch, HEAD, commits, status, assets, docs, tests).

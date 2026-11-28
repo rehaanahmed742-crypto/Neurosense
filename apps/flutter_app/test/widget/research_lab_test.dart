@@ -253,18 +253,18 @@ void main() {
     expect(aslProto.recallAt1, closeTo(0.153684, 1e-4));
     expect(aslProto.recallAt5, closeTo(0.442105, 1e-4));
 
-    final islContinuous = reports.firstWhere((r) => r.version == 'isl-continuous-translator-v1');
+    final islContinuous = reports.firstWhere((r) => r.version == 'isl-continuous-translator-v6');
     expect(islContinuous.secondaryMetricLabel, 'BLEU-4');
     expect(islContinuous.accuracy, greaterThan(0.60));
     expect(islContinuous.macroF1, greaterThan(0.65));
   });
 
-  test('neuroSenseModelRegistry reflects trained and bundled isl-continuous-translator-v1 metrics', () {
+  test('neuroSenseModelRegistry reflects trained and bundled isl-continuous-translator-v6 metrics', () {
     final continuous = neuroSenseModelRegistry.firstWhere(
-      (m) => m.modelId == 'isl-continuous-translator-v1',
+      (m) => m.modelId == 'isl-continuous-translator-v6',
     );
     expect(continuous.deploymentStatus, 'Trained & Experimental');
     expect(continuous.module, contains('Live ISL'));
-    expect(continuous.assetSummary, contains('67.78%'));
+    expect(continuous.assetSummary, contains('74.44%'));
   });
 }

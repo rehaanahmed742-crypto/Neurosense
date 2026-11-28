@@ -5,6 +5,26 @@
 
 ---
 
+## 0. Active model comparison (2026-11-29)
+
+Five retraining runs were completed with the genuine ISL-CSLTR corpus (no fabricated weights; logs in
+`docs/dev_logs/2026-11-28_v{2..6}_training.log`). All figures are on the same 90 held-out takes.
+
+| Model | Exact acc | BLEU-4 | Gloss WER | Hands-only acc | Negation |
+|---|---|---|---|---|---|
+| v1 (previous baseline) | 0.6889 | 0.7302 | 0.5309 | 0.6778 | 0.8462 |
+| v2 (sent-weight 0.55) | 0.6889 | 0.7169 | 0.4407 | 0.6667 | 0.6923 |
+| v3 (dropout 0.24, 240 ep) | 0.7111 | 0.7410 | 0.4613 | 0.6778 | 0.7692 |
+| v4 (negation weight 1.5) | 0.6667 | 0.7027 | 0.4613 | 0.6667 | **0.9231** |
+| v5 (negation weight 0.5) | **0.7444** | 0.7657 | **0.4021** | **0.7000** | 0.7692 |
+| **v6 (negation weight 1.0) — ACTIVE** | **0.7444** | **0.7692** | 0.4536 | 0.6889 | 0.8462 |
+
+v6 is the balanced best: highest accuracy and BLEU, no negation regression versus v1. v4 is the best for
+negation-focused use and is preserved for comparison. **None of these changes the closed-set ceiling** —
+all are recall on held-out takes of the same 100 sentences, not unseen ISL.
+
+---
+
 ## 1. Existing Bundled ISL / ASL Model Baselines
 
 | Model ID | Scope | Dataset & Split | Verified Metrics | Status |

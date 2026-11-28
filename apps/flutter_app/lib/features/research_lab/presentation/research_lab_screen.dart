@@ -429,19 +429,19 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
   ),
   ModelRegistryEntry(
     name: 'ISL Continuous Sentence Recognition & English Translation',
-    modelId: 'isl-continuous-translator-v1',
+    modelId: 'isl-continuous-translator-v6',
     module: 'GestureMind (Live ISL)',
     deploymentStatus: 'Trained & Experimental',
     tone: StatusTone.warning,
     deviceVerification: 'Device-unverified',
     assetSummary:
-        'isl-continuous-translator-v1.json (2.13 MiB · 115-dim -> 142-dim canonical Conv1d+BiGRU+Bahdanau Seq2Seq+CTC, 208 EN / 229 CTC tokens · 68.89% holistic / 67.78% hands-only exact acc · 0.7302 / 0.7120 BLEU-4)',
+        'isl-continuous-translator-v6.json (2.13 MiB · 115-dim -> 142-dim canonical Conv1d+BiGRU+Bahdanau Seq2Seq+CTC, 208 EN / 229 CTC tokens · 74.44% holistic / 68.89% hands-only exact acc · 0.7692 BLEU-4 · 0.4536 gloss WER · 84.62% negation)',
     dataset:
         'ISL-CSLTR continuous sentences (100 spoken sentences, 684 clean recordings; 509 train / 85 val / 90 test) + INCLUDE-50 train CTC stream',
     license: 'CC BY 4.0',
     limitations:
         'CLOSED SET: 100 memorised ISL-CSLTR sentences only — not unrestricted translation. '
-        '67.78% hands-only / 68.89% holistic exact accuracy is recall on held-out takes of those same '
+        '68.89% hands-only / 74.44% holistic exact accuracy is recall on held-out takes of those same '
         'sentences, not unseen language. No doctor/surgeon/nurse/drug/hospital vocabulary. '
         'OOD rejection is limited to no-sign detection; false-acceptance rate is unmeasured. '
         'Output is an unverified draft until the signer confirms it; device-unverified.',
@@ -602,9 +602,9 @@ final experimentReportsProvider = FutureProvider<List<ExperimentReport>>((ref) a
   // Continuous ISL-to-English translator report (read report JSON cleanly
   // without loading full float16 tensor weights on Research Lab screen open).
   try {
-    await rootBundle.load('assets/models/isl-continuous-translator-v1.json');
+    await rootBundle.load('assets/models/isl-continuous-translator-v6.json');
     final raw = jsonDecode(
-      await rootBundle.loadString('assets/reports/isl-continuous-translator-v1.json'),
+      await rootBundle.loadString('assets/reports/isl-continuous-translator-v6.json'),
     ) as Map<String, dynamic>;
     final metrics = raw['metrics'] as Map<String, dynamic>? ?? const {};
     final split = raw['split'] as Map<String, dynamic>? ?? const {};
@@ -618,7 +618,7 @@ final experimentReportsProvider = FutureProvider<List<ExperimentReport>>((ref) a
     reports.add(
       ExperimentReport(
         name: 'ISL Continuous Sentence Translator',
-        version: raw['model_version'] as String? ?? 'isl-continuous-translator-v1',
+        version: raw['model_version'] as String? ?? 'isl-continuous-translator-v6',
         inputSize: 115,
         experimentId:
             raw['experiment_id'] as String? ?? 'isl-continuous-translator',

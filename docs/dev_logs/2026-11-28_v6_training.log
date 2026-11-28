@@ -1,0 +1,65 @@
+[data] ISL-CSLTR train=509 val=85 test=90 | INCLUDE-50 train=623 test=178
+[vocab] ctc_vocab=229 (incl blank), en_vocab=208, sent_classes=100
+Epoch  10/240 | loss=5.5993 | val_holistic(bleu=0.1623, chrf=0.2791, acc=0.1412, wer=0.9725) | val_hands(bleu=0.1952, acc=0.1647, wer=0.9725)
+Epoch  20/240 | loss=3.3201 | val_holistic(bleu=0.5375, chrf=0.6107, acc=0.5176, wer=0.8187) | val_hands(bleu=0.5297, acc=0.5294, wer=0.8571)
+Epoch  30/240 | loss=2.5576 | val_holistic(bleu=0.5618, chrf=0.6060, acc=0.5176, wer=0.7170) | val_hands(bleu=0.6148, acc=0.5882, wer=0.7170)
+Epoch  40/240 | loss=2.1944 | val_holistic(bleu=0.6397, chrf=0.6854, acc=0.6000, wer=0.5934) | val_hands(bleu=0.6159, acc=0.5882, wer=0.6181)
+Epoch  50/240 | loss=1.9270 | val_holistic(bleu=0.7084, chrf=0.7436, acc=0.6706, wer=0.5577) | val_hands(bleu=0.6753, acc=0.6235, wer=0.5577)
+Epoch  60/240 | loss=1.8948 | val_holistic(bleu=0.6838, chrf=0.7531, acc=0.6824, wer=0.5467) | val_hands(bleu=0.6990, acc=0.6941, wer=0.5522)
+Epoch  70/240 | loss=1.7906 | val_holistic(bleu=0.6813, chrf=0.7198, acc=0.6588, wer=0.5330) | val_hands(bleu=0.7236, acc=0.7059, wer=0.5412)
+Epoch  80/240 | loss=1.7263 | val_holistic(bleu=0.7306, chrf=0.7749, acc=0.6941, wer=0.4753) | val_hands(bleu=0.7405, acc=0.7176, wer=0.4890)
+Epoch  90/240 | loss=1.6525 | val_holistic(bleu=0.6900, chrf=0.7462, acc=0.6706, wer=0.4973) | val_hands(bleu=0.7115, acc=0.6706, wer=0.5000)
+Epoch 100/240 | loss=1.6242 | val_holistic(bleu=0.7256, chrf=0.7555, acc=0.6941, wer=0.4753) | val_hands(bleu=0.7164, acc=0.6824, wer=0.4808)
+Epoch 110/240 | loss=1.6206 | val_holistic(bleu=0.7831, chrf=0.8050, acc=0.7294, wer=0.4451) | val_hands(bleu=0.7931, acc=0.7412, wer=0.4615)
+Epoch 120/240 | loss=1.5991 | val_holistic(bleu=0.7325, chrf=0.7861, acc=0.7059, wer=0.4588) | val_hands(bleu=0.7043, acc=0.6824, wer=0.4808)
+Epoch 130/240 | loss=1.5741 | val_holistic(bleu=0.7057, chrf=0.7396, acc=0.6588, wer=0.4698) | val_hands(bleu=0.7125, acc=0.6824, wer=0.4753)
+Epoch 140/240 | loss=1.5919 | val_holistic(bleu=0.7115, chrf=0.7670, acc=0.7059, wer=0.4615) | val_hands(bleu=0.7103, acc=0.6941, wer=0.4725)
+Epoch 150/240 | loss=1.5725 | val_holistic(bleu=0.6881, chrf=0.7323, acc=0.6588, wer=0.4615) | val_hands(bleu=0.7145, acc=0.6706, wer=0.4780)
+Epoch 160/240 | loss=1.5450 | val_holistic(bleu=0.7170, chrf=0.7731, acc=0.7059, wer=0.4258) | val_hands(bleu=0.7187, acc=0.7059, wer=0.4423)
+Epoch 170/240 | loss=1.5221 | val_holistic(bleu=0.6965, chrf=0.7384, acc=0.6706, wer=0.4423) | val_hands(bleu=0.6990, acc=0.6588, wer=0.4588)
+Epoch 180/240 | loss=1.5002 | val_holistic(bleu=0.6889, chrf=0.7359, acc=0.6706, wer=0.4286) | val_hands(bleu=0.7279, acc=0.6941, wer=0.4313)
+Epoch 190/240 | loss=1.5138 | val_holistic(bleu=0.7186, chrf=0.7530, acc=0.6824, wer=0.4203) | val_hands(bleu=0.7415, acc=0.6941, wer=0.4286)
+Epoch 200/240 | loss=1.4881 | val_holistic(bleu=0.7519, chrf=0.7859, acc=0.7176, wer=0.4176) | val_hands(bleu=0.7334, acc=0.6941, wer=0.4313)
+Epoch 210/240 | loss=1.5036 | val_holistic(bleu=0.7362, chrf=0.7796, acc=0.7059, wer=0.4368) | val_hands(bleu=0.7584, acc=0.7176, wer=0.4368)
+Epoch 220/240 | loss=1.5094 | val_holistic(bleu=0.7520, chrf=0.7892, acc=0.7176, wer=0.4313) | val_hands(bleu=0.7612, acc=0.7176, wer=0.4286)
+Epoch 230/240 | loss=1.4934 | val_holistic(bleu=0.7348, chrf=0.7767, acc=0.7059, wer=0.4286) | val_hands(bleu=0.7407, acc=0.7059, wer=0.4396)
+Epoch 240/240 | loss=1.5157 | val_holistic(bleu=0.7348, chrf=0.7767, acc=0.7059, wer=0.4258) | val_hands(bleu=0.7500, acc=0.7176, wer=0.4396)
+=== FINAL CONTINUOUS ISL TEST REPORT ===
+{
+  "train_samples": 509,
+  "val_samples": 85,
+  "test_samples": 90,
+  "ctc_vocab_size": 229,
+  "en_vocab_size": 208,
+  "feature_transform": "isl-canonical-v2",
+  "beam_width": 4,
+  "test_holistic_bleu4": 0.7692,
+  "test_holistic_chrf": 0.7828,
+  "test_holistic_exact_acc": 0.7444,
+  "test_holistic_gloss_wer": 0.4536,
+  "test_hands_only_bleu4": 0.7365,
+  "test_hands_only_chrf": 0.7505,
+  "test_hands_only_exact_acc": 0.6889,
+  "test_hands_only_gloss_wer": 0.4845,
+  "val_holistic_bleu4": 0.7831,
+  "val_holistic_exact_acc": 0.7294,
+  "val_hands_only_bleu4": 0.7931,
+  "val_hands_only_exact_acc": 0.7412,
+  "include50_unseen_signer_2word_ctc_wer": 0.45,
+  "semantic_preservation_holistic": {
+    "negation_cases": 13.0,
+    "negation_preservation_rate": 0.8461538461538461,
+    "number_tokens": 0.0,
+    "number_preservation_rate": 1.0
+  },
+  "semantic_preservation_hands_only": {
+    "negation_cases": 13.0,
+    "negation_preservation_rate": 0.8461538461538461,
+    "number_tokens": 0.0,
+    "number_preservation_rate": 1.0
+  },
+  "f16_encoder_parity_max_diff": 0.0010245442390441895,
+  "trained_at": "2026-11-28T19:14:42.541893+00:00",
+  "training_seconds": 766.83
+}
+Bundle size: 2.13 MiB -> apps/flutter_app/assets/models/isl-continuous-translator-v6.json

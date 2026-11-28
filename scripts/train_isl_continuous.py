@@ -409,12 +409,28 @@ def train_and_export(args: argparse.Namespace) -> int:
             loss_ctc = ctc_criterion(log_probs, ctc_flat, enc_lens, ctc_len)
 
             dec_logits = model.forward_decoder(enc_out, enc_lens, tgt_b, teacher_forcing=tf_ratio)
-            loss_seq = F.cross_entropy(
+            per_sample_seq = F.cross_entropy(
                 dec_logits.reshape(-1, len(en_vocab)),
                 tgt_b[:, 1:].reshape(-1),
                 ignore_index=0,
                 label_smoothing=0.12,
-            )
+                reduction="none",
+            ).reshape(tgt_b.shape[0], -1).mean(dim=1)
+            if args.negation_weight > 0:
+                neg_ids = {
+                    en_vocab.index(t)
+                    for t in ("not", "no", "never", "cannot", "don't", "can't")
+                    if t in en_vocab
+                }
+                neg_mask = torch.tensor(
+                    [any(int(t) in neg_ids for t in row) for row in tgt_b[:, 1:]],
+                    dtype=torch.float32,
+                )
+                loss_seq = (
+                    per_sample_seq * (1.0 + args.negation_weight * neg_mask)
+                ).mean()
+            else:
+                loss_seq = per_sample_seq.mean()
             sent_logits = model.pool_cosine_logits(enc_out, enc_lens)
             loss_sent = F.cross_entropy(sent_logits, sent_b, label_smoothing=0.10)
             loss = loss_seq + 0.70 * loss_ctc + args.sent_weight * loss_sent
@@ -453,6 +469,7 @@ def train_and_export(args: argparse.Namespace) -> int:
             model.eval()
             tmp_manifest = export_model_manifest(
                 model,
+                model_version=args.model_version,
                 feature_mean=feat_mean,
                 feature_std=feat_std,
                 ctc_vocab=ctc_vocab,
@@ -488,6 +505,7 @@ def train_and_export(args: argparse.Namespace) -> int:
     # Final evaluation on strictly unseen test split (Holistic 115-dim and Mobile Hands-Only)
     prelim_manifest = export_model_manifest(
         model,
+        model_version=args.model_version,
         feature_mean=feat_mean,
         feature_std=feat_std,
         ctc_vocab=ctc_vocab,
@@ -560,6 +578,7 @@ def train_and_export(args: argparse.Namespace) -> int:
 
     final_manifest = export_model_manifest(
         model,
+        model_version=args.model_version,
         feature_mean=feat_mean,
         feature_std=feat_std,
         ctc_vocab=ctc_vocab,
@@ -587,7 +606,7 @@ def train_and_export(args: argparse.Namespace) -> int:
     report_payload = {
         "experiment_id": "isl-continuous-translator",
         "format_version": final_manifest["format_version"],
-        "model_version": "isl-continuous-translator-v1",
+        "model_version": args.model_version,
         "feature_schema": "isl-multimodal-holistic-v1",
         "feature_transform": FEATURE_TRANSFORM_V2,
         "data_is_synthetic": False,
@@ -653,6 +672,7 @@ def main() -> int:
     parser.add_argument("--report-out", type=Path, default=DEFAULT_REPORT_OUT)
     parser.add_argument("--pred-out", type=Path, default=DEFAULT_PRED_OUT)
     parser.add_argument("--parity-out", type=Path, default=DEFAULT_PARITY_OUT)
+    parser.add_argument("--model-version", default="isl-continuous-translator-v1")
     parser.add_argument("--train", action="store_true")
     parser.add_argument("--epochs", type=int, default=160)
     parser.add_argument("--batch-size", type=int, default=16)
@@ -661,6 +681,7 @@ def main() -> int:
     parser.add_argument("--gru-hidden", type=int, default=128)
     parser.add_argument("--dropout", type=float, default=0.28)
     parser.add_argument("--sent-weight", type=float, default=0.7)
+    parser.add_argument("--negation-weight", type=float, default=0.0)
     parser.add_argument("--beam-width", type=int, default=4)
     parser.add_argument("--max-frames", type=int, default=64)
     parser.add_argument("--seed", type=int, default=42)

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/inference/manifest_model.dart';
@@ -34,6 +35,10 @@ class IslInferenceService {
       'assets/models/isl-temporal-seq-v1.json';
   static const String defaultAslAssetPath =
       'assets/models/asl-temporal-seq-v1.json';
+  static const String defaultIslProtoAssetPath =
+      'assets/models/isl-proto-encoder-v1.json';
+  static const String defaultAslProtoAssetPath =
+      'assets/models/asl-proto-encoder-v1.json';
   static const Set<String> defaultNegativeLabels = {
     'no_gesture',
     'no_sign',
@@ -49,6 +54,7 @@ class IslInferenceService {
   MlpEngine? _engine;
   IslModelAvailability _availability = IslModelAvailability.unknown;
   String? _errorMessage;
+  Future<IslModelAvailability>? _inFlightLoad;
 
   IslModelAvailability get availability => _availability;
   bool get isAvailable =>
@@ -86,7 +92,23 @@ class IslInferenceService {
     if (_availability == IslModelAvailability.available && _engine != null) {
       return _availability;
     }
+    final existing = _inFlightLoad;
+    if (existing != null) {
+      return existing;
+    }
 
+    final future = _performLoad();
+    _inFlightLoad = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightLoad, future)) {
+        _inFlightLoad = null;
+      }
+    }
+  }
+
+  Future<IslModelAvailability> _performLoad() async {
     try {
       final raw = await _assetLoader(assetPath);
       if (raw == null || raw.trim().isEmpty) {
@@ -95,7 +117,9 @@ class IslInferenceService {
         _availability = IslModelAvailability.unavailable;
         return _availability;
       }
-      final manifest = parseManifestString(raw);
+      final manifest = raw.length > 512 * 1024
+          ? await compute(parseManifestString, raw)
+          : parseManifestString(raw);
       const temporalDim =
           TemporalLandmarkBuffer.defaultMaxFrames * BimanualFeatureExtractor.featureDim;
       if (manifest.inputSize != BimanualFeatureExtractor.featureDim &&

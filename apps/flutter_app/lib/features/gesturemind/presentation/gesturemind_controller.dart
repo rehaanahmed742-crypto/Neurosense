@@ -11,8 +11,11 @@ import '../../../core/accessibility/feedback.dart';
 import '../../../core/accessibility/voice_feedback.dart';
 import '../../../core/inference/manifest_model.dart';
 import '../../../core/inference/mlp_engine.dart';
+import '../../sharedcontext/data/speech_service.dart';
 import '../data/camera_frame_conversion.dart';
 import '../data/isl_inference_service.dart';
+import '../data/isl_prototype_service.dart';
+import '../domain/frame_scheduler.dart';
 import '../domain/landmark_features.dart';
 import '../domain/multi_hand_landmarks.dart';
 import '../domain/temporal_landmark_buffer.dart';
@@ -23,7 +26,29 @@ enum GestureMindStatus { idle, starting, running, stopping, error, unsupported }
 
 enum GestureRecognitionMode { genericGestures, isl, asl }
 
-enum IslTaskMode { alphabetDigits, isolatedWords }
+enum IslTaskMode { alphabetDigits, isolatedWords, prototype10k }
+
+enum AslTaskMode { dailyWords, prototypeIndex }
+
+/// Single turn in the live face-to-face Deaf <-> Hearing conversation bridge.
+@immutable
+class BridgeTurn {
+  const BridgeTurn({
+    required this.role,
+    required this.text,
+    required this.timestamp,
+    required this.languageTag,
+  });
+
+  /// `'signer'` or `'speaker'`.
+  final String role;
+  final String text;
+  final DateTime timestamp;
+  final String languageTag;
+
+  bool get isSigner => role == 'signer';
+  bool get isSpeaker => role == 'speaker';
+}
 
 /// Narrow camera session boundary so [GestureMindController] can be unit-tested
 /// without platform camera channels.
@@ -105,6 +130,107 @@ class _RealHandLandmarkerSession implements HandLandmarkerSession {
   Future<void> dispose() => _landmarker.dispose();
 }
 
+/// Immutable snapshot driving targeted landmark & status overlays without
+/// rebuilding the camera preview or prediction cards.
+@immutable
+class GestureOverlayState {
+  const GestureOverlayState({
+    this.hands = const [],
+    this.frameSize,
+    this.frameRotation = 0,
+    this.frameMirrored = false,
+    this.handCount = 0,
+    this.temporalBufferedFrames = 0,
+    this.fitMode = PreviewFitMode.contain,
+    this.showFramingGuide = false,
+  });
+
+  final List<List<NormalizedLandmark>> hands;
+  final Size? frameSize;
+  final int frameRotation;
+  final bool frameMirrored;
+  final int handCount;
+  final int temporalBufferedFrames;
+  final PreviewFitMode fitMode;
+  final bool showFramingGuide;
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other is GestureOverlayState &&
+            listEquals(other.hands, hands) &&
+            other.frameSize == frameSize &&
+            other.frameRotation == frameRotation &&
+            other.frameMirrored == frameMirrored &&
+            other.handCount == handCount &&
+            other.temporalBufferedFrames == temporalBufferedFrames &&
+            other.fitMode == fitMode &&
+            other.showFramingGuide == showFramingGuide);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        Object.hashAll(hands),
+        frameSize,
+        frameRotation,
+        frameMirrored,
+        handCount,
+        temporalBufferedFrames,
+        fitMode,
+        showFramingGuide,
+      );
+}
+
+/// Immutable snapshot driving targeted recognition-result UI updates.
+@immutable
+class GesturePredictionState {
+  const GesturePredictionState({
+    this.prediction,
+    this.islStabilizedLabel,
+    this.pendingCandidate,
+    this.topSignMatches = const [],
+    this.activeSignModelAvailable = false,
+    this.islModelAvailability = IslModelAvailability.unknown,
+    this.islModelVersion,
+    this.confidenceThreshold = 0.6,
+  });
+
+  final GesturePrediction? prediction;
+  final String? islStabilizedLabel;
+  final String? pendingCandidate;
+  final List<IslPrototypeMatch> topSignMatches;
+  final bool activeSignModelAvailable;
+  final IslModelAvailability islModelAvailability;
+  final String? islModelVersion;
+  final double confidenceThreshold;
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other is GesturePredictionState &&
+            identical(other.prediction, prediction) &&
+            other.islStabilizedLabel == islStabilizedLabel &&
+            other.pendingCandidate == pendingCandidate &&
+            listEquals(other.topSignMatches, topSignMatches) &&
+            other.activeSignModelAvailable == activeSignModelAvailable &&
+            other.islModelAvailability == islModelAvailability &&
+            other.islModelVersion == islModelVersion &&
+            other.confidenceThreshold == confidenceThreshold);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        prediction,
+        islStabilizedLabel,
+        pendingCandidate,
+        Object.hashAll(topSignMatches),
+        activeSignModelAvailable,
+        islModelAvailability,
+        islModelVersion,
+        confidenceThreshold,
+      );
+}
+
 class _FrameMetadata {
   const _FrameMetadata({
     required this.size,
@@ -117,10 +243,8 @@ class _FrameMetadata {
   final bool mirrored;
 }
 
-/// Owns the camera pipeline and runs gesture or bimanual ISL inference off-screen.
-///
-/// Frames are dropped by the MediaPipe live stream when inference cannot keep
-/// up; we never queue frames ourselves.
+/// Owns the camera pipeline and runs gesture or bimanual ISL inference off-screen
+/// using a bounded latest-frame adaptive scheduler (`maxInFlight = 1`).
 class GestureMindController extends ChangeNotifier {
   GestureMindController({
     MlpEngine? engine,
@@ -134,15 +258,22 @@ class GestureMindController extends ChangeNotifier {
     IslInferenceService? islService,
     IslInferenceService? islTemporalService,
     IslInferenceService? aslService,
+    IslPrototypeService? islProtoService,
+    IslPrototypeService? aslProtoService,
+    SpeechRecognizer? speechRecognizer,
+    Future<bool> Function()? microphonePermission,
     TemporalLandmarkBuffer? temporalBuffer,
     TemporalSignStabilizer? signStabilizer,
     BimanualFeatureExtractor? bimanualExtractor,
     GestureRecognitionMode initialMode = GestureRecognitionMode.genericGestures,
     IslTaskMode initialIslTaskMode = IslTaskMode.alphabetDigits,
+    AslTaskMode initialAslTaskMode = AslTaskMode.dailyWords,
   })  : _engine = engine,
         _engineLoader = engineLoader,
         _enumerateCameras = cameraEnumerator ?? availableCameras,
         _cameraPermission = cameraPermission ?? _defaultCameraPermission,
+        _microphonePermission =
+            microphonePermission ?? _defaultMicrophonePermission,
         _cameraFactory = cameraFactory ?? _defaultCameraFactory,
         _landmarkerFactory = landmarkerFactory ?? _defaultLandmarkerFactory,
         _now = clock ?? DateTime.now,
@@ -151,18 +282,32 @@ class GestureMindController extends ChangeNotifier {
             IslInferenceService(assetPath: IslInferenceService.defaultTemporalAssetPath),
         _aslService = aslService ??
             IslInferenceService(assetPath: IslInferenceService.defaultAslAssetPath),
+        _islProtoService = islProtoService ??
+            IslPrototypeService(
+              assetPath: IslPrototypeService.defaultIslProtoAssetPath,
+            ),
+        _aslProtoService = aslProtoService ??
+            IslPrototypeService(
+              assetPath: IslPrototypeService.defaultAslProtoAssetPath,
+            ),
+        _speechRecognizer = speechRecognizer ?? PluginSpeechRecognizer(),
         _temporalBuffer = temporalBuffer ?? TemporalLandmarkBuffer(),
         _signStabilizer = signStabilizer ?? TemporalSignStabilizer(),
         _bimanualExtractor =
             bimanualExtractor ?? const BimanualFeatureExtractor(),
         _mode = initialMode,
-        _islTaskMode = initialIslTaskMode {
+        _islTaskMode = initialIslTaskMode,
+        _aslTaskMode = initialAslTaskMode {
     _lifecycleListener = AppLifecycleListener(onStateChange: _onLifecycle);
+    _speechResultSub = _speechRecognizer.results.listen(_onHearingSpeechResult);
+    _speechErrorSub = _speechRecognizer.errors.listen(_onHearingSpeechError);
+    _speechStatusSub = _speechRecognizer.statuses.listen(_onHearingSpeechStatus);
   }
 
   static const Set<String> negativeLabels = {'no_gesture'};
   static const int _maxFrameMetadataEntries = 32;
   static const int _maxCompositionHistory = 40;
+  static const int _maxBridgeTurns = 30;
   static const Duration _feedbackCooldown = Duration(milliseconds: 1500);
 
   late final AppLifecycleListener _lifecycleListener;
@@ -171,23 +316,44 @@ class GestureMindController extends ChangeNotifier {
   final Future<MlpEngine> Function()? _engineLoader;
   final Future<List<CameraDescription>> Function() _enumerateCameras;
   final Future<bool> Function() _cameraPermission;
+  final Future<bool> Function() _microphonePermission;
   final GestureCameraSession Function(CameraDescription description) _cameraFactory;
   final Future<HandLandmarkerSession> Function() _landmarkerFactory;
   final DateTime Function() _now;
   final IslInferenceService _islService;
   final IslInferenceService _islTemporalService;
   final IslInferenceService _aslService;
+  final IslPrototypeService _islProtoService;
+  final IslPrototypeService _aslProtoService;
+  final SpeechRecognizer _speechRecognizer;
   final TemporalLandmarkBuffer _temporalBuffer;
   final TemporalSignStabilizer _signStabilizer;
   final BimanualFeatureExtractor _bimanualExtractor;
+
+  late final StreamSubscription<SpeechEvent> _speechResultSub;
+  late final StreamSubscription<String> _speechErrorSub;
+  late final StreamSubscription<String> _speechStatusSub;
 
   GestureRecognitionMode _mode;
   GestureRecognitionMode get mode => _mode;
   IslTaskMode _islTaskMode;
   IslTaskMode get islTaskMode => _islTaskMode;
+  AslTaskMode _aslTaskMode;
+  AslTaskMode get aslTaskMode => _aslTaskMode;
   bool get _isSignLanguageMode =>
       _mode == GestureRecognitionMode.isl ||
       _mode == GestureRecognitionMode.asl;
+  bool get _isPrototypeModeActive =>
+      (_mode == GestureRecognitionMode.isl &&
+          _islTaskMode == IslTaskMode.prototype10k) ||
+      (_mode == GestureRecognitionMode.asl &&
+          _aslTaskMode == AslTaskMode.prototypeIndex);
+  IslPrototypeService? get _activeProtoService {
+    if (_mode == GestureRecognitionMode.isl) return _islProtoService;
+    if (_mode == GestureRecognitionMode.asl) return _aslProtoService;
+    return null;
+  }
+
   IslInferenceService get _activeSignService {
     if (_mode == GestureRecognitionMode.asl) return _aslService;
     return _islTaskMode == IslTaskMode.alphabetDigits
@@ -213,8 +379,29 @@ class GestureMindController extends ChangeNotifier {
   int _inferenceGeneration = 0;
 
   bool _disposed = false;
-  bool _loadingIsl = false;
+  Future<void>? _islLoadInFlight;
   DateTime _lastUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastMetricsUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+
+  final LatestFrameScheduler _scheduler = LatestFrameScheduler();
+  Uint8List? _reusableRgbBuffer;
+  PreviewFitMode _previewFitMode = PreviewFitMode.contain;
+  bool _showFramingGuide = false;
+  bool _autoSpeakGeneric = true;
+
+  PreviewFitMode get previewFitMode => _previewFitMode;
+  bool get showFramingGuide => _showFramingGuide;
+  bool get autoSpeakGeneric => _autoSpeakGeneric;
+  GestureMindPerformanceSnapshot get performanceSnapshot => _scheduler.snapshot();
+
+  final ValueNotifier<GestureOverlayState> overlayListenable =
+      ValueNotifier<GestureOverlayState>(const GestureOverlayState());
+  final ValueNotifier<GesturePredictionState> predictionListenable =
+      ValueNotifier<GesturePredictionState>(const GesturePredictionState());
+  final ValueNotifier<GestureMindPerformanceSnapshot> performanceListenable =
+      ValueNotifier<GestureMindPerformanceSnapshot>(
+    const GestureMindPerformanceSnapshot(),
+  );
 
   GestureCameraSession? _camera;
   List<CameraDescription> _cameras = [];
@@ -245,6 +432,15 @@ class GestureMindController extends ChangeNotifier {
   /// Candidate ISL sign ready for explicit user confirmation into composed text.
   String? pendingCandidate;
 
+  /// Top-3 retrieved prototype matches when a prototype encoder mode is active.
+  List<IslPrototypeMatch> topSignMatches = const [];
+
+  final List<BridgeTurn> _bridgeTurns = <BridgeTurn>[];
+  bool isHearingMicListening = false;
+  String hearingLiveTranscript = '';
+  String? hearingMicError;
+  bool _committedCurrentTranscript = false;
+
   final List<String> _composedTokens = <String>[];
   final List<List<String>> _compositionHistory = <List<String>>[];
 
@@ -260,14 +456,23 @@ class GestureMindController extends ChangeNotifier {
   CameraController? get camera => _camera?.controller;
   bool get isRunning => status == GestureMindStatus.running;
 
-  bool get activeSignModelAvailable => _activeSignService.isAvailable;
-  bool get islModelAvailable => _activeSignService.isAvailable;
-  IslModelAvailability get islModelAvailability => _activeSignService.availability;
-  String? get islModelError => _activeSignService.errorMessage;
-  String? get islModelVersion => _activeSignService.modelVersion;
+  bool get activeSignModelAvailable => _isPrototypeModeActive
+      ? (_activeProtoService?.isAvailable ?? false)
+      : _activeSignService.isAvailable;
+  bool get islModelAvailable => activeSignModelAvailable;
+  IslModelAvailability get islModelAvailability => _isPrototypeModeActive
+      ? (_activeProtoService?.availability ?? IslModelAvailability.unavailable)
+      : _activeSignService.availability;
+  String? get islModelError => _isPrototypeModeActive
+      ? _activeProtoService?.errorMessage
+      : _activeSignService.errorMessage;
+  String? get islModelVersion => _isPrototypeModeActive
+      ? _activeProtoService?.modelVersion
+      : _activeSignService.modelVersion;
   int get temporalBufferedFrames => _temporalBuffer.length;
   bool get temporalWindowValid => _temporalBuffer.hasValidWindow;
 
+  List<BridgeTurn> get bridgeTurns => List<BridgeTurn>.unmodifiable(_bridgeTurns);
   List<String> get composedTokens => List<String>.unmodifiable(_composedTokens);
   bool get canUndoComposition => _compositionHistory.isNotEmpty;
 
@@ -300,6 +505,9 @@ class GestureMindController extends ChangeNotifier {
   static Future<bool> _defaultCameraPermission() async =>
       (await Permission.camera.request()).isGranted;
 
+  static Future<bool> _defaultMicrophonePermission() async =>
+      (await Permission.microphone.request()).isGranted;
+
   static GestureCameraSession _defaultCameraFactory(CameraDescription description) {
     return _RealCameraSession(
       CameraController(
@@ -327,7 +535,88 @@ class GestureMindController extends ChangeNotifier {
   }
 
   void _safeNotifyListeners() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _publishOverlayAndPrediction(forceMetrics: true);
+    notifyListeners();
+  }
+
+  void _publishOverlayAndPrediction({bool forceMetrics = false}) {
+    if (_disposed) return;
+    overlayListenable.value = GestureOverlayState(
+      hands: overlayHands,
+      frameSize: frameSize,
+      frameRotation: frameRotation,
+      frameMirrored: frameMirrored,
+      handCount: handCount,
+      temporalBufferedFrames: _temporalBuffer.length,
+      fitMode: _previewFitMode,
+      showFramingGuide: _showFramingGuide,
+    );
+    predictionListenable.value = GesturePredictionState(
+      prediction: prediction,
+      islStabilizedLabel: islStabilizedLabel,
+      pendingCandidate: pendingCandidate,
+      topSignMatches: topSignMatches,
+      activeSignModelAvailable: activeSignModelAvailable,
+      islModelAvailability: islModelAvailability,
+      islModelVersion: islModelVersion,
+      confidenceThreshold: confidenceThreshold,
+    );
+    final now = _now();
+    if (forceMetrics ||
+        now.difference(_lastMetricsUpdate) >= const Duration(milliseconds: 500)) {
+      _lastMetricsUpdate = now;
+      performanceListenable.value = _scheduler.snapshot();
+    }
+  }
+
+  void setPreviewFitMode(PreviewFitMode nextMode) {
+    if (_disposed || _previewFitMode == nextMode) return;
+    _previewFitMode = nextMode;
+    _publishOverlayAndPrediction();
+    notifyListeners();
+  }
+
+  void togglePreviewFitMode() {
+    setPreviewFitMode(
+      _previewFitMode == PreviewFitMode.contain
+          ? PreviewFitMode.cover
+          : PreviewFitMode.contain,
+    );
+  }
+
+  void toggleFramingGuide([bool? value]) {
+    if (_disposed) return;
+    final next = value ?? !_showFramingGuide;
+    if (_showFramingGuide == next) return;
+    _showFramingGuide = next;
+    _publishOverlayAndPrediction();
+    notifyListeners();
+  }
+
+  void setAutoSpeakGeneric(bool value) {
+    if (_disposed || _autoSpeakGeneric == value) return;
+    _autoSpeakGeneric = value;
+    if (!value) {
+      unawaited(AppVoice.stop());
+    }
+    notifyListeners();
+  }
+
+  /// Replaces composed text with an explicitly user-edited string.
+  void setComposedText(String rawText) {
+    if (_disposed) return;
+    final trimmed = rawText.trim();
+    _pushCompositionSnapshot();
+    _composedTokens.clear();
+    if (trimmed.isNotEmpty) {
+      for (final token in trimmed.split(RegExp(r'\s+'))) {
+        if (token.isNotEmpty) {
+          _composedTokens.add(token);
+        }
+      }
+    }
+    _safeNotifyListeners();
   }
 
   /// Formats a raw sign label (e.g. `thank_you`) cleanly for display/speech.
@@ -354,6 +643,7 @@ class GestureMindController extends ChangeNotifier {
     overlayHands = const [];
     islStabilizedLabel = null;
     pendingCandidate = null;
+    topSignMatches = const [];
     _safeNotifyListeners();
 
     if (_isSignLanguageMode) {
@@ -373,6 +663,7 @@ class GestureMindController extends ChangeNotifier {
     prediction = null;
     islStabilizedLabel = null;
     pendingCandidate = null;
+    topSignMatches = const [];
     _safeNotifyListeners();
 
     if (_mode == GestureRecognitionMode.isl) {
@@ -380,14 +671,60 @@ class GestureMindController extends ChangeNotifier {
     }
   }
 
+  Future<void> setAslTaskMode(AslTaskMode nextTaskMode) async {
+    if (_disposed || _aslTaskMode == nextTaskMode) return;
+    _aslTaskMode = nextTaskMode;
+    final modeGen = ++_generation;
+    _inferenceGeneration++;
+    _temporalBuffer.reset();
+    _signStabilizer.reset();
+    _lastIslTimestamp = -1;
+    _lastFeatures = null;
+    prediction = null;
+    islStabilizedLabel = null;
+    pendingCandidate = null;
+    topSignMatches = const [];
+    _safeNotifyListeners();
+
+    if (_mode == GestureRecognitionMode.asl) {
+      await _ensureIslLoaded(modeGen);
+    }
+  }
+
   Future<void> _ensureIslLoaded(int expectedGeneration) async {
+    if (_disposed) return;
+    if (_islLoadInFlight != null) {
+      await _islLoadInFlight;
+      if (_disposed || expectedGeneration != _generation) return;
+    }
+    if (!_isSignLanguageMode) return;
+    if (_isPrototypeModeActive) {
+      final protoService = _activeProtoService;
+      if (protoService == null || protoService.isAvailable) return;
+      final loadFuture = protoService.load().then((_) {});
+      _islLoadInFlight = loadFuture;
+      try {
+        await loadFuture;
+      } finally {
+        if (identical(_islLoadInFlight, loadFuture)) {
+          _islLoadInFlight = null;
+        }
+      }
+      if (_disposed || expectedGeneration != _generation) return;
+      _safeNotifyListeners();
+      return;
+    }
+
     final service = _activeSignService;
-    if (_disposed || _loadingIsl || service.isAvailable) return;
-    _loadingIsl = true;
+    if (service.isAvailable) return;
+    final loadFuture = service.load().then((_) {});
+    _islLoadInFlight = loadFuture;
     try {
-      await service.load();
+      await loadFuture;
     } finally {
-      _loadingIsl = false;
+      if (identical(_islLoadInFlight, loadFuture)) {
+        _islLoadInFlight = null;
+      }
     }
     if (_disposed || expectedGeneration != _generation) return;
     _safeNotifyListeners();
@@ -415,7 +752,169 @@ class GestureMindController extends ChangeNotifier {
   Future<void> confirmAndSpeakCandidateSign({double rate = 1.0}) async {
     final confirmed = _consumePendingCandidate();
     if (confirmed == null) return;
+    recordSignerTurn(confirmed);
     await AppVoice.speakNow(confirmed, rate: rate);
+  }
+
+  /// Confirms a specific sign candidate (such as one of the Top-3 prototype
+  /// matches) directly into composed text and optionally speaks it aloud.
+  void confirmSpecificCandidate(
+    String label, {
+    bool speak = false,
+    double rate = 1.0,
+  }) {
+    if (_disposed) return;
+    final trimmed = label.trim();
+    if (trimmed.isEmpty) return;
+    final formatted = formatSignLabel(trimmed);
+    _pushCompositionSnapshot();
+    _composedTokens.add(formatted);
+    pendingCandidate = null;
+    _safeNotifyListeners();
+    if (speak) {
+      recordSignerTurn(formatted);
+      unawaited(AppVoice.speakNow(formatted, rate: rate));
+    }
+  }
+
+  /// Records a confirmed/spoken signer message into the Two-Way Bridge thread.
+  void recordSignerTurn(String text) {
+    if (_disposed) return;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    _appendBridgeTurn(
+      role: 'signer',
+      text: trimmed,
+      languageTag: _mode == GestureRecognitionMode.asl ? 'ASL' : 'ISL',
+    );
+    _safeNotifyListeners();
+  }
+
+  /// Starts listening to a hearing speaker via microphone for live captions and
+  /// sign reference lookup inside GestureMind.
+  Future<void> startHearingVoiceReply() async {
+    if (_disposed || isHearingMicListening) return;
+    hearingMicError = null;
+    hearingLiveTranscript = '';
+    _committedCurrentTranscript = false;
+    _safeNotifyListeners();
+
+    final granted = await _microphonePermission();
+    if (_disposed) return;
+    if (!granted) {
+      hearingMicError =
+          'Microphone permission was denied. Allow microphone access to transcribe hearing speech.';
+      isHearingMicListening = false;
+      _safeNotifyListeners();
+      return;
+    }
+
+    try {
+      final ok = _speechRecognizer.isAvailable
+          ? true
+          : await _speechRecognizer.initialize();
+      if (_disposed) return;
+      if (!ok) {
+        hearingMicError =
+            'Speech recognition is not available on this device.';
+        isHearingMicListening = false;
+        _safeNotifyListeners();
+        return;
+      }
+      await _speechRecognizer.start();
+      if (_disposed) return;
+      isHearingMicListening = true;
+      _safeNotifyListeners();
+    } catch (error) {
+      if (_disposed) return;
+      isHearingMicListening = false;
+      hearingMicError = 'Could not start speech recognition: $error';
+      _safeNotifyListeners();
+    }
+  }
+
+  /// Stops microphone listening and commits any pending live transcript into
+  /// [bridgeTurns] as a `'speaker'` turn.
+  Future<void> stopHearingVoiceReply() async {
+    if (_disposed) return;
+    if (isHearingMicListening) {
+      try {
+        await _speechRecognizer.stop();
+      } catch (_) {
+        // Best-effort stop; transcript finalization still completes.
+      }
+      if (_disposed) return;
+    }
+    isHearingMicListening = false;
+    final trimmed = hearingLiveTranscript.trim();
+    if (trimmed.isNotEmpty && !_committedCurrentTranscript) {
+      _appendBridgeTurn(role: 'speaker', text: trimmed, languageTag: 'EN');
+      _committedCurrentTranscript = true;
+    }
+    _safeNotifyListeners();
+  }
+
+  void clearBridgeTurns() {
+    if (_disposed) return;
+    _bridgeTurns.clear();
+    hearingLiveTranscript = '';
+    hearingMicError = null;
+    _committedCurrentTranscript = false;
+    _safeNotifyListeners();
+  }
+
+  void _appendBridgeTurn({
+    required String role,
+    required String text,
+    required String languageTag,
+  }) {
+    _bridgeTurns.add(
+      BridgeTurn(
+        role: role,
+        text: text,
+        timestamp: _now(),
+        languageTag: languageTag,
+      ),
+    );
+    while (_bridgeTurns.length > _maxBridgeTurns) {
+      _bridgeTurns.removeAt(0);
+    }
+  }
+
+  void _onHearingSpeechResult(SpeechEvent event) {
+    if (_disposed) return;
+    hearingLiveTranscript = event.text;
+    final trimmed = event.text.trim();
+    if (event.finalResult) {
+      if (trimmed.isNotEmpty && !_committedCurrentTranscript) {
+        _appendBridgeTurn(role: 'speaker', text: trimmed, languageTag: 'EN');
+        _committedCurrentTranscript = true;
+      }
+    } else {
+      _committedCurrentTranscript = false;
+    }
+    _safeNotifyListeners();
+  }
+
+  void _onHearingSpeechError(String error) {
+    if (_disposed || !isHearingMicListening) return;
+    isHearingMicListening = false;
+    hearingMicError = 'Speech recognition failed: $error';
+    _safeNotifyListeners();
+  }
+
+  void _onHearingSpeechStatus(String recognizerStatus) {
+    if (_disposed) return;
+    if ((recognizerStatus == 'notListening' || recognizerStatus == 'done') &&
+        isHearingMicListening) {
+      isHearingMicListening = false;
+      final trimmed = hearingLiveTranscript.trim();
+      if (trimmed.isNotEmpty && !_committedCurrentTranscript) {
+        _appendBridgeTurn(role: 'speaker', text: trimmed, languageTag: 'EN');
+        _committedCurrentTranscript = true;
+      }
+      _safeNotifyListeners();
+    }
   }
 
   /// Dismisses [pendingCandidate] without appending it.
@@ -551,6 +1050,7 @@ class GestureMindController extends ChangeNotifier {
     overlayLandmarks = null;
     overlayHands = const [];
     islStabilizedLabel = null;
+    topSignMatches = const [];
     frameSize = null;
     frameRotation = 0;
     frameMirrored = false;
@@ -563,6 +1063,8 @@ class GestureMindController extends ChangeNotifier {
       return;
     }
 
+    final swCamera = Stopwatch()..start();
+    final swModel = Stopwatch()..start();
     GestureCameraSession? createdCamera;
     HandLandmarkerSession? createdLandmarker;
     try {
@@ -593,11 +1095,17 @@ class GestureMindController extends ChangeNotifier {
 
       // Preload the active mode's model in parallel with camera initialization
       // and HandLandmarker creation so first-hand inference has no extra latency.
-      final modelFuture = _isSignLanguageMode
-          ? _activeSignService.load().then((_) {})
-          : (_engineCache ??= _loadEngine()).then((engine) {
-              _loadedEngine = engine;
-            });
+      final modelFuture = (_isSignLanguageMode
+              ? (_isPrototypeModeActive
+                  ? (_activeProtoService?.load().then((_) {}) ?? Future<void>.value())
+                  : _activeSignService.load().then((_) {}))
+              : (_engineCache ??= _loadEngine()).then((engine) {
+                  _loadedEngine = engine;
+                }))
+          .whenComplete(() {
+        swModel.stop();
+        _scheduler.modelLoadMs = swModel.elapsedMilliseconds;
+      });
       final camera = _cameraFactory(selected);
       createdCamera = camera;
       final landmarkerFuture = _landmarkerFactory().then((landmarker) {
@@ -606,7 +1114,10 @@ class GestureMindController extends ChangeNotifier {
       });
 
       await Future.wait<void>([
-        camera.initialize(),
+        camera.initialize().whenComplete(() {
+          swCamera.stop();
+          _scheduler.cameraInitMs = swCamera.elapsedMilliseconds;
+        }),
         landmarkerFuture,
         modelFuture,
       ]);
@@ -622,6 +1133,7 @@ class GestureMindController extends ChangeNotifier {
       createdLandmarker = null;
       _results = _landmarker!.results.listen(_onResult, onError: _onResultError);
 
+      _scheduler.resetSession(preserveInitTimings: true);
       _clock = Stopwatch()..start();
       _lastTimestamp = -1;
       _setInitialFrameMetrics(selected, camera.deviceOrientation);
@@ -654,6 +1166,14 @@ class GestureMindController extends ChangeNotifier {
     if (_disposed || landmarker == null || camera == null) return;
     if (status != GestureMindStatus.running) return;
 
+    final now = _now();
+    // Bounded latest-frame adaptive gate: drop busy or throttled frames BEFORE
+    // paying YUV->RGB conversion or platform/isolate transfer overhead.
+    final decision = _scheduler.evaluateIncoming(now);
+    if (decision != FrameDispatchDecision.dispatchNow) {
+      return;
+    }
+
     final sensorOrientation = camera.description.sensorOrientation;
     final isFront = camera.description.lensDirection == CameraLensDirection.front;
     final rotation = uprightRotationDegrees(
@@ -666,12 +1186,26 @@ class GestureMindController extends ChangeNotifier {
 
     var timestamp = _clock.elapsedMilliseconds;
     if (timestamp <= _lastTimestamp) timestamp = _lastTimestamp + 1;
+    timestamp = _scheduler.nextMonotonicTimestamp(timestamp);
     _lastTimestamp = timestamp;
 
     try {
-      // Convert synchronously inside try/catch so invalid frames or unsupported
-      // formats increment rejectedFrames instead of crashing the liveStream.
-      final visionImage = visionImageFromCameraImage(image);
+      final swConvert = Stopwatch()..start();
+      final maxDim = _scheduler.emaInferenceMs > 90.0 ? 480 : 640;
+      if (image.format.group == ImageFormatGroup.yuv420 &&
+          image.planes.length == 3) {
+        final requiredCap = image.width * image.height * 3;
+        if (_reusableRgbBuffer == null ||
+            _reusableRgbBuffer!.length < requiredCap) {
+          _reusableRgbBuffer = Uint8List(requiredCap);
+        }
+      }
+      final visionImage = visionImageFromCameraImage(
+        image,
+        reusableRgbBuffer: _reusableRgbBuffer,
+        maxDimension: maxDim,
+      );
+      swConvert.stop();
       frameSize = size;
       frameRotation = rotation;
       frameMirrored = mirrored;
@@ -683,6 +1217,11 @@ class GestureMindController extends ChangeNotifier {
       while (_frameMetadata.length > _maxFrameMetadataEntries) {
         _frameMetadata.remove(_frameMetadata.keys.first);
       }
+      _scheduler.markDispatched(
+        timestampMs: timestamp,
+        now: now,
+        conversionMs: swConvert.elapsedMicroseconds / 1000.0,
+      );
       landmarker.detectAsync(
         visionImage,
         timestampMilliseconds: timestamp,
@@ -690,23 +1229,35 @@ class GestureMindController extends ChangeNotifier {
       );
     } catch (_) {
       _frameMetadata.remove(timestamp);
+      _scheduler.markDispatchFailed();
       rejectedFrames++; // Drop this frame; the stream keeps running.
     }
   }
 
-  void _notifyThrottled() {
+  void _notifyThrottled({bool forcePredictionSync = false}) {
     if (_disposed) return;
+    _publishOverlayAndPrediction();
     final now = _now();
-    if (now.difference(_lastUiUpdate) >= const Duration(milliseconds: 100)) {
+    if (forcePredictionSync ||
+        now.difference(_lastUiUpdate) >= const Duration(milliseconds: 100)) {
       _lastUiUpdate = now;
-      _safeNotifyListeners();
+      notifyListeners();
     }
   }
 
   void _onResult(HandLandmarkerResult result) {
     if (_disposed || status != GestureMindStatus.running) return;
 
+    final now = _now();
+    final swFeature = Stopwatch()..start();
     final ts = result.timestampMilliseconds;
+    if (!_scheduler.completeResult(timestampMs: ts, now: now)) {
+      if (ts != null) {
+        _frameMetadata.remove(ts);
+      }
+      return;
+    }
+
     final meta = ts != null ? _frameMetadata.remove(ts) : null;
     if (ts != null) {
       _frameMetadata.removeWhere((key, _) => key < ts);
@@ -721,6 +1272,8 @@ class GestureMindController extends ChangeNotifier {
 
     if (_isSignLanguageMode) {
       _onIslResult(result, ts: ts, rotation: rotation);
+      swFeature.stop();
+      _scheduler.lastFeatureMs = swFeature.elapsedMicroseconds / 1000.0;
       return;
     }
 
@@ -773,6 +1326,8 @@ class GestureMindController extends ChangeNotifier {
     final loaded = _loadedEngine;
     if (loaded != null) {
       _applyPrediction(loaded, features);
+      swFeature.stop();
+      _scheduler.lastFeatureMs = swFeature.elapsedMicroseconds / 1000.0;
       return;
     }
 
@@ -826,6 +1381,7 @@ class GestureMindController extends ChangeNotifier {
       overlayLandmarks = null;
       overlayHands = const [];
       islStabilizedLabel = null;
+      topSignMatches = const [];
       rejectedFrames++;
       _notifyThrottled();
       return;
@@ -852,14 +1408,14 @@ class GestureMindController extends ChangeNotifier {
     _lastFeatures = features;
     _inferenceGeneration++;
 
-    final activeSign = _activeSignService;
-    if (!activeSign.isAvailable) {
-      if (activeSign.availability == IslModelAvailability.unknown) {
+    if (!activeSignModelAvailable) {
+      if (islModelAvailability == IslModelAvailability.unknown) {
         unawaited(_ensureIslLoaded(_generation));
       }
       // Never substitute HaGRIDv2 generic gesture outputs for ISL or ASL.
       prediction = null;
       islStabilizedLabel = null;
+      topSignMatches = const [];
       _notifyThrottled();
       return;
     }
@@ -868,15 +1424,29 @@ class GestureMindController extends ChangeNotifier {
       _signStabilizer.observe(label: null);
       prediction = null;
       islStabilizedLabel = null;
+      topSignMatches = const [];
       _notifyThrottled();
       return;
     }
 
-    final rawPrediction = activeSign.classify(
-      frameFeatures: features,
-      sequence: _temporalBuffer.sequence(),
-      threshold: confidenceThreshold,
-    );
+    final GesturePrediction? rawPrediction;
+    if (_isPrototypeModeActive) {
+      final protoService = _activeProtoService;
+      final protoPred = protoService?.classify(
+        _temporalBuffer.sequence(),
+        topK: 3,
+        threshold: confidenceThreshold,
+      );
+      topSignMatches = protoPred?.matches ?? const [];
+      rawPrediction = _predictionFromPrototype(protoPred);
+    } else {
+      topSignMatches = const [];
+      rawPrediction = _activeSignService.classify(
+        frameFeatures: features,
+        sequence: _temporalBuffer.sequence(),
+        threshold: confidenceThreshold,
+      );
+    }
     prediction = rawPrediction;
     final stabilized = _signStabilizer.observePrediction(rawPrediction);
     islStabilizedLabel = stabilized.confirmedLabel;
@@ -886,6 +1456,23 @@ class GestureMindController extends ChangeNotifier {
     }
     // Never auto-speak unstable sign predictions; user speaks or confirms on demand.
     _notifyThrottled();
+  }
+
+  GesturePrediction? _predictionFromPrototype(IslPrototypePrediction? pred) {
+    if (pred == null) return null;
+    final top = pred.topMatch;
+    return GesturePrediction(
+      label: pred.label,
+      confidence: (top?.similarity ?? 0.0).clamp(0.0, 1.0),
+      probabilities: [
+        for (final m in pred.matches) m.similarity.clamp(0.0, 1.0),
+      ],
+      unknown: pred.unknown,
+      labels: [
+        for (final m in pred.matches) m.label,
+      ],
+      threshold: pred.threshold,
+    );
   }
 
   void _applyPrediction(MlpEngine engine, List<double> features) {
@@ -904,14 +1491,16 @@ class GestureMindController extends ChangeNotifier {
         _lastFeedbackLabel = result.label;
         _lastFeedbackAt = now;
         AppFeedback.light();
-        final spoken = result.label.replaceAll('_', ' ');
-        unawaited(
-          AppVoice.announce(
-            'Gesture $spoken',
-            announceKey: result.label,
-            cooldown: _feedbackCooldown,
-          ),
-        );
+        if (_autoSpeakGeneric) {
+          final spoken = result.label.replaceAll('_', ' ');
+          unawaited(
+            AppVoice.announce(
+              'Gesture $spoken',
+              announceKey: result.label,
+              cooldown: _feedbackCooldown,
+            ),
+          );
+        }
       }
     }
     _notifyThrottled();
@@ -919,6 +1508,7 @@ class GestureMindController extends ChangeNotifier {
 
   void _onResultError(Object error) {
     if (_disposed || status != GestureMindStatus.running) return;
+    _scheduler.clearInFlightOnError();
     _lifecycleGeneration++;
     _generation++;
     _inferenceGeneration++;
@@ -932,6 +1522,7 @@ class GestureMindController extends ChangeNotifier {
     overlayLandmarks = null;
     overlayHands = const [];
     islStabilizedLabel = null;
+    topSignMatches = const [];
     status = GestureMindStatus.error;
     errorCode = 'detector';
     errorMessage = 'Hand detection failed: $error';
@@ -945,6 +1536,7 @@ class GestureMindController extends ChangeNotifier {
     final lifecycleGen = ++_lifecycleGeneration;
     _generation++;
     _inferenceGeneration++;
+    _scheduler.resetSession(preserveInitTimings: true);
     _temporalBuffer.reset();
     _signStabilizer.reset();
     _lastIslTimestamp = -1;
@@ -957,6 +1549,7 @@ class GestureMindController extends ChangeNotifier {
     overlayLandmarks = null;
     overlayHands = const [];
     islStabilizedLabel = null;
+    topSignMatches = const [];
     prediction = null;
     handCount = 0;
 
@@ -1016,13 +1609,29 @@ class GestureMindController extends ChangeNotifier {
     confidenceThreshold = _thresholds[(index + 1) % _thresholds.length];
     final features = _lastFeatures;
     if (_isSignLanguageMode) {
-      final activeSign = _activeSignService;
-      if (features != null && activeSign.isAvailable && handCount > 0) {
-        prediction = activeSign.classify(
-          frameFeatures: features,
-          sequence: _temporalBuffer.sequence(),
-          threshold: confidenceThreshold,
-        );
+      if (_isPrototypeModeActive) {
+        final protoService = _activeProtoService;
+        if (features != null &&
+            protoService != null &&
+            protoService.isAvailable &&
+            handCount > 0) {
+          final protoPred = protoService.classify(
+            _temporalBuffer.sequence(),
+            topK: 3,
+            threshold: confidenceThreshold,
+          );
+          topSignMatches = protoPred?.matches ?? const [];
+          prediction = _predictionFromPrototype(protoPred);
+        }
+      } else {
+        final activeSign = _activeSignService;
+        if (features != null && activeSign.isAvailable && handCount > 0) {
+          prediction = activeSign.classify(
+            frameFeatures: features,
+            sequence: _temporalBuffer.sequence(),
+            threshold: confidenceThreshold,
+          );
+        }
       }
     } else {
       final engine = _loadedEngine;
@@ -1047,6 +1656,7 @@ class GestureMindController extends ChangeNotifier {
     _lifecycleGeneration++;
     _generation++;
     _inferenceGeneration++;
+    _scheduler.resetSession(preserveInitTimings: true);
     _temporalBuffer.reset();
     _signStabilizer.reset();
     _lastIslTimestamp = -1;
@@ -1055,6 +1665,7 @@ class GestureMindController extends ChangeNotifier {
     _frameMetadata.clear();
     _safeNotifyListeners();
     await _releaseResources();
+    _reusableRgbBuffer = null;
     unawaited(AppVoice.stop());
     if (_disposed) return;
     status = GestureMindStatus.idle;
@@ -1063,6 +1674,7 @@ class GestureMindController extends ChangeNotifier {
     overlayLandmarks = null;
     overlayHands = const [];
     islStabilizedLabel = null;
+    topSignMatches = const [];
     frameSize = null;
     frameRotation = 0;
     frameMirrored = false;
@@ -1116,10 +1728,19 @@ class GestureMindController extends ChangeNotifier {
     _lifecycleGeneration++;
     _generation++;
     _inferenceGeneration++;
+    _scheduler.resetSession(preserveInitTimings: false);
+    _reusableRgbBuffer = null;
     _temporalBuffer.cancel();
     _signStabilizer.reset();
     _frameMetadata.clear();
     _lifecycleListener.dispose();
+    overlayListenable.dispose();
+    predictionListenable.dispose();
+    performanceListenable.dispose();
+    unawaited(_speechResultSub.cancel());
+    unawaited(_speechErrorSub.cancel());
+    unawaited(_speechStatusSub.cancel());
+    unawaited(_speechRecognizer.dispose());
     unawaited(_releaseResources());
     super.dispose();
   }

@@ -1,52 +1,45 @@
 # NeuroSense X — Final Implementation Report
 
 **Repository:** `/run/media/irfan/0ADF-7DAE/neurosense-x`  
-**Branch:** `master`  
-**Date:** 2026-11-27  
+**Branch:** `main`  
+**Date:** 2026-11-28
 
 ---
 
 ## 1. Milestone & Step Summary
 
 ### Completed (Code + Unit/Widget/Integration Tests Verified)
-- **Steps 0–2 (Recovery, Storage Safety & Baseline Stabilization):** Verified `3.0G` free on `/` and `29G` free on USB; resolved `InkSparkle` SkSL failures via `InkRipple.splashFactory`; fixed Midnight Dark first-launch default (`theme_explicitly_set_v2`); stabilized camera/audio lifecycles and generation guards.
-- **Steps 3–4 (ISL Research & Multi-Hand Temporal Landmark Engine):** Documented `INCLUDE`, `CISLR`, `ISL-CSLTR`, `ISLRTC`, and `Singh et al. 2022`; implemented canonical 93-float `isl-bimanual-static-v1` feature extraction and `TemporalLandmarkBuffer` (`T=30`) in both Python (`engines/python/neurosense_isl/`) and Dart (`multi_hand_landmarks.dart`, `temporal_landmark_buffer.dart`) with shared fixture parity (`tests/fixtures/isl_landmark_parity.json`).
-- **Steps 6, 8–10 (GestureMind Dual-Mode, ISL Composition, Reference & Learning Center):** Added `GestureRecognitionMode { genericGestures, isl }`, `IslInferenceService` (never substitutes HaGRIDv2), `TemporalSignStabilizer`, `IslReferenceCatalog` (A–Z, 0–9, 12 common vocabulary signs + fingerspelling fallback + grammar-unavailable disclosure), `IslLearningStore` (`SharedPreferences`), ISL Text & Speech Composer with `SharedContext` handoff, and cross-module `pendingGestureMindSectionProvider` / `pendingIslLookupQueryProvider` integration.
-- **Step 11 (Continuous ISL Research Infrastructure):** Implemented Python CTC greedy decode, Word Error Rate (WER), and non-manual marker utilities (`engines/python/neurosense_isl/sequence_research.py`).
-- **Steps 12–19 (Core Modules, Event Bus, Research Lab & Dashboard):**
-  - **MindPicture:** Deterministic 2D `sceneSummary()`, `analyzeImageFile()`, timeout/busy guards, portrait/landscape bounding-box overlay, and VisualMemory save integration.
-  - **SharedContext:** Message provenance (`Typed`, `Speech transcript`, `Confirmed ISL`), edit/delete/copy, `Look up in ISL` handoff, and persistent storage.
-  - **VisualMemory:** Category filters, sorting, provenance badges, staleness warnings (`> 6h`), and persistent CRUD.
-  - **BioSense:** Uncertainty acknowledgement, ESC-50 `43.37%` limitations card, VisualMemory save, and Python audio feature experiment utilities (`engines/python/neurosense_bio/experiments.py`).
-  - **SafePath:** Honest experimental/planned status separation (`docs/OBSTACLE_MODEL_RESEARCH.md`).
-  - **Unified Event Architecture:** `AppEvent` & `appEventLogProvider` connecting modules locally.
-  - **Research Lab & Dashboard:** Fixed `trainedAt`, full confusion matrix labels, comprehensive Model Registry & Transparency, sanitized PII-free diagnostic JSON export, and live Dashboard quick-entry/activity feed.
-- **Steps 20–23 (Accessibility, Performance, Privacy & Regression Verification):** Added reduced-motion check (`MediaQuery.disableAnimationsOf`) in `app_router.dart`, added `Delete saved records` action in Settings, added persistence corruption/migration tests (`persistence_recovery_test.dart`), and verified all automated suites.
+- **Steps 0–2 (Recovery, Storage Safety & Baseline Stabilization):** Verified storage layout and reboot recovery kit (`neurosense-x-resume`); resolved `InkSparkle` SkSL failures via `InkRipple.splashFactory`; fixed Midnight Dark first-launch default (`theme_explicitly_set_v2`); stabilized camera/audio lifecycles and generation guards.
+- **Steps 3–11 (ISL & ASL Sign Language Pipelines, Metric-Learning Prototypes & Two-Way Bridge):** Bundled `isl-bimanual-mlp-v1` (`75.63%` acc), `isl-temporal-seq-v1` (`22.47%` acc / `24.01%` balanced acc), `asl-temporal-seq-v1` (`16.63%` acc), and 10K-ready cosine encoders `isl-proto-encoder-v1` (`39.89%` Recall@1 / `73.03%` Recall@5) and `asl-proto-encoder-v1` (`18.32%` cls acc / `44.21%` Recall@5) wired into `IslPrototypeService`, Top-3 candidate chips, and a Two-Way Deaf <-> Speaking Conversation Bridge (`Reply by Voice (Mic)` + live large captions + auto sign/fingerspelling lookup).
+- **MindPicture 2.0 (Open-Vocab, Offline Book OCR & Blind Visual Assist):** Added MobileCLIP-S2 (`MobileClipChannel.kt`, 1,254-class index + personal item teaching), ML Kit offline book/document OCR (`TextOcrChannel.kt`, `VisionAssistMode` Everything / Read book / Objects), Find-My-Item directional tone/vibration guidance with `VisualMemory` last-seen fallback, live YUV luminance & HSV color namer, medicine expiry / dosage / price / banknote OCR highlights, and strictly advisory-only crosswalk signal cues.
+- **SafePath 2.0, Hardware Triggers & Caregiver SOS:** Added continuous obstacle scanning with hardware Android vibration & audible tone alerts (`ObstacleAlertChannel.kt`), shake-to-open foreground/background triggers (`ShakeForegroundService.kt`), direct-mic voice navigation (`VoiceCommandController` for "Vision" / "SafePath"), hardware Volume-button hold Voice Mic trigger (`MainActivity.kt`), and triple-shake / dashboard OS-mediated Caregiver SOS (`ACTION_DIAL` / `ACTION_SENDTO`).
+- **BioSense 2.0 & Deaf Sound Radar:** Bundled `yamnet.tflite` (521-class AudioSet via `YamnetAudioChannel.kt`), `pose_landmarker_lite.task`, and `SoundRadarDetector` monitoring Doorbell, Knock, Fire/Smoke Alarm, Siren, Car Horn, Dog Bark, Baby Cry, Glass Break, and Phone Ring with flashing visual alert banners and vibration alerts.
+- **SharedContext, Accessibility Controls & Simple Care Mode:** Added 1-tap full-screen ICE / "I Cannot Speak" Quick Card (`PreferencesIceCardStore`), 8-locale Multilingual TTS (`en-IN`, `hi-IN`, `ta-IN`, `te-IN`, `bn-IN`, `mr-IN`, `kn-IN`, `en-US`), Screen-Reader-First Audio Ducking, and Simple / Care Mode (large 4-button dashboard, hides Research Lab).
+- **GestureMind P0 Camera Layout & Real-Time Performance Upgrade (`C-01`..`C-06`):** Redesigned camera-first layout (full width, ~58–68% height in portrait, `Contain`/`Cover` fit toggle, full-screen preview, collapsible Settings & Diagnostics sheet, short landscape phone fallback), added bounded `LatestFrameScheduler` (`maxInFlight=1`, adaptive `45–220 ms` interval, stale rejection), fixed-point integer `yuv420ToRgb` (`VisionPixelFormat.rgb`) with buffer reuse + adaptive downsampling, `RepaintBoundary` + targeted `ValueNotifier` rendering, background `compute()` JSON parsing (>512 KB), and rapid ISL/ASL submode-switch load chaining.
 
-### Blocked / Deferred (Honest Status)
-- **Step 5 (ISL Alphabet/Number Model Training) & Step 7 (ISL Isolated-Word Model Training):** Reproducible Python training/split/eval/export pipelines are implemented and verified (`[no_dataset]` clean exit + synthetic fixture tests). Real training is **blocked pending user approval** to download `Singh et al. 2022` (~3–10 GB) and `INCLUDE-50` (~10–15 GB).
-- **Step 24 (Final Android APK Build):** Preflight storage and asset checks passed; awaiting explicit final APK build approval (per execution rules) before running incremental `flutter build apk --debug --no-pub`.
-- **Step 25 (Physical-Device Validation):** No Android device connected (`adb` not attached). Deferred to owner using `docs/PHYSICAL_DEVICE_TEST_CHECKLIST.md`.
+### Pending Owner Verification
+- **Final APK Build Approval:** Incremental Android APK rebuild after GestureMind `C-01`–`C-06` and MindPicture/SafePath/BioSense updates awaits explicit owner approval.
+- **Physical-Device Validation:** Hardware camera, microphone, vibration, volume-button hold, and TalkBack runtime behavior must be verified on an Android phone using `docs/PHYSICAL_DEVICE_TEST_CHECKLIST.md` (`adb` not attached during automated build).
 
 ---
 
-## 2. Verified Automated Test Results (Latest Run)
+## 2. Verified Automated Test Results (2026-11-28)
 
 | Suite | Command | Result | Notes |
 |---|---|---|---|
 | **Flutter Static Analysis** | `flutter analyze --no-pub --no-fatal-infos` | **0 errors, 0 warnings** | 40 `info` notices (`package:flutter/material.dart` Flutter 3.47 deprecation) |
-| **Flutter Tests (Impeller)** | `flutter test --no-pub --enable-impeller` | **172 / 172 passed** | Hardware plugins mocked |
-| **Flutter Tests (Default SkSL)** | `flutter test --no-pub` | **172 / 172 passed** | Hardware plugins mocked |
-| **Python Unit Suite** | `python3 -m unittest discover -s tests/python -p "test_*.py" -v` | **51 / 51 passed** | Includes NN, HaGRID loader, BioSense features, ISL landmark & sequence parity |
+| **Flutter Tests (Impeller)** | `flutter test --no-pub --enable-impeller` | **299 / 299 passed** | Hardware plugins mocked |
+| **Android Kotlin Compilation** | `./gradlew compileDebugKotlin --no-daemon` | **BUILD SUCCESSFUL** | Verified `MainActivity.kt`, `MobileClipChannel.kt`, `TextOcrChannel.kt`, `ObstacleAlertChannel.kt`, `YamnetAudioChannel.kt`, `MidasDepthChannel.kt`, `ShakeForegroundService.kt` |
+| **Python Unit Suite** | `PYTHONPATH=engines/python python3 -m unittest discover -s tests/python -p "test_*.py" -v` | **90 / 90 passed** | Includes NN, HaGRID, BioSense, BioSense 2.0, ISL/ASL pipelines, 10K prototype, and MobileCLIP open-vocab index tests |
 | **Backend Integration Suite** | `PYTHONPATH=.python_pkgs python3 -m unittest discover -s tests/integration -p "test_*.py" -v` | **8 / 8 passed** | FastAPI TestClient |
 | **C++ Engine Suite** | `ctest --test-dir engines/cpp/build --output-on-failure` | **2 / 2 passed** | Unit + parity fixture |
 | **JavaScript Engine Suite** | `node --test tests/javascript/*.test.js` | **3 / 3 passed** | Unit + parity fixture |
-| **Cross-Language Parity** | `python3 scripts/verify_exported_model.py ...` | **Passed** | HaGRIDv2 `max |diff| = 2.029e-09`; BioSense `max |diff| = 4.920e-09` |
 
 ---
 
 ## 3. Storage & Configuration Snapshot
 
-- **Root / Storage (`/dev/nvme0n1p1`):** `70G` total, `63G` used, **`3.0G` free (`96%`)**
-- **USB Workspace (`/run/media/irfan/0ADF-7DAE`):** `60G` total, `32G` used, **`29G` free (`53%`)** (`neurosense-x` repo size: `8.2G`)
+- **Root (`/dev/nvme0n1p1`):** `70G` total, `60G` used, **`6.3G` free (`91%`)**
+- **Home (`/dev/nvme0n1p6`):** `55G` total, `41G` used, **`11G` free (`80%`)**
+- **USB Workspace (`/run/media/irfan/0ADF-7DAE`):** `60G` total, `45G` used, **`16G` free (`75%`)**
 - **App Version (`pubspec.yaml`):** `0.1.0+1` (`applicationId = com.neurosense.neurosense_x`, `minSdk = 28`, `compileSdk = 37`)

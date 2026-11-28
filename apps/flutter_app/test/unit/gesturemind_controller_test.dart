@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
@@ -11,7 +12,9 @@ import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
 import 'package:neurosense_x/core/inference/manifest_model.dart';
 import 'package:neurosense_x/core/inference/mlp_engine.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
+import 'package:neurosense_x/features/gesturemind/data/isl_prototype_service.dart';
 import 'package:neurosense_x/features/gesturemind/domain/multi_hand_landmarks.dart';
+import 'package:neurosense_x/features/gesturemind/domain/temporal_landmark_buffer.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_controller.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/preview_transform.dart';
 
@@ -701,6 +704,242 @@ void main() {
     expect(controller.composedText, 'HELP AB ');
     controller.clearComposition();
     expect(controller.composedText, isEmpty);
+
+    // Direct text editing preserves undo stack.
+    controller.setComposedText('THANK YOU');
+    expect(controller.composedText, 'THANK YOU');
+    controller.undoComposition();
+    expect(controller.composedText, isEmpty);
+    controller.dispose();
+  });
+
+  test('bounded scheduler drops busy frames, rejects stale results, and reuses cached engine across stop/start', () async {
+    var now = DateTime(2026, 11, 28, 12, 0, 0);
+    var engineLoads = 0;
+    final landmarker = FakeHandLandmarkerSession();
+    final controller = GestureMindController(
+      engineLoader: () async {
+        engineLoads++;
+        return orientationSensitiveEngine();
+      },
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [backCamera],
+      cameraFactory: (_) => FakeCameraSession(backCamera),
+      landmarkerFactory: () async => landmarker,
+      clock: () => now,
+    );
+
+    await controller.start();
+    expect(engineLoads, 1);
+
+    // First frame dispatches; subsequent rapid frames while in-flight are dropped without conversion.
+    controller.processFrameForTest(validYuvCameraImage());
+    now = now.add(const Duration(milliseconds: 16));
+    controller.processFrameForTest(validYuvCameraImage());
+    now = now.add(const Duration(milliseconds: 16));
+    controller.processFrameForTest(validYuvCameraImage());
+
+    expect(landmarker.detectedTimestamps.length, 1);
+    expect(controller.performanceSnapshot.framesDispatched, 1);
+    expect(controller.performanceSnapshot.framesDroppedBusy, 2);
+
+    // Complete frame 1.
+    final ts1 = landmarker.detectedTimestamps.single;
+    now = now.add(const Duration(milliseconds: 40));
+    controller.processResultForTest(makeResult([uprightHand()], timestampMilliseconds: ts1));
+    expect(controller.prediction?.label, 'palm');
+
+    // Out-of-order result with older timestamp is rejected and does not overwrite state.
+    controller.processResultForTest(
+      makeResult(const [], timestampMilliseconds: ts1 - 1),
+    );
+    expect(controller.prediction?.label, 'palm');
+    expect(controller.performanceSnapshot.framesDroppedStale, 1);
+
+    // Stop and restart reuses the cached HaGRIDv2 engine without reloading.
+    await controller.stop();
+    await controller.start();
+    expect(engineLoads, 1);
+    controller.dispose();
+  });
+
+  test('preview fit mode, framing guide, and targeted ValueNotifiers update cleanly', () async {
+    final controller = GestureMindController(
+      engine: orientationSensitiveEngine(),
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => FakeCameraSession(frontCamera),
+      landmarkerFactory: () async => FakeHandLandmarkerSession(),
+    );
+    await controller.start();
+
+    var overlayUpdates = 0;
+    var predictionUpdates = 0;
+    controller.overlayListenable.addListener(() => overlayUpdates++);
+    controller.predictionListenable.addListener(() => predictionUpdates++);
+
+    controller.togglePreviewFitMode();
+    expect(controller.previewFitMode, PreviewFitMode.cover);
+    controller.toggleFramingGuide();
+    expect(controller.showFramingGuide, isTrue);
+
+    controller.processResultForTest(makeResult([uprightHand()]));
+    expect(overlayUpdates, greaterThanOrEqualTo(3));
+    expect(predictionUpdates, greaterThanOrEqualTo(1));
+    expect(controller.overlayListenable.value.handCount, 1);
+    expect(controller.predictionListenable.value.prediction, isNotNull);
+
+    controller.dispose();
+  });
+
+  test('rapid ISL task switching during async load still loads the final selected model', () async {
+    final protoCompleter = Completer<String?>();
+    var protoLoads = 0;
+    var temporalLoads = 0;
+    final temporalJson = jsonEncode({
+      'format_version': 1,
+      'model_version': 'isl-temporal-test-v1',
+      'name': 'isl-temporal-test',
+      'input': {
+        'name': 'seq',
+        'size': TemporalLandmarkBuffer.defaultMaxFrames *
+            BimanualFeatureExtractor.featureDim,
+        'normalization': {
+          'mean': List<double>.filled(
+            TemporalLandmarkBuffer.defaultMaxFrames *
+                BimanualFeatureExtractor.featureDim,
+            0.0,
+          ),
+          'std': List<double>.filled(
+            TemporalLandmarkBuffer.defaultMaxFrames *
+                BimanualFeatureExtractor.featureDim,
+            1.0,
+          ),
+        },
+      },
+      'layers': [
+        {
+          'type': 'dense',
+          'units': 2,
+          'activation': 'softmax',
+          'weights': List.generate(
+            TemporalLandmarkBuffer.defaultMaxFrames *
+                BimanualFeatureExtractor.featureDim,
+            (_) => [0.0, 0.0],
+          ),
+          'biases': [4.0, -4.0],
+        },
+      ],
+      'output': {
+        'activation': 'softmax',
+        'labels': ['NAMASTE', 'no_sign'],
+      },
+      'metrics': {},
+    });
+
+    final islProto = IslPrototypeService(
+      assetLoader: (_) {
+        protoLoads++;
+        return protoCompleter.future;
+      },
+    );
+    final islTemporal = IslInferenceService(
+      assetLoader: (_) async {
+        temporalLoads++;
+        return temporalJson;
+      },
+    );
+
+    final controller = GestureMindController(
+      islProtoService: islProto,
+      islTemporalService: islTemporal,
+      initialMode: GestureRecognitionMode.isl,
+    );
+
+    // Trigger prototype10k load (stalls on protoCompleter), then immediately
+    // switch to isolatedWords while the first load is still in flight.
+    final f1 = controller.setIslTaskMode(IslTaskMode.prototype10k);
+    final f2 = controller.setIslTaskMode(IslTaskMode.isolatedWords);
+
+    protoCompleter.complete(null);
+    await Future.wait([f1, f2]);
+
+    expect(protoLoads, 1);
+    expect(temporalLoads, 1);
+    expect(controller.islTaskMode, IslTaskMode.isolatedWords);
+    expect(controller.activeSignModelAvailable, isTrue);
+    expect(controller.islModelVersion, 'isl-temporal-test-v1');
+    controller.dispose();
+  });
+
+  test('switchCamera resets session metrics, clears stale overlays, and updates mirror state', () async {
+    final sessions = <FakeCameraSession>[];
+    final controller = GestureMindController(
+      engine: orientationSensitiveEngine(),
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera, backCamera],
+      cameraFactory: (desc) {
+        final s = FakeCameraSession(desc);
+        sessions.add(s);
+        return s;
+      },
+      landmarkerFactory: () async => FakeHandLandmarkerSession(),
+    );
+
+    await controller.start();
+    expect(controller.canSwitchCamera, isTrue);
+    expect(controller.frameMirrored, isTrue);
+
+    controller.processResultForTest(makeResult([uprightHand()]));
+    expect(controller.prediction?.label, 'palm');
+    expect(controller.overlayHands, isNotEmpty);
+
+    await controller.switchCamera();
+    expect(sessions.first.disposed, isTrue);
+    expect(sessions.length, 2);
+    expect(controller.prediction, isNull);
+    expect(controller.overlayHands, isEmpty);
+    expect(controller.frameMirrored, isFalse);
+
+    controller.dispose();
+  });
+
+  test('generic TTS obeys 1.5s duplicate suppression and never auto-speaks in ISL mode', () async {
+    var now = DateTime(2026, 11, 28, 12, 0, 0);
+    final spoken = <String>[];
+    AppVoice.enabled = true;
+    AppVoice.audioDuckingEnabled = false;
+    AppVoice.clock = () => now;
+    AppVoice.speakerOverride = (msg) async => spoken.add(msg);
+
+    final controller = GestureMindController(
+      engine: orientationSensitiveEngine(),
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [backCamera],
+      cameraFactory: (_) => FakeCameraSession(backCamera),
+      landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      clock: () => now,
+    );
+
+    await controller.start();
+    controller.processResultForTest(makeResult([uprightHand()]));
+    expect(spoken, ['Gesture palm']);
+
+    // Within 1.5s cooldown: duplicate suppressed.
+    now = now.add(const Duration(milliseconds: 500));
+    controller.processResultForTest(makeResult([uprightHand()]));
+    expect(spoken, ['Gesture palm']);
+
+    // After 1.5s cooldown: allowed again.
+    now = now.add(const Duration(milliseconds: 1600));
+    controller.processResultForTest(makeResult([uprightHand()]));
+    expect(spoken, ['Gesture palm', 'Gesture palm']);
+
+    // Switching to ISL never auto-speaks.
+    await controller.setMode(GestureRecognitionMode.isl);
+    controller.processResultForTest(makeResult([uprightHand()]));
+    expect(spoken.length, 2);
+
     controller.dispose();
   });
 }

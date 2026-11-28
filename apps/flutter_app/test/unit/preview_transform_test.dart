@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -94,5 +95,98 @@ void main() {
     final mapped = transform.map(0.2, 0.3);
     expect(mapped.dx, closeTo(xm * 100, 1e-9));
     expect(mapped.dy, closeTo(ym * 200, 1e-9));
+  });
+
+  test('contain vs cover fit modes compute accurate rects and preserve aspect ratio', () {
+    // Portrait upright frame 480x640 (0.75) inside wide box 400x200 (2.0).
+    final contain = PreviewTransform.fit(
+      frameSize: const Size(640, 480),
+      rotationDegrees: 90,
+      viewSize: const Size(400, 200),
+      mirror: false,
+      fitMode: PreviewFitMode.contain,
+    );
+    final containRect = contain.previewRect(const Size(400, 200));
+    expect(containRect.height, closeTo(200, 1e-6));
+    expect(containRect.width, closeTo(150, 1e-6));
+    expect(containRect.left, closeTo(125, 1e-6));
+    expect(containRect.top, closeTo(0, 1e-6));
+
+    final cover = PreviewTransform.fit(
+      frameSize: const Size(640, 480),
+      rotationDegrees: 90,
+      viewSize: const Size(400, 200),
+      mirror: false,
+      fitMode: PreviewFitMode.cover,
+    );
+    final coverRect = cover.previewRect(const Size(400, 200));
+    expect(coverRect.width, closeTo(400, 1e-6));
+    expect(coverRect.height, closeTo(400 * 640 / 480, 1e-6));
+    expect(coverRect.top, lessThan(0));
+  });
+
+  test('uprightRotationDegrees covers portrait, landscape, front, and rear cameras on Android', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      expect(
+        uprightRotationDegrees(
+          sensorOrientation: 270,
+          isFrontCamera: true,
+          deviceOrientation: DeviceOrientation.portraitUp,
+        ),
+        270,
+      );
+      expect(
+        uprightRotationDegrees(
+          sensorOrientation: 270,
+          isFrontCamera: true,
+          deviceOrientation: DeviceOrientation.landscapeLeft,
+        ),
+        0,
+      );
+      expect(
+        uprightRotationDegrees(
+          sensorOrientation: 90,
+          isFrontCamera: false,
+          deviceOrientation: DeviceOrientation.portraitUp,
+        ),
+        90,
+      );
+      expect(
+        uprightRotationDegrees(
+          sensorOrientation: 90,
+          isFrontCamera: false,
+          deviceOrientation: DeviceOrientation.landscapeLeft,
+        ),
+        0,
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  test('PreviewTransform value equality and framingGuideRect remain aligned', () {
+    final a = PreviewTransform.fit(
+      frameSize: const Size(640, 480),
+      rotationDegrees: 90,
+      viewSize: const Size(360, 480),
+      mirror: true,
+      fitMode: PreviewFitMode.contain,
+    );
+    final b = PreviewTransform.fit(
+      frameSize: const Size(640, 480),
+      rotationDegrees: 90,
+      viewSize: const Size(360, 480),
+      mirror: true,
+      fitMode: PreviewFitMode.contain,
+    );
+    expect(a, equals(b));
+    expect(a.hashCode, equals(b.hashCode));
+
+    final guide = a.framingGuideRect(const Size(360, 480), bimanual: true);
+    expect(guide.left, greaterThanOrEqualTo(0));
+    expect(guide.right, lessThanOrEqualTo(360));
+    expect(guide.top, greaterThanOrEqualTo(0));
+    expect(guide.bottom, lessThanOrEqualTo(480));
   });
 }

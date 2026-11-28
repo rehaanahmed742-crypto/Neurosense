@@ -16,13 +16,16 @@ import '../../../../core/routing/app_router.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../shared/widgets/app_button.dart';
 import '../../../../shared/widgets/app_card.dart';
+import '../../../../shared/widgets/app_sheet.dart';
 import '../../../../shared/widgets/confidence_meter.dart';
 import '../../../../shared/widgets/state_view.dart';
 import '../../../../shared/widgets/status_pill.dart';
 import '../data/asl_reference_catalog.dart';
 import '../data/isl_inference_service.dart';
 import '../data/isl_learning_store.dart';
+import '../data/isl_prototype_service.dart';
 import '../data/isl_reference_catalog.dart';
+import '../domain/frame_scheduler.dart';
 import 'gesturemind_controller.dart';
 import 'preview_transform.dart';
 
@@ -74,6 +77,22 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   GestureMindSection _section = GestureMindSection.live;
   SignLanguageCatalog _catalogLanguage = SignLanguageCatalog.isl;
   bool _showLandmarks = true;
+  bool _isFullScreenOpen = false;
+
+  // Snapshot of structural controller properties to avoid full-screen rebuilds
+  // on high-frequency frame landmark/prediction updates.
+  late GestureMindStatus _lastStatus;
+  late GestureRecognitionMode _lastMode;
+  late IslTaskMode _lastIslTaskMode;
+  late AslTaskMode _lastAslTaskMode;
+  late String _lastComposedText;
+  late int _lastBridgeCount;
+  late bool _lastHearingListening;
+  late String _lastHearingTranscript;
+  late String? _lastHearingError;
+  CameraController? _lastCamera;
+  late IslModelAvailability _lastSignAvailability;
+  late bool _lastAutoSpeak;
 
   // Reference view state
   final TextEditingController _referenceSearchController =
@@ -105,11 +124,27 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     super.initState();
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? GestureMindController();
-    _controller.addListener(_onChanged);
+    _syncStructuralSnapshot();
+    _controller.addListener(_onStructuralControllerChanged);
     _initLearningStore();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _consumePendingHandoffs();
     });
+  }
+
+  void _syncStructuralSnapshot() {
+    _lastStatus = _controller.status;
+    _lastMode = _controller.mode;
+    _lastIslTaskMode = _controller.islTaskMode;
+    _lastAslTaskMode = _controller.aslTaskMode;
+    _lastComposedText = _controller.composedText;
+    _lastBridgeCount = _controller.bridgeTurns.length;
+    _lastHearingListening = _controller.isHearingMicListening;
+    _lastHearingTranscript = _controller.hearingLiveTranscript;
+    _lastHearingError = _controller.hearingMicError;
+    _lastCamera = _controller.camera;
+    _lastSignAvailability = _controller.islModelAvailability;
+    _lastAutoSpeak = _controller.autoSpeakGeneric;
   }
 
   Future<void> _initLearningStore() async {
@@ -180,7 +215,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
 
   @override
   void dispose() {
-    _controller.removeListener(_onChanged);
+    _controller.removeListener(_onStructuralControllerChanged);
     if (_ownsController) {
       _controller.dispose();
     }
@@ -191,30 +226,49 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     super.dispose();
   }
 
-  void _onChanged() {
-    if (mounted) setState(() {});
+  void _onStructuralControllerChanged() {
+    if (!mounted) return;
+    final changed = _lastStatus != _controller.status ||
+        _lastMode != _controller.mode ||
+        _lastIslTaskMode != _controller.islTaskMode ||
+        _lastAslTaskMode != _controller.aslTaskMode ||
+        _lastComposedText != _controller.composedText ||
+        _lastBridgeCount != _controller.bridgeTurns.length ||
+        _lastHearingListening != _controller.isHearingMicListening ||
+        _lastHearingTranscript != _controller.hearingLiveTranscript ||
+        _lastHearingError != _controller.hearingMicError ||
+        !identical(_lastCamera, _controller.camera) ||
+        _lastSignAvailability != _controller.islModelAvailability ||
+        _lastAutoSpeak != _controller.autoSpeakGeneric;
+    if (!changed) return;
+    _syncStructuralSnapshot();
+    setState(() {});
   }
 
-  Future<void> _speakGenericPrediction() async {
-    final prediction = _controller.prediction;
+  double _currentSpeechRate() {
+    try {
+      return ref.read(settingsProvider).value?.speechRate ?? 1.0;
+    } catch (_) {
+      return 1.0;
+    }
+  }
+
+  Future<void> _speakGenericPrediction(GesturePrediction? prediction) async {
     if (prediction == null || prediction.unknown) return;
-    final rate = ref.read(settingsProvider).value?.speechRate ?? 1.0;
     await AppVoice.speakNow(
       prediction.label.replaceAll('_', ' '),
-      rate: rate,
+      rate: _currentSpeechRate(),
     );
   }
 
   Future<void> _speakText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
-    final rate = ref.read(settingsProvider).value?.speechRate ?? 1.0;
-    await AppVoice.speakNow(trimmed, rate: rate);
+    await AppVoice.speakNow(trimmed, rate: _currentSpeechRate());
   }
 
   Future<void> _confirmAndSpeakCandidate() async {
-    final rate = ref.read(settingsProvider).value?.speechRate ?? 1.0;
-    await _controller.confirmAndSpeakCandidateSign(rate: rate);
+    await _controller.confirmAndSpeakCandidateSign(rate: _currentSpeechRate());
   }
 
   void _addReferenceEntryToComposer(IslSignEntry entry) {
@@ -237,9 +291,43 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     );
   }
 
+  Future<void> _editComposedTextDialog() async {
+    final editCtrl = TextEditingController(text: _controller.composedText);
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Edit $_activeSignCode composed text'),
+        content: TextField(
+          controller: editCtrl,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: 'Composed message',
+            hintText: 'Enter or refine words',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(editCtrl.text),
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+    editCtrl.dispose();
+    if (updated != null && mounted) {
+      _controller.setComposedText(updated);
+    }
+  }
+
   Future<void> _sendComposedToSharedContext() async {
     final text = _controller.composedText.trim();
     if (text.isEmpty) return;
+    _controller.recordSignerTurn(text);
     final isAsl = _isAslMode;
     await handoffIslTextToSharedContext(
       ref,
@@ -298,6 +386,182 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     await _learningStore?.clear();
   }
 
+  Future<void> _openAdvancedSettingsSheet() async {
+    await showAppSheet<void>(
+      context: context,
+      title: 'GestureMind Settings & Diagnostics',
+      children: [
+        StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            final theme = Theme.of(sheetContext);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Confidence threshold: ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%',
+                  style: theme.textTheme.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final value in const [0.5, 0.6, 0.7, 0.8])
+                      ChoiceChip(
+                        label: Text('${(value * 100).toStringAsFixed(0)}%'),
+                        selected:
+                            (_controller.confidenceThreshold - value).abs() <
+                                0.01,
+                        onSelected: (_) {
+                          while ((_controller.confidenceThreshold - value)
+                                  .abs() >=
+                              0.01) {
+                            _controller.cycleConfidenceThreshold();
+                          }
+                          setSheetState(() {});
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text('Camera preview framing', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                SegmentedButton<PreviewFitMode>(
+                  segments: const [
+                    ButtonSegment<PreviewFitMode>(
+                      value: PreviewFitMode.contain,
+                      icon: Icon(Icons.fit_screen_outlined),
+                      label: Text('Contain (Full Hands)'),
+                    ),
+                    ButtonSegment<PreviewFitMode>(
+                      value: PreviewFitMode.cover,
+                      icon: Icon(Icons.crop_free_outlined),
+                      label: Text('Cover (Fill)'),
+                    ),
+                  ],
+                  selected: {_controller.previewFitMode},
+                  onSelectionChanged: (selection) {
+                    _controller.setPreviewFitMode(selection.first);
+                    setSheetState(() {});
+                  },
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Show hand landmarks'),
+                  subtitle: const Text(
+                    'Draws 21-point hand skeletons aligned with the camera preview.',
+                  ),
+                  value: _showLandmarks,
+                  onChanged: (value) {
+                    setState(() => _showLandmarks = value);
+                    setSheetState(() {});
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Show signing framing guide'),
+                  subtitle: const Text(
+                    'Displays an aligned guide box for 1- or 2-handed signing.',
+                  ),
+                  value: _controller.showFramingGuide,
+                  onChanged: (value) {
+                    _controller.toggleFramingGuide(value);
+                    setSheetState(() {});
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto-announce generic gestures'),
+                  subtitle: const Text(
+                    'Respects global Spoken Feedback and 1.5s duplicate cooldown.',
+                  ),
+                  value: _controller.autoSpeakGeneric,
+                  onChanged: (value) {
+                    _controller.setAutoSpeakGeneric(value);
+                    setSheetState(() {});
+                  },
+                ),
+                const Divider(height: 24),
+                Text('Live Pipeline Diagnostics', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                ValueListenableBuilder<GestureMindPerformanceSnapshot>(
+                  valueListenable: _controller.performanceListenable,
+                  builder: (_, perf, __) {
+                    return ValueListenableBuilder<GestureOverlayState>(
+                      valueListenable: _controller.overlayListenable,
+                      builder: (_, overlay, __) {
+                        final frameLabel = overlay.frameSize == null
+                            ? 'Pending'
+                            : '${overlay.frameSize!.width.toInt()}×${overlay.frameSize!.height.toInt()}';
+                        return AppCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Frame: $frameLabel · Rot ${overlay.frameRotation}° · Mirror ${overlay.frameMirrored}',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Init: cam ${perf.cameraInitMs}ms · model ${perf.modelLoadMs}ms',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Dispatched: ${perf.framesDispatched} / ${perf.framesReceived} · Dropped: ${perf.totalDropped} (busy ${perf.framesDroppedBusy}, throttled ${perf.framesDroppedThrottled}, stale ${perf.framesDroppedStale})',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Latency: convert ${perf.lastConversionMs.toStringAsFixed(1)}ms · inference EMA ${perf.emaInferenceMs.toStringAsFixed(1)}ms · interval ${perf.targetIntervalMs}ms',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Model scope: ${AppStrings.disclaimer}',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openFullScreenPreview(CameraController camera) async {
+    if (_isFullScreenOpen || !mounted) return;
+    setState(() => _isFullScreenOpen = true);
+    try {
+      await showDialog<void>(
+        context: context,
+        useSafeArea: false,
+        barrierDismissible: false,
+        builder: (dialogContext) => _FullScreenGesturePreview(
+          controller: _controller,
+          camera: camera,
+          showLandmarks: _showLandmarks,
+          isSignLanguageMode: _isSignLanguageMode,
+          onToggleLandmarks: () {
+            if (mounted) setState(() => _showLandmarks = !_showLandmarks);
+          },
+          onSpeakGeneric: _speakGenericPrediction,
+          onConfirmAndSpeak: _confirmAndSpeakCandidate,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isFullScreenOpen = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen<String?>(pendingGestureMindSectionProvider, (_, next) {
@@ -325,16 +589,15 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     final theme = Theme.of(context);
     final status = _controller.status;
     final camera = _controller.camera;
-    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
 
     if (_section != GestureMindSection.live) {
       return SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildHeader(theme, status),
+            _buildCompactHeader(theme, status),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
               child: _section == GestureMindSection.reference
                   ? _buildReferenceView(theme)
                   : _buildLearnView(theme),
@@ -346,29 +609,81 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (textScale > 1.3 || constraints.maxHeight < 520) {
-          return SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildHeader(theme, status),
-                _buildScrollableLiveContent(theme, status, camera),
-              ],
-            ),
+        final viewport = MediaQuery.sizeOf(context);
+        final mediaPadding = MediaQuery.paddingOf(context);
+        final usableHeight = (constraints.maxHeight.isFinite
+                ? constraints.maxHeight
+                : viewport.height - mediaPadding.vertical)
+            .clamp(320.0, 1600.0);
+        final isWide = constraints.maxWidth >= 700 && usableHeight >= 460;
+
+        if (isWide &&
+            status == GestureMindStatus.running &&
+            camera != null &&
+            camera.value.isInitialized) {
+          final widePreviewHeight = (usableHeight * 0.78).clamp(280.0, 660.0);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildCompactHeader(theme, status),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: 7,
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: widePreviewHeight,
+                            ),
+                            child: SizedBox.expand(
+                              child: _preview(theme, camera),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 4,
+                        child: SingleChildScrollView(
+                          child: _predictionPanel(
+                            theme,
+                            scrollable: false,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           );
         }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildHeader(theme, status),
-            Expanded(child: _buildLiveContent(theme, status, camera)),
-          ],
+
+        return SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildCompactHeader(theme, status),
+              _buildLiveContent(
+                theme,
+                status,
+                camera,
+                usableHeight: usableHeight,
+                maxWidth: constraints.maxWidth,
+              ),
+            ],
+          ),
         );
       },
     );
   }
 
-  Widget _buildHeader(ThemeData theme, GestureMindStatus status) {
+  Widget _buildCompactHeader(ThemeData theme, GestureMindStatus status) {
     final buttonLabel = switch (status) {
       GestureMindStatus.running => 'Stop camera',
       GestureMindStatus.starting => 'Starting…',
@@ -377,90 +692,97 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     };
     final enabled = status != GestureMindStatus.starting &&
         status != GestureMindStatus.stopping;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
 
-    final subtitleText = switch (_controller.mode) {
-      GestureRecognitionMode.isl =>
-        'Indian Sign Language (ISL) bimanual mode — independent from HaGRIDv2 generic gestures.',
-      GestureRecognitionMode.asl =>
-        'American Sign Language (ASL) mode — independent from HaGRIDv2 generic gestures.',
-      GestureRecognitionMode.genericGestures =>
-        '10 active generic single-hand gestures (+ no_gesture negative class) — not ISL or ASL translation.',
-    };
-
-    final titleBlock = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final titleCluster = Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text('GestureMind', style: theme.textTheme.headlineMedium),
-        const SizedBox(height: 4),
-        Text(
-          subtitleText,
-          style: theme.textTheme.bodyMedium,
-        ),
+        Text('GestureMind', style: theme.textTheme.headlineSmall),
+        _buildReadinessPill(),
       ],
     );
 
-    final action = PrimaryAction(
-      label: buttonLabel,
-      icon: status == GestureMindStatus.running ? Icons.stop : Icons.play_arrow,
-      onPressed: !enabled
-          ? null
-          : () => status == GestureMindStatus.running
-              ? _controller.stop()
-              : _controller.start(),
+    final actionCluster = Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        IconAction(
+          icon: Icons.tune_rounded,
+          label: 'GestureMind settings and diagnostics',
+          onPressed: _openAdvancedSettingsSheet,
+        ),
+        if (_section == GestureMindSection.live)
+          PrimaryAction(
+            label: buttonLabel,
+            icon: status == GestureMindStatus.running
+                ? Icons.stop
+                : Icons.play_arrow,
+            onPressed: !enabled
+                ? null
+                : () => status == GestureMindStatus.running
+                    ? _controller.stop()
+                    : _controller.start(),
+          ),
+      ],
     );
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
-              final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-              if (constraints.maxWidth < 520 || textScale > 1.3) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              if (constraints.maxWidth < 460 || textScale > 1.3) {
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    titleBlock,
-                    if (_section == GestureMindSection.live) ...[
-                      const SizedBox(height: 10),
-                      action,
-                    ],
+                    titleCluster,
+                    actionCluster,
                   ],
                 );
               }
               return Row(
                 children: [
-                  Expanded(child: titleBlock),
-                  if (_section == GestureMindSection.live) ...[
-                    const SizedBox(width: 12),
-                    action,
-                  ],
+                  Expanded(child: titleCluster),
+                  const SizedBox(width: 8),
+                  actionCluster,
                 ],
               );
             },
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           Wrap(
-            spacing: 10,
-            runSpacing: 10,
+            spacing: 8,
+            runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               SegmentedButton<GestureMindSection>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 segments: const [
                   ButtonSegment<GestureMindSection>(
                     value: GestureMindSection.live,
-                    icon: Icon(Icons.videocam_outlined),
+                    icon: Icon(Icons.videocam_outlined, size: 18),
                     label: Text('Live'),
                   ),
                   ButtonSegment<GestureMindSection>(
                     value: GestureMindSection.reference,
-                    icon: Icon(Icons.menu_book_outlined),
+                    icon: Icon(Icons.menu_book_outlined, size: 18),
                     label: Text('Reference'),
                   ),
                   ButtonSegment<GestureMindSection>(
                     value: GestureMindSection.learn,
-                    icon: Icon(Icons.school_outlined),
+                    icon: Icon(Icons.school_outlined, size: 18),
                     label: Text('Learn'),
                   ),
                 ],
@@ -474,6 +796,11 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               ),
               if (_section == GestureMindSection.live)
                 SegmentedButton<GestureRecognitionMode>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   segments: const [
                     ButtonSegment<GestureRecognitionMode>(
                       value: GestureRecognitionMode.genericGestures,
@@ -501,36 +828,66 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 ),
             ],
           ),
-          if (_section == GestureMindSection.live) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _buildReadinessPill(),
-                if (_controller.mode == GestureRecognitionMode.isl) ...[
-                  ChoiceChip(
-                    label: const Text('A–Z / 0–9'),
-                    selected: _controller.islTaskMode == IslTaskMode.alphabetDigits,
-                    onSelected: (_) => unawaited(
-                      _controller.setIslTaskMode(IslTaskMode.alphabetDigits),
+          if (_section == GestureMindSection.live && _isSignLanguageMode) ...[
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  if (_controller.mode == GestureRecognitionMode.isl) ...[
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('A–Z / 0–9'),
+                      selected:
+                          _controller.islTaskMode == IslTaskMode.alphabetDigits,
+                      onSelected: (_) => unawaited(
+                        _controller.setIslTaskMode(IslTaskMode.alphabetDigits),
+                      ),
                     ),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Words (INCLUDE-50)'),
-                    selected: _controller.islTaskMode == IslTaskMode.isolatedWords,
-                    onSelected: (_) => unawaited(
-                      _controller.setIslTaskMode(IslTaskMode.isolatedWords),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('Words (INCLUDE-50)'),
+                      selected:
+                          _controller.islTaskMode == IslTaskMode.isolatedWords,
+                      onSelected: (_) => unawaited(
+                        _controller.setIslTaskMode(IslTaskMode.isolatedWords),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('10K Prototype'),
+                      selected:
+                          _controller.islTaskMode == IslTaskMode.prototype10k,
+                      onSelected: (_) => unawaited(
+                        _controller.setIslTaskMode(IslTaskMode.prototype10k),
+                      ),
+                    ),
+                  ],
+                  if (_controller.mode == GestureRecognitionMode.asl) ...[
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('Words (36)'),
+                      selected:
+                          _controller.aslTaskMode == AslTaskMode.dailyWords,
+                      onSelected: (_) => unawaited(
+                        _controller.setAslTaskMode(AslTaskMode.dailyWords),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('ASL Prototype'),
+                      selected:
+                          _controller.aslTaskMode == AslTaskMode.prototypeIndex,
+                      onSelected: (_) => unawaited(
+                        _controller.setAslTaskMode(AslTaskMode.prototypeIndex),
+                      ),
+                    ),
+                  ],
                 ],
-                FilterChip(
-                  selected: _showLandmarks,
-                  label: const Text('Show landmarks'),
-                  onSelected: (value) => setState(() => _showLandmarks = value),
-                ),
-              ],
+              ),
             ),
           ],
         ],
@@ -543,13 +900,13 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     final tokens = AppTokens.of(dark: theme.brightness == Brightness.dark);
     final (String label, Color color, IconData icon) = switch (_controller.mode) {
       GestureRecognitionMode.genericGestures => (
-          'HaGRIDv2 11-class · Ready offline',
+          'HaGRIDv2 11-class · Ready',
           tokens.positive,
           Icons.check_circle_outline,
         ),
       GestureRecognitionMode.isl => switch (_controller.islModelAvailability) {
           IslModelAvailability.available => (
-              'ISL ready · ${_controller.islModelVersion ?? 'isl-bimanual'}',
+              'ISL · ${_controller.islModelVersion ?? 'isl-bimanual'}',
               tokens.positive,
               Icons.check_circle_outline,
             ),
@@ -566,7 +923,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         },
       GestureRecognitionMode.asl => switch (_controller.islModelAvailability) {
           IslModelAvailability.available => (
-              'ASL ready · ${_controller.islModelVersion ?? 'asl-temporal'}',
+              'ASL · ${_controller.islModelVersion ?? 'asl-temporal'}',
               tokens.positive,
               Icons.check_circle_outline,
             ),
@@ -585,10 +942,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     return Semantics(
       label: 'Model status: $label',
       child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppTokens.spaceM,
-          vertical: 6,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
           color: color.withValues(
             alpha: theme.brightness == Brightness.dark ? 0.14 : 0.10,
@@ -599,13 +953,13 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 6),
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 5),
             Flexible(
               child: Text(
                 label,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelMedium?.copyWith(
+                style: theme.textTheme.labelSmall?.copyWith(
                   color: color,
                   fontWeight: FontWeight.w600,
                 ),
@@ -617,66 +971,17 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     );
   }
 
-  Widget _buildScrollableLiveContent(
-    ThemeData theme,
-    GestureMindStatus status,
-    CameraController? camera,
-  ) {
-    if (status != GestureMindStatus.running ||
-        camera == null ||
-        !camera.value.isInitialized) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildLiveContent(theme, status, camera),
-            if (_isSignLanguageMode) ...[
-              const SizedBox(height: 12),
-              _islComposerCard(theme),
-            ],
-          ],
-        ),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: 240,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: _preview(theme, camera),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _predictionPanel(theme, _controller.prediction, scrollable: false),
-      ],
-    );
-  }
-
-  Widget _scrollableState(Widget child) {
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: (constraints.maxHeight - 16).clamp(0.0, double.infinity),
-          ),
-          child: Center(child: child),
-        ),
-      ),
-    );
-  }
-
   Widget _buildLiveContent(
     ThemeData theme,
     GestureMindStatus status,
-    CameraController? camera,
-  ) {
+    CameraController? camera, {
+    required double usableHeight,
+    required double maxWidth,
+  }) {
     if (status == GestureMindStatus.unsupported) {
-      return _scrollableState(
-        _statusCard(
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: _statusCard(
           theme,
           icon: Icons.block,
           title: 'Not available on this platform',
@@ -687,8 +992,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     }
     if (status == GestureMindStatus.error &&
         _controller.errorCode == 'permission') {
-      return _scrollableState(
-        PermissionState(
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: PermissionState(
           title: 'Camera permission needed',
           message: _controller.errorMessage ??
               'GestureMind needs camera access to detect gestures.',
@@ -698,8 +1004,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
       );
     }
     if (status == GestureMindStatus.error) {
-      return _scrollableState(
-        ErrorState(
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: ErrorState(
           message: _controller.errorMessage ??
               'The camera pipeline failed to start.',
           onRetry: _controller.start,
@@ -707,26 +1014,32 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
       );
     }
     if (status == GestureMindStatus.starting) {
-      return const LoadingState(
-        message: 'Preparing camera and hand detection…',
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48, horizontal: 16),
+        child: LoadingState(
+          message: 'Preparing camera and hand detection…',
+        ),
       );
     }
     if (camera == null || !camera.value.isInitialized) {
       if (_isSignLanguageMode) {
-        return SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 28),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _islAvailabilityCard(theme),
               const SizedBox(height: 12),
               _islComposerCard(theme),
+              const SizedBox(height: 12),
+              _twoWayBridgeCard(theme),
             ],
           ),
         );
       }
-      return _scrollableState(
-        EmptyState(
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: EmptyState(
           icon: Icons.videocam_outlined,
           title: 'Ready when you are',
           message:
@@ -737,25 +1050,40 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
       );
     }
 
-    final prediction = _controller.prediction;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth < 700) {
-          return Column(
-            children: [
-              Expanded(flex: 7, child: _preview(theme, camera)),
-              Expanded(flex: 5, child: _predictionPanel(theme, prediction)),
-            ],
-          );
-        }
-        return Row(
-          children: [
-            Expanded(flex: 7, child: _preview(theme, camera)),
-            Expanded(flex: 5, child: _predictionPanel(theme, prediction)),
-          ],
-        );
-      },
+    // Target 55–68% of usable viewport height while occupying full available width.
+    final previewHeight = usableHeight < 480
+        ? (usableHeight * 0.68).clamp(240.0, 440.0)
+        : (usableHeight * 0.60).clamp(300.0, 560.0);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: maxWidth > 420 ? 8 : 4),
+          child: SizedBox(
+            key: const ValueKey('gesturemind_camera_viewport_box'),
+            width: double.infinity,
+            height: previewHeight,
+            child: _preview(theme, camera),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _predictionPanel(theme, scrollable: false),
+      ],
     );
+  }
+
+  String _expectedSignAssetPath() {
+    if (_isAslMode) {
+      return _controller.aslTaskMode == AslTaskMode.prototypeIndex
+          ? IslPrototypeService.defaultAslProtoAssetPath
+          : IslInferenceService.defaultAslAssetPath;
+    }
+    return switch (_controller.islTaskMode) {
+      IslTaskMode.prototype10k => IslPrototypeService.defaultIslProtoAssetPath,
+      IslTaskMode.isolatedWords => IslInferenceService.defaultTemporalAssetPath,
+      IslTaskMode.alphabetDigits => IslInferenceService.defaultModelAssetPath,
+    };
   }
 
   Widget _islAvailabilityCard(ThemeData theme) {
@@ -764,11 +1092,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         _controller.islModelAvailability == IslModelAvailability.error;
     final isAsl = _isAslMode;
     final code = _activeSignCode;
-    final expectedAsset = isAsl
-        ? IslInferenceService.defaultAslAssetPath
-        : (_controller.islTaskMode == IslTaskMode.isolatedWords
-            ? IslInferenceService.defaultTemporalAssetPath
-            : IslInferenceService.defaultModelAssetPath);
+    final expectedAsset = _expectedSignAssetPath();
 
     return AppCard(
       child: Column(
@@ -861,11 +1185,11 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         constraints: const BoxConstraints(maxWidth: 520),
         child: Card(
           child: Padding(
-            padding: const EdgeInsets.all(28),
+            padding: const EdgeInsets.all(24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 44, color: theme.colorScheme.primary),
+                Icon(icon, size: 42, color: theme.colorScheme.primary),
                 const SizedBox(height: 12),
                 Text(
                   title,
@@ -887,238 +1211,162 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   }
 
   Widget _preview(ThemeData theme, CameraController camera) {
-    final viewportSize = MediaQuery.sizeOf(context);
-    final fallbackFrame = camera.value.previewSize ??
-        (viewportSize.height > viewportSize.width &&
-                (_controller.frameRotation % 180 == 0)
-            ? const Size(480, 640)
-            : const Size(640, 480));
-    final frame = _controller.frameSize ?? fallbackFrame;
-    final handsToPaint = _isSignLanguageMode
-        ? _controller.overlayHands
-        : (_controller.overlayLandmarks != null
-            ? [_controller.overlayLandmarks!]
-            : const <List<NormalizedLandmark>>[]);
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppTokens.spaceS),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppTokens.radiusCard),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final viewSize = constraints.biggest;
-            final transform = PreviewTransform.fit(
-              frameSize: frame,
-              rotationDegrees: _controller.frameRotation,
-              viewSize: viewSize,
-              mirror: _controller.frameMirrored,
-            );
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                Positioned.fromRect(
-                  rect: transform.previewRect(viewSize),
-                  child: CameraPreview(camera),
-                ),
-                if (_showLandmarks &&
-                    handsToPaint.isNotEmpty &&
-                    _controller.frameSize != null)
-                  CustomPaint(
-                    painter: _LandmarksPainter(
-                      hands: handsToPaint,
-                      transform: transform,
-                    ),
-                  ),
-                Positioned(
-                  right: AppTokens.spaceM,
-                  top: AppTokens.spaceM,
-                  child: IconAction(
-                    icon: Icons.cameraswitch,
-                    label: 'Switch front or back camera',
-                    onPressed: _controller.canSwitchCamera
-                        ? _controller.switchCamera
-                        : null,
-                  ),
-                ),
-                Positioned(
-                  left: AppTokens.spaceM,
-                  bottom: AppTokens.spaceM,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppTokens.spaceM,
-                      vertical: AppTokens.spaceS,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.65),
-                      borderRadius:
-                          BorderRadius.circular(AppTokens.radiusControl),
-                    ),
-                    child: Text(
-                      _handOverlayBannerText(),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+    return _CameraViewport(
+      controller: _controller,
+      camera: camera,
+      showLandmarks: _showLandmarks,
+      isSignLanguageMode: _isSignLanguageMode,
+      onToggleLandmarks: () => setState(() => _showLandmarks = !_showLandmarks),
+      onOpenFullScreen: () => _openFullScreenPreview(camera),
     );
   }
 
-  String _handOverlayBannerText() {
-    if (_isSignLanguageMode) {
-      return '${_controller.handCount} hand(s) · Buffer ${_controller.temporalBufferedFrames}/30';
-    }
-    if (_controller.handCount == 1) return '1 hand detected';
-    if (_controller.handCount == 0) return 'No hand detected';
-    return 'Two hands detected — single-hand gestures only';
-  }
-
   Widget _predictionPanel(
-    ThemeData theme,
-    GesturePrediction? prediction, {
+    ThemeData theme, {
     bool scrollable = true,
   }) {
-    final content = _isSignLanguageMode
-        ? _islPredictionPanelContent(theme, prediction)
-        : _genericPredictionPanelContent(theme, prediction);
+    final content = ValueListenableBuilder<GesturePredictionState>(
+      valueListenable: _controller.predictionListenable,
+      builder: (_, predState, __) {
+        return _isSignLanguageMode
+            ? _islPredictionPanelContent(theme, predState)
+            : _genericPredictionPanelContent(theme, predState);
+      },
+    );
 
     if (!scrollable) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
         child: content,
       );
     }
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(8, 0, 20, 20),
+      padding: const EdgeInsets.fromLTRB(8, 0, 16, 24),
       child: content,
     );
   }
 
   Widget _genericPredictionPanelContent(
     ThemeData theme,
-    GesturePrediction? prediction,
+    GesturePredictionState predState,
   ) {
+    final prediction = predState.prediction;
+    final thresholdPct =
+        (predState.confidenceThreshold * 100).toStringAsFixed(0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Prediction', style: theme.textTheme.titleLarge),
-                const SizedBox(height: 14),
-                if (prediction == null) ...[
-                  Text('Waiting for a hand…', style: theme.textTheme.bodyLarge),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Show one open hand to the camera. 10 active generic single-hand gestures '
-                    '(+ no_gesture negative class) — not ISL or ASL translation.',
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                  const SizedBox(height: AppTokens.spaceS),
-                  Wrap(
-                    spacing: AppTokens.spaceXS,
-                    runSpacing: AppTokens.spaceXS,
-                    children: [
-                      for (final label in _supportedGestures)
-                        Chip(
-                          label: Text(label),
-                          labelStyle: theme.textTheme.labelMedium,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      SecondaryAction(
-                        label:
-                            'Threshold ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%',
-                        onPressed: _controller.cycleConfidenceThreshold,
-                      ),
-                    ],
-                  ),
-                ] else ...[
-                  Text(
-                    prediction.unknown
-                        ? 'No active gesture / Unknown'
-                        : prediction.label.replaceAll('_', ' '),
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      color: prediction.unknown
-                          ? theme.colorScheme.error
-                          : theme.colorScheme.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  if (prediction.unknown)
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('Recognition', style: theme.textTheme.titleMedium),
+                  if (prediction != null)
                     StatusPill(
-                      label: prediction.isNegativeClass
-                          ? 'No active gesture (no_gesture)'
-                          : 'Below ${(prediction.threshold * 100).toStringAsFixed(0)}% threshold',
-                      tone: StatusTone.warning,
+                      label: prediction.unknown
+                          ? (prediction.isNegativeClass
+                              ? 'No active gesture (no_gesture)'
+                              : 'Below $thresholdPct% threshold')
+                          : 'Active gesture',
+                      tone: prediction.unknown
+                          ? StatusTone.warning
+                          : StatusTone.success,
                     ),
-                  const SizedBox(height: 10),
-                  ConfidenceMeter(
-                    value: prediction.confidence,
-                    uncertain: prediction.unknown,
-                    uncertainMessage: prediction.isNegativeClass
-                        ? 'Hand detected with no active target gesture.'
-                        : 'Low confidence — the result is shown as uncertain.',
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    prediction.unknown
-                        ? 'No confident target gesture detected. Show a clear single-hand gesture to enable speech.'
-                        : 'Press “Speak” to hear this gesture read aloud.',
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      PrimaryAction(
-                        label: 'Speak',
-                        icon: Icons.volume_up,
-                        onPressed:
-                            prediction.unknown ? null : _speakGenericPrediction,
-                      ),
-                      SecondaryAction(
-                        label:
-                            'Threshold ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%',
-                        onPressed: _controller.cycleConfidenceThreshold,
-                      ),
-                      if (!prediction.unknown)
-                        SecondaryAction(
-                          label: 'Save to VisualMemory',
-                          icon: Icons.bookmark_add_outlined,
-                          onPressed: () =>
-                              _saveGenericToVisualMemory(prediction),
-                        ),
-                    ],
-                  ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              if (prediction == null) ...[
+                Text('Waiting for a hand…', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 6),
+                Text(
+                  'Show one open hand to the camera. 10 active generic single-hand gestures '
+                  '(+ no_gesture negative class) — not ISL or ASL translation.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: AppTokens.spaceS),
+                Wrap(
+                  spacing: AppTokens.spaceXS,
+                  runSpacing: AppTokens.spaceXS,
+                  children: [
+                    for (final label in _supportedGestures)
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(label),
+                        labelStyle: theme.textTheme.labelSmall,
+                      ),
+                  ],
+                ),
+              ] else ...[
+                Text(
+                  prediction.unknown
+                      ? 'No active gesture / Unknown'
+                      : prediction.label.replaceAll('_', ' '),
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    color: prediction.unknown
+                        ? theme.colorScheme.error
+                        : theme.colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ConfidenceMeter(
+                  value: prediction.confidence,
+                  uncertain: prediction.unknown,
+                  uncertainMessage: prediction.isNegativeClass
+                      ? 'Hand detected with no active target gesture.'
+                      : 'Low confidence — the result is shown as uncertain.',
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  prediction.unknown
+                      ? 'No confident target gesture detected. Show a clear single-hand gesture to enable speech.'
+                      : 'Press “Speak” to hear this gesture read aloud.',
+                  style: theme.textTheme.bodySmall,
+                ),
               ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              'HaGRIDv2 baseline: ${AppStrings.disclaimer}',
-              style: theme.textTheme.bodySmall,
-            ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (prediction != null)
+                    PrimaryAction(
+                      label: 'Speak',
+                      icon: Icons.volume_up,
+                      onPressed: prediction.unknown
+                          ? null
+                          : () => _speakGenericPrediction(prediction),
+                    ),
+                  if (prediction != null && !prediction.unknown)
+                    SecondaryAction(
+                      label: 'Stop speech',
+                      icon: Icons.stop_circle_outlined,
+                      onPressed: () => unawaited(AppVoice.stop()),
+                    ),
+                  SecondaryAction(
+                    label: 'Threshold $thresholdPct%',
+                    onPressed: _controller.cycleConfidenceThreshold,
+                  ),
+                  SecondaryAction(
+                    label: _showLandmarks ? 'Hide landmarks' : 'Show landmarks',
+                    icon: Icons.polyline_outlined,
+                    onPressed: () =>
+                        setState(() => _showLandmarks = !_showLandmarks),
+                  ),
+                  if (prediction != null && !prediction.unknown)
+                    SecondaryAction(
+                      label: 'Save to VisualMemory',
+                      icon: Icons.bookmark_add_outlined,
+                      onPressed: () => _saveGenericToVisualMemory(prediction),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
       ],
@@ -1127,145 +1375,189 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
 
   Widget _islPredictionPanelContent(
     ThemeData theme,
-    GesturePrediction? prediction,
+    GesturePredictionState predState,
   ) {
-    final stabilized = _controller.islStabilizedLabel;
-    final candidate = _controller.pendingCandidate;
+    final prediction = predState.prediction;
+    final stabilized = predState.islStabilizedLabel;
+    final candidate = predState.pendingCandidate;
+    final topMatches = predState.topSignMatches;
     final isAsl = _isAslMode;
     final code = _activeSignCode;
-    final expectedAsset = isAsl
-        ? IslInferenceService.defaultAslAssetPath
-        : (_controller.islTaskMode == IslTaskMode.isolatedWords
-            ? IslInferenceService.defaultTemporalAssetPath
-            : IslInferenceService.defaultModelAssetPath);
+    final expectedAsset = _expectedSignAssetPath();
+    final thresholdPct =
+        (predState.confidenceThreshold * 100).toStringAsFixed(0);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  isAsl ? 'ASL Sign Recognition' : 'ISL Bimanual Recognition',
-                  style: theme.textTheme.titleLarge,
-                ),
-                const SizedBox(height: 10),
-                if (!_controller.activeSignModelAvailable) ...[
-                  StatusPill(
-                    label: '$code Model Unavailable',
-                    tone: StatusTone.warning,
-                  ),
-                  const SizedBox(height: 10),
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
                   Text(
-                    _controller.islModelError ??
-                        'No trained $code model is bundled in $expectedAsset. HaGRIDv2 generic outputs are never substituted.',
-                    style: theme.textTheme.bodyMedium,
+                    isAsl ? 'ASL Sign Recognition' : 'ISL Bimanual Recognition',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  if (stabilized != null)
+                    StatusPill(
+                      label:
+                          'Stabilized: ${GestureMindController.formatSignLabel(stabilized)}',
+                      tone: StatusTone.success,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (!predState.activeSignModelAvailable) ...[
+                StatusPill(
+                  label: '$code Model Unavailable',
+                  tone: StatusTone.warning,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _controller.islModelError ??
+                      'No trained $code model is bundled in $expectedAsset. HaGRIDv2 generic outputs are never substituted.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ] else ...[
+                if (prediction == null) ...[
+                  Text(
+                    'Waiting for $code sign…',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Keep 1 or 2 hands inside the camera frame. Predictions require temporal stabilization before confirming.',
+                    style: theme.textTheme.bodySmall,
                   ),
                 ] else ...[
-                  if (prediction == null) ...[
-                    Text(
-                      'Waiting for $code sign…',
-                      style: theme.textTheme.bodyLarge,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Show 1 or 2 hands cleanly in frame. Predictions require temporal stabilization before confirming.',
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  ] else ...[
-                    Text(
-                      prediction.unknown
-                          ? 'Unknown / No active $code sign'
-                          : GestureMindController.formatSignLabel(
-                              prediction.label,
-                            ),
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        color: prediction.unknown
-                            ? theme.colorScheme.error
-                            : theme.colorScheme.primary,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    ConfidenceMeter(
-                      value: prediction.confidence,
-                      uncertain: prediction.unknown,
-                      uncertainMessage:
-                          'Uncertain or non-sign frame — ignored by stabilizer.',
-                    ),
-                    const SizedBox(height: 10),
-                    if (stabilized != null)
-                      StatusPill(
-                        label:
-                            'Stabilized sign: ${GestureMindController.formatSignLabel(stabilized)}',
-                        tone: StatusTone.success,
-                      ),
-                  ],
-                  if (candidate != null) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        borderRadius:
-                            BorderRadius.circular(AppTokens.radiusControl),
-                        color:
-                            theme.colorScheme.primary.withValues(alpha: 0.12),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            'Candidate sign ready: ${GestureMindController.formatSignLabel(candidate)}',
-                            style: theme.textTheme.titleSmall,
+                  Text(
+                    prediction.unknown
+                        ? 'Unknown / No active $code sign'
+                        : GestureMindController.formatSignLabel(
+                            prediction.label,
                           ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              PrimaryAction(
-                                label:
-                                    'Confirm "${GestureMindController.formatSignLabel(candidate)}"',
-                                icon: Icons.check,
-                                onPressed: _controller.confirmCandidateSign,
-                              ),
-                              PrimaryAction(
-                                label: 'Confirm & Speak',
-                                icon: Icons.volume_up,
-                                onPressed: () =>
-                                    unawaited(_confirmAndSpeakCandidate()),
-                              ),
-                              SecondaryAction(
-                                label: 'Dismiss',
-                                onPressed: _controller.dismissCandidateSign,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      color: prediction.unknown
+                          ? theme.colorScheme.error
+                          : theme.colorScheme.primary,
                     ),
-                  ],
-                  const SizedBox(height: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  ConfidenceMeter(
+                    value: prediction.confidence,
+                    uncertain: prediction.unknown,
+                    uncertainMessage:
+                        'Uncertain or non-sign frame — ignored by stabilizer.',
+                  ),
+                ],
+                if (topMatches.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Top-3 Sign Candidates',
+                    style: theme.textTheme.labelMedium,
+                  ),
+                  const SizedBox(height: 6),
                   Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
-                      SecondaryAction(
-                        label:
-                            'Threshold ${(_controller.confidenceThreshold * 100).toStringAsFixed(0)}%',
-                        onPressed: _controller.cycleConfidenceThreshold,
-                      ),
+                      for (final match in topMatches)
+                        InputChip(
+                          label: Text(
+                            '${GestureMindController.formatSignLabel(match.label)} '
+                            '${(match.similarity * 100).toStringAsFixed(0)}%',
+                          ),
+                          onPressed: () =>
+                              _controller.confirmSpecificCandidate(match.label),
+                          deleteIcon: const Icon(
+                            Icons.volume_up_outlined,
+                            size: 16,
+                          ),
+                          deleteButtonTooltipMessage:
+                              'Confirm & speak "${GestureMindController.formatSignLabel(match.label)}"',
+                          onDeleted: () => _controller.confirmSpecificCandidate(
+                            match.label,
+                            speak: true,
+                            rate: _currentSpeechRate(),
+                          ),
+                        ),
                     ],
                   ),
                 ],
+                if (candidate != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      borderRadius:
+                          BorderRadius.circular(AppTokens.radiusControl),
+                      color: theme.colorScheme.primary.withValues(alpha: 0.12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Candidate sign ready: ${GestureMindController.formatSignLabel(candidate)}',
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            PrimaryAction(
+                              label:
+                                  'Confirm "${GestureMindController.formatSignLabel(candidate)}"',
+                              icon: Icons.check,
+                              onPressed: _controller.confirmCandidateSign,
+                            ),
+                            PrimaryAction(
+                              label: 'Confirm & Speak',
+                              icon: Icons.volume_up,
+                              onPressed: () =>
+                                  unawaited(_confirmAndSpeakCandidate()),
+                            ),
+                            SecondaryAction(
+                              label: 'Dismiss',
+                              onPressed: _controller.dismissCandidateSign,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    SecondaryAction(
+                      label: 'Threshold $thresholdPct%',
+                      onPressed: _controller.cycleConfidenceThreshold,
+                    ),
+                    SecondaryAction(
+                      label:
+                          _showLandmarks ? 'Hide landmarks' : 'Show landmarks',
+                      icon: Icons.polyline_outlined,
+                      onPressed: () =>
+                          setState(() => _showLandmarks = !_showLandmarks),
+                    ),
+                  ],
+                ),
               ],
-            ),
+            ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         _islComposerCard(theme),
+        const SizedBox(height: 10),
+        _twoWayBridgeCard(theme),
       ],
     );
   }
@@ -1273,20 +1565,21 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   Widget _islComposerCard(ThemeData theme) {
     final composed = _controller.composedText;
     final hasText = composed.trim().isNotEmpty;
-    final candidate = _controller.pendingCandidate;
     final code = _activeSignCode;
+    final cameraOff = _controller.status != GestureMindStatus.running;
 
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  '$code Text & Speech Composer',
-                  style: theme.textTheme.titleMedium,
-                ),
+              Text(
+                '$code Text & Speech Composer',
+                style: theme.textTheme.titleMedium,
               ),
               const StatusPill(
                 label: 'User-confirmed only',
@@ -1294,38 +1587,48 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
             'Unstable predictions are never auto-spoken. Confirm recognized signs, tap Quick Phrases, or append tokens below, then speak or send to SharedContext.',
             style: theme.textTheme.bodySmall,
           ),
-          if (candidate != null) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                PrimaryAction(
-                  label:
-                      'Confirm "${GestureMindController.formatSignLabel(candidate)}"',
-                  icon: Icons.add_task,
-                  onPressed: _controller.confirmCandidateSign,
-                ),
-                PrimaryAction(
-                  label: 'Confirm & Speak',
-                  icon: Icons.volume_up,
-                  onPressed: () => unawaited(_confirmAndSpeakCandidate()),
-                ),
-                SecondaryAction(
-                  label: 'Dismiss',
-                  onPressed: _controller.dismissCandidateSign,
-                ),
-              ],
+          // Show candidate controls inside Composer only when the recognition
+          // card is not rendered (e.g. camera is stopped/idle).
+          if (cameraOff)
+            ValueListenableBuilder<GesturePredictionState>(
+              valueListenable: _controller.predictionListenable,
+              builder: (_, predState, __) {
+                final candidate = predState.pendingCandidate;
+                if (candidate == null) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      PrimaryAction(
+                        label:
+                            'Confirm "${GestureMindController.formatSignLabel(candidate)}"',
+                        icon: Icons.add_task,
+                        onPressed: _controller.confirmCandidateSign,
+                      ),
+                      PrimaryAction(
+                        label: 'Confirm & Speak',
+                        icon: Icons.volume_up,
+                        onPressed: () => unawaited(_confirmAndSpeakCandidate()),
+                      ),
+                      SecondaryAction(
+                        label: 'Dismiss',
+                        onPressed: _controller.dismissCandidateSign,
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
-          ],
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(AppTokens.radiusControl),
               border: Border.all(
@@ -1341,7 +1644,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Text('Quick Phrases', style: theme.textTheme.labelMedium),
           const SizedBox(height: 6),
           Wrap(
@@ -1390,7 +1693,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1416,6 +1719,11 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     : null,
               ),
               SecondaryAction(
+                label: 'Edit',
+                icon: Icons.edit_outlined,
+                onPressed: hasText ? _editComposedTextDialog : null,
+              ),
+              SecondaryAction(
                 label: 'Clear',
                 onPressed: _controller.composedTokens.isEmpty &&
                         _controller.pendingCandidate == null
@@ -1424,7 +1732,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1432,7 +1740,12 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               PrimaryAction(
                 label: 'Speak text',
                 icon: Icons.volume_up,
-                onPressed: hasText ? () => _speakText(composed) : null,
+                onPressed: hasText
+                    ? () {
+                        _controller.recordSignerTurn(composed);
+                        unawaited(_speakText(composed));
+                      }
+                    : null,
               ),
               SecondaryAction(
                 label: 'Stop speech',
@@ -1451,6 +1764,267 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  List<LookupOutcome> _extractBridgeSignGuides(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return const [];
+    final entries = _isAslMode
+        ? AslReferenceCatalog.allEntries
+        : IslReferenceCatalog.allEntries;
+    final disclaimer = _isAslMode
+        ? AslReferenceCatalog.grammarDisclaimer
+        : IslReferenceCatalog.grammarDisclaimer;
+    final seen = <String>{};
+    final guides = <LookupOutcome>[];
+
+    for (final match in RegExp(r'[A-Za-z0-9]+').allMatches(trimmed)) {
+      final token = match.group(0)!;
+      final key = token.toLowerCase();
+      if (!seen.add(key)) continue;
+      final outcome = SignCatalogHelper.lookup(
+        entries,
+        token,
+        disclaimer: disclaimer,
+        allowFingerspellingFallback: true,
+      );
+      if (outcome.kind != LookupKind.missing) {
+        guides.add(outcome);
+      }
+      if (guides.length >= 4) break;
+    }
+    return guides;
+  }
+
+  Widget _twoWayBridgeCard(ThemeData theme) {
+    final isListening = _controller.isHearingMicListening;
+    final liveTranscript = _controller.hearingLiveTranscript.trim();
+    final micError = _controller.hearingMicError;
+    final turns = _controller.bridgeTurns;
+    final code = _activeSignCode;
+
+    String guideSource = liveTranscript;
+    if (guideSource.isEmpty) {
+      for (final turn in turns.reversed) {
+        if (turn.isSpeaker && turn.text.trim().isNotEmpty) {
+          guideSource = turn.text;
+          break;
+        }
+      }
+    }
+    final signGuides = _extractBridgeSignGuides(guideSource);
+
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Icon(
+                Icons.record_voice_over_outlined,
+                color: theme.colorScheme.primary,
+              ),
+              Text(
+                'Hearing Speaker <-> Signer',
+                style: theme.textTheme.titleMedium,
+              ),
+              StatusPill(
+                label: isListening ? 'Listening…' : 'Two-Way Bridge',
+                tone: isListening ? StatusTone.success : StatusTone.info,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Face-to-face conversation bridge: capture a hearing speaker’s voice as large live captions with auto $code sign guides, and speak or confirm signs back.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              PrimaryAction(
+                label: isListening ? 'Stop Listening' : 'Reply by Voice (Mic)',
+                icon: isListening ? Icons.stop : Icons.mic,
+                onPressed: () => unawaited(
+                  isListening
+                      ? _controller.stopHearingVoiceReply()
+                      : _controller.startHearingVoiceReply(),
+                ),
+              ),
+              SecondaryAction(
+                label: 'Clear thread',
+                onPressed: turns.isEmpty && liveTranscript.isEmpty
+                    ? null
+                    : _controller.clearBridgeTurns,
+              ),
+            ],
+          ),
+          if (micError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              micError,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Semantics(
+            liveRegion: true,
+            label: liveTranscript.isNotEmpty
+                ? 'Hearing speaker caption: $liveTranscript'
+                : 'Hearing speaker captions waiting',
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.45,
+                ),
+                borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+                border: Border.all(
+                  width: 1.5,
+                  color: isListening
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.outline.withValues(alpha: 0.5),
+                ),
+              ),
+              child: SelectableText(
+                liveTranscript.isNotEmpty
+                    ? liveTranscript
+                    : 'Tap "Reply by Voice (Mic)" so a hearing speaker can talk and display live captions here.',
+                style: liveTranscript.isNotEmpty
+                    ? theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                      )
+                    : theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+              ),
+            ),
+          ),
+          if (signGuides.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Auto $code Sign Guide',
+              style: theme.textTheme.labelMedium,
+            ),
+            const SizedBox(height: 6),
+            for (final outcome in signGuides) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+                  border: Border.all(
+                    color: theme.colorScheme.outline.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: outcome.kind == LookupKind.dictionaryMatch
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                outcome.matches.first.label,
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              StatusPill(
+                                label: outcome.matches.first.handedness.label,
+                                tone: outcome.matches.first.handedness ==
+                                        IslHandedness.twoHand
+                                    ? StatusTone.info
+                                    : StatusTone.neutral,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            outcome.matches.first.guidance,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Fingerspell "${outcome.query}" ($code):',
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final tile in outcome.fingerspelling)
+                                Chip(label: Text(tile.character)),
+                            ],
+                          ),
+                        ],
+                      ),
+              ),
+            ],
+          ],
+          if (turns.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Recent Two-Way Turns',
+              style: theme.textTheme.labelMedium,
+            ),
+            const SizedBox(height: 6),
+            for (final turn in turns.length > 6
+                ? turns.sublist(turns.length - 6)
+                : turns)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: turn.isSigner
+                      ? theme.colorScheme.primary.withValues(alpha: 0.10)
+                      : theme.colorScheme.surfaceContainerHighest.withValues(
+                          alpha: 0.35,
+                        ),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      turn.isSigner
+                          ? 'Signer (${turn.languageTag})'
+                          : 'Hearing Speaker',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: turn.isSigner
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.secondary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    SelectableText(
+                      turn.text,
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
+              ),
+          ],
         ],
       ),
     );
@@ -1867,14 +2441,379 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   }
 }
 
+/// Isolated camera viewport that keeps [CameraPreview] inside a [RepaintBoundary]
+/// and updates landmark overlays independently via [GestureMindController.overlayListenable].
+class _CameraViewport extends StatelessWidget {
+  const _CameraViewport({
+    required this.controller,
+    required this.camera,
+    required this.showLandmarks,
+    required this.isSignLanguageMode,
+    required this.onToggleLandmarks,
+    required this.onOpenFullScreen,
+    this.isFullScreen = false,
+  });
+
+  final GestureMindController controller;
+  final CameraController camera;
+  final bool showLandmarks;
+  final bool isSignLanguageMode;
+  final VoidCallback onToggleLandmarks;
+  final VoidCallback onOpenFullScreen;
+  final bool isFullScreen;
+
+  @override
+  Widget build(BuildContext context) {
+    final viewportSize = MediaQuery.sizeOf(context);
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(
+        isFullScreen ? 0 : AppTokens.radiusCard,
+      ),
+      child: ColoredBox(
+        color: Colors.black,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final viewSize = constraints.biggest;
+            return ValueListenableBuilder<GestureOverlayState>(
+              valueListenable: controller.overlayListenable,
+              builder: (_, overlay, previewChild) {
+                final fallbackFrame = camera.value.previewSize ??
+                    (viewportSize.height > viewportSize.width &&
+                            (overlay.frameRotation % 180 == 0)
+                        ? const Size(480, 640)
+                        : const Size(640, 480));
+                final frame = overlay.frameSize ?? fallbackFrame;
+                final transform = PreviewTransform.fit(
+                  frameSize: frame,
+                  rotationDegrees: overlay.frameRotation,
+                  viewSize: viewSize,
+                  mirror: overlay.frameMirrored,
+                  fitMode: overlay.fitMode,
+                );
+                final rect = transform.previewRect(viewSize);
+
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Positioned.fromRect(
+                      rect: rect,
+                      child: previewChild!,
+                    ),
+                    if ((showLandmarks &&
+                            overlay.hands.isNotEmpty &&
+                            overlay.frameSize != null) ||
+                        overlay.showFramingGuide)
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _LandmarksPainter(
+                            hands: showLandmarks && overlay.frameSize != null
+                                ? overlay.hands
+                                : const [],
+                            transform: transform,
+                            showFramingGuide: overlay.showFramingGuide,
+                            bimanualGuide: isSignLanguageMode,
+                            viewSize: viewSize,
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      left: AppTokens.spaceS,
+                      top: AppTokens.spaceS,
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.68),
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusPill,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.fiber_manual_record,
+                                size: 10,
+                                color: Color(0xFF34D399),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                _overlayStatusText(overlay),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: AppTokens.spaceS,
+                      top: AppTokens.spaceS,
+                      child: Wrap(
+                        spacing: 6,
+                        children: [
+                          _OverlayIconButton(
+                            icon: overlay.fitMode == PreviewFitMode.contain
+                                ? Icons.crop_free_outlined
+                                : Icons.fit_screen_outlined,
+                            tooltip: overlay.fitMode == PreviewFitMode.contain
+                                ? 'Switch to fill preview'
+                                : 'Switch to full-frame fit preview',
+                            onPressed: controller.togglePreviewFitMode,
+                          ),
+                          _OverlayIconButton(
+                            icon: showLandmarks
+                                ? Icons.polyline
+                                : Icons.polyline_outlined,
+                            tooltip: showLandmarks
+                                ? 'Hide hand landmarks'
+                                : 'Show hand landmarks',
+                            onPressed: onToggleLandmarks,
+                          ),
+                          if (controller.canSwitchCamera)
+                            _OverlayIconButton(
+                              icon: Icons.cameraswitch,
+                              tooltip: 'Switch front or back camera',
+                              onPressed: controller.switchCamera,
+                            ),
+                          _OverlayIconButton(
+                            icon: isFullScreen
+                                ? Icons.fullscreen_exit
+                                : Icons.fullscreen,
+                            tooltip: isFullScreen
+                                ? 'Exit full screen preview'
+                                : 'Open full screen preview',
+                            onPressed: onOpenFullScreen,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+              child: RepaintBoundary(
+                child: CameraPreview(camera),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  String _overlayStatusText(GestureOverlayState overlay) {
+    if (isSignLanguageMode) {
+      return 'LIVE · ${overlay.handCount} hand(s) · ${overlay.temporalBufferedFrames}/30';
+    }
+    if (overlay.handCount == 1) return 'LIVE · 1 hand';
+    if (overlay.handCount == 0) return 'LIVE · No hand';
+    return 'LIVE · 2 hands (1-hand only)';
+  }
+}
+
+class _OverlayIconButton extends StatelessWidget {
+  const _OverlayIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: tooltip,
+      child: Material(
+        color: Colors.black.withValues(alpha: 0.62),
+        shape: const CircleBorder(),
+        child: IconButton(
+          tooltip: tooltip,
+          constraints: const BoxConstraints(
+            minWidth: AppTokens.minTouchTarget,
+            minHeight: AppTokens.minTouchTarget,
+          ),
+          icon: Icon(icon, color: Colors.white, size: 20),
+          onPressed: onPressed,
+        ),
+      ),
+    );
+  }
+}
+
+class _FullScreenGesturePreview extends StatefulWidget {
+  const _FullScreenGesturePreview({
+    required this.controller,
+    required this.camera,
+    required this.showLandmarks,
+    required this.isSignLanguageMode,
+    required this.onToggleLandmarks,
+    required this.onSpeakGeneric,
+    required this.onConfirmAndSpeak,
+  });
+
+  final GestureMindController controller;
+  final CameraController camera;
+  final bool showLandmarks;
+  final bool isSignLanguageMode;
+  final VoidCallback onToggleLandmarks;
+  final Future<void> Function(GesturePrediction? prediction) onSpeakGeneric;
+  final Future<void> Function() onConfirmAndSpeak;
+
+  @override
+  State<_FullScreenGesturePreview> createState() =>
+      _FullScreenGesturePreviewState();
+}
+
+class _FullScreenGesturePreviewState extends State<_FullScreenGesturePreview> {
+  late bool _showLandmarks;
+
+  @override
+  void initState() {
+    super.initState();
+    _showLandmarks = widget.showLandmarks;
+    widget.controller.addListener(_handleStatus);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_handleStatus);
+    super.dispose();
+  }
+
+  void _handleStatus() {
+    if (!mounted) return;
+    if (widget.controller.status != GestureMindStatus.running) {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _CameraViewport(
+              controller: widget.controller,
+              camera: widget.camera,
+              showLandmarks: _showLandmarks,
+              isSignLanguageMode: widget.isSignLanguageMode,
+              isFullScreen: true,
+              onToggleLandmarks: () {
+                setState(() => _showLandmarks = !_showLandmarks);
+                widget.onToggleLandmarks();
+              },
+              onOpenFullScreen: () => Navigator.of(context).pop(),
+            ),
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 12,
+              child: ValueListenableBuilder<GesturePredictionState>(
+                valueListenable: widget.controller.predictionListenable,
+                builder: (_, predState, __) {
+                  final pred = predState.prediction;
+                  final candidate = predState.pendingCandidate;
+                  final label = pred == null
+                      ? 'Waiting for hand…'
+                      : pred.unknown
+                          ? 'No active sign / Unknown'
+                          : GestureMindController.formatSignLabel(pred.label);
+                  final confText = pred == null
+                      ? ''
+                      : ' · ${(pred.confidence * 100).toStringAsFixed(0)}%';
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.78),
+                      borderRadius:
+                          BorderRadius.circular(AppTokens.radiusCard),
+                    ),
+                    child: Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      alignment: WrapAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '$label$confText',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            if (widget.isSignLanguageMode && candidate != null)
+                              PrimaryAction(
+                                label: 'Confirm & Speak',
+                                icon: Icons.check,
+                                onPressed: () =>
+                                    unawaited(widget.onConfirmAndSpeak()),
+                              )
+                            else if (!widget.isSignLanguageMode &&
+                                pred != null &&
+                                !pred.unknown)
+                              PrimaryAction(
+                                label: 'Speak',
+                                icon: Icons.volume_up,
+                                onPressed: () =>
+                                    unawaited(widget.onSpeakGeneric(pred)),
+                              ),
+                            SecondaryAction(
+                              label: 'Exit full screen',
+                              icon: Icons.fullscreen_exit,
+                              onPressed: () => Navigator.of(context).pop(),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _LandmarksPainter extends CustomPainter {
   const _LandmarksPainter({
     required this.hands,
     required this.transform,
+    this.showFramingGuide = false,
+    this.bimanualGuide = false,
+    this.viewSize = Size.zero,
   });
 
   final List<List<NormalizedLandmark>> hands;
   final PreviewTransform transform;
+  final bool showFramingGuide;
+  final bool bimanualGuide;
+  final Size viewSize;
 
   static const _connections = [
     [0, 1], [1, 2], [2, 3], [3, 4],
@@ -1887,6 +2826,22 @@ class _LandmarksPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (showFramingGuide) {
+      final effectiveSize = viewSize.isEmpty ? size : viewSize;
+      final guide = transform.framingGuideRect(
+        effectiveSize,
+        bimanual: bimanualGuide,
+      );
+      final guidePaint = Paint()
+        ..color = const Color(0xFF22D3EE).withValues(alpha: 0.45)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(guide, const Radius.circular(14)),
+        guidePaint,
+      );
+    }
+
     for (var handIdx = 0; handIdx < hands.length; handIdx++) {
       final landmarks = hands[handIdx];
       if (landmarks.length < 21) continue;
@@ -1914,5 +2869,8 @@ class _LandmarksPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LandmarksPainter old) =>
-      old.hands != hands || old.transform != transform;
+      old.hands != hands ||
+      old.transform != transform ||
+      old.showFramingGuide != showFramingGuide ||
+      old.bimanualGuide != bimanualGuide;
 }

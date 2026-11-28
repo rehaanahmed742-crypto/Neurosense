@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -12,9 +14,13 @@ import 'package:neurosense_x/core/inference/manifest_model.dart';
 import 'package:neurosense_x/core/inference/mlp_engine.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_learning_store.dart';
+import 'package:neurosense_x/features/gesturemind/data/isl_prototype_service.dart';
+import 'package:neurosense_x/features/gesturemind/domain/multi_hand_landmarks.dart';
+import 'package:neurosense_x/features/gesturemind/domain/temporal_landmark_buffer.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_controller.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_screen.dart';
 import 'package:neurosense_x/features/sharedcontext/data/conversation_store.dart';
+import 'package:neurosense_x/features/sharedcontext/data/speech_service.dart';
 import 'package:neurosense_x/shared/widgets/confidence_meter.dart';
 import 'package:neurosense_x/shared/widgets/state_view.dart';
 import 'package:neurosense_x/shared/widgets/status_pill.dart';
@@ -77,6 +83,50 @@ class _StubLandmarker implements HandLandmarkerSession {
 
   @override
   Future<void> dispose() async {}
+}
+
+class _FakeBridgeSpeechRecognizer implements SpeechRecognizer {
+  final StreamController<SpeechEvent> _results =
+      StreamController<SpeechEvent>.broadcast();
+  final StreamController<String> _errors =
+      StreamController<String>.broadcast();
+  final StreamController<String> _statuses =
+      StreamController<String>.broadcast();
+
+  @override
+  Future<bool> initialize() async => true;
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  Future<bool> hasPermission() async => true;
+
+  @override
+  Stream<SpeechEvent> get results => _results.stream;
+
+  @override
+  Stream<String> get errors => _errors.stream;
+
+  @override
+  Stream<String> get statuses => _statuses.stream;
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<void> stop() async {}
+
+  void emit(String text, {bool finalResult = false}) {
+    _results.add(SpeechEvent(text: text, finalResult: finalResult));
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _results.close();
+    await _errors.close();
+    await _statuses.close();
+  }
 }
 
 MlpEngine testEngine({required double biasTwoUp, required double biasNoGesture}) {
@@ -510,5 +560,324 @@ void main() {
     expect(find.text('0 / 72 practiced'), findsOneWidget);
 
     controller.dispose();
+  });
+
+  testWidgets('10K Prototype Top-3 chips and Two-Way Hearing <-> Signer Bridge work cleanly at 360x780 2.0x textScale',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final spoken = <String>[];
+      AppVoice.speakerOverride = (msg) async => spoken.add(msg);
+      AppVoice.stopOverride = () async {};
+      AppVoice.rateOverride = (_) async {};
+
+      const inputSize =
+          TemporalLandmarkBuffer.defaultMaxFrames * BimanualFeatureExtractor.featureDim;
+      final w1 = List<List<double>>.generate(
+        inputSize,
+        (i) => List<double>.generate(4, (j) => i == j ? 1.0 : 0.0),
+      );
+      final w2 = List<List<double>>.generate(
+        4,
+        (i) => List<double>.generate(4, (j) => i == j ? 1.0 : 0.0),
+      );
+      final protoManifest = IslPrototypeService.buildTestManifest(
+        modelVersion: 'isl-proto-ui-v1',
+        inputSize: inputSize,
+        embeddingDim: 4,
+        encoderLayers: [
+          {
+            'units': 4,
+            'activation': 'relu',
+            'weights': w1,
+            'biases': [1.0, 0.0, 0.0, 0.0],
+          },
+          {
+            'units': 4,
+            'activation': 'linear',
+            'weights': w2,
+            'biases': [0.0, 0.0, 0.0, 0.0],
+          },
+        ],
+        labels: const ['NAMASTE', 'HELP', 'WATER'],
+        sourceTags: const ['include50', 'include50', 'include50'],
+        prototypes: const [
+          [1.0, 0.0, 0.0, 0.0],
+          [0.9, 0.43589, 0.0, 0.0],
+          [0.8, 0.0, 0.6, 0.0],
+        ],
+      );
+
+      final fakeCamera = FakeCameraController(desc);
+      final fakeSpeech = _FakeBridgeSpeechRecognizer();
+      final controller = GestureMindController(
+        islProtoService: IslPrototypeService(manifest: protoManifest),
+        aslProtoService: IslPrototypeService(manifest: protoManifest),
+        speechRecognizer: fakeSpeech,
+        microphonePermission: () async => true,
+        cameraPermission: () async => true,
+        cameraEnumerator: () async => [desc],
+        cameraFactory: (_) => FakeScreenCameraSession(fakeCamera),
+        landmarkerFactory: () async => _StubLandmarker(),
+        initialMode: GestureRecognitionMode.isl,
+        initialIslTaskMode: IslTaskMode.prototype10k,
+        confidenceThreshold: 0.5,
+      );
+      await controller.start();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            initialPreferencesProvider.overrideWithValue(prefs),
+          ],
+          child: MaterialApp(
+            theme: ThemeData(splashFactory: InkRipple.splashFactory),
+            home: MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+              child: Scaffold(
+                body: GestureMindScreen(
+                  controller: controller,
+                  learningStore: InMemoryIslLearningStore(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('10K Prototype'), findsOneWidget);
+      expect(find.text('Hearing Speaker <-> Signer'), findsOneWidget);
+
+      // Emit hand frame to populate Top-3 Sign Candidates.
+      controller.processResultForTest(
+        HandLandmarkerResult(
+          handedness: const [
+            [MediaPipeCategory(score: 0.9, index: 0, categoryName: 'Right')],
+          ],
+          handLandmarks: [dummyHand()],
+          handWorldLandmarks: const [[]],
+          imageWidth: 640,
+          imageHeight: 480,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Top-3 Sign Candidates'), findsOneWidget);
+      final helpChip = find.widgetWithText(InputChip, 'HELP 90%');
+      expect(helpChip, findsOneWidget);
+      await tester.ensureVisible(helpChip);
+      await tester.tap(helpChip);
+      await tester.pump();
+      expect(controller.composedText, 'HELP');
+
+      // Speak composed text to record Signer turn.
+      final speakTextBtn = find.widgetWithText(FilledButton, 'Speak text');
+      await tester.ensureVisible(speakTextBtn);
+      await tester.tap(speakTextBtn);
+      await tester.pumpAndSettle();
+      expect(spoken, ['HELP']);
+
+      // Tap Reply by Voice (Mic) and emit a hearing speaker phrase matching catalog words.
+      final micBtn = find.widgetWithText(FilledButton, 'Reply by Voice (Mic)');
+      await tester.ensureVisible(micBtn);
+      await tester.tap(micBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(FilledButton, 'Stop Listening'), findsOneWidget);
+      fakeSpeech.emit('Help water Ria', finalResult: true);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Help water Ria'), findsWidgets);
+      expect(find.text('Auto ISL Sign Guide'), findsOneWidget);
+      expect(find.textContaining('Fingerspell "Ria"'), findsOneWidget);
+      expect(find.text('Recent Two-Way Turns'), findsOneWidget);
+      expect(find.text('Signer (ISL)'), findsOneWidget);
+      expect(find.text('Hearing Speaker'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await fakeCamera.dispose();
+      controller.dispose();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('camera preview occupies full width and 55-70% height in portrait and supports full-screen + settings sheet',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final fakeCamera = FakeCameraController(desc);
+      final controller = GestureMindController(
+        engine: testEngine(biasTwoUp: 6.0, biasNoGesture: -6.0),
+        cameraPermission: () async => true,
+        cameraEnumerator: () async => [desc],
+        cameraFactory: (_) => FakeScreenCameraSession(fakeCamera),
+        landmarkerFactory: () async => _StubLandmarker(),
+      );
+      await controller.start();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: ThemeData(splashFactory: InkRipple.splashFactory),
+            home: Scaffold(body: GestureMindScreen(controller: controller)),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final viewportBox = find.byKey(const ValueKey('gesturemind_camera_viewport_box'));
+      expect(viewportBox, findsOneWidget);
+      final rect = tester.getRect(viewportBox);
+      expect(rect.width, greaterThanOrEqualTo(340.0));
+      expect(rect.height / 780.0, inInclusiveRange(0.54, 0.72));
+
+      // Landmark/prediction stream updates do not recreate CameraPreview.
+      final cameraBefore = tester.widget<CameraPreview>(find.byType(CameraPreview));
+      for (var i = 0; i < 10; i++) {
+        controller.processResultForTest(
+          HandLandmarkerResult(
+            handedness: const [[]],
+            handLandmarks: [dummyHand()],
+            handWorldLandmarks: const [[]],
+            imageWidth: 640,
+            imageHeight: 480,
+          ),
+        );
+      }
+      await tester.pump();
+      final cameraAfter = tester.widget<CameraPreview>(find.byType(CameraPreview));
+      expect(identical(cameraBefore, cameraAfter), isTrue);
+
+      // Open and close Full-Screen Preview.
+      await tester.tap(find.byTooltip('Open full screen preview'));
+      await tester.pumpAndSettle();
+      expect(find.text('Exit full screen'), findsOneWidget);
+      await tester.tap(find.text('Exit full screen'));
+      await tester.pumpAndSettle();
+      expect(find.text('Exit full screen'), findsNothing);
+
+      // Open Advanced Settings & Diagnostics sheet.
+      await tester.tap(find.byTooltip('GestureMind settings and diagnostics'));
+      await tester.pumpAndSettle();
+      expect(find.text('GestureMind Settings & Diagnostics'), findsOneWidget);
+      expect(find.text('Live Pipeline Diagnostics'), findsOneWidget);
+      expect(find.text('Show signing framing guide'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await fakeCamera.dispose();
+      controller.dispose();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('landscape tablet layout renders wide camera preview without overflow',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      tester.view.physicalSize = const Size(960, 600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final fakeCamera = FakeCameraController(desc);
+      final controller = GestureMindController(
+        engine: testEngine(biasTwoUp: 6.0, biasNoGesture: -6.0),
+        cameraPermission: () async => true,
+        cameraEnumerator: () async => [desc],
+        cameraFactory: (_) => FakeScreenCameraSession(fakeCamera),
+        landmarkerFactory: () async => _StubLandmarker(),
+      );
+      await controller.start();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: ThemeData(splashFactory: InkRipple.splashFactory),
+            home: Scaffold(body: GestureMindScreen(controller: controller)),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final previewRect = tester.getRect(find.byType(CameraPreview));
+      expect(previewRect.width, greaterThanOrEqualTo(300.0));
+      expect(previewRect.height, greaterThanOrEqualTo(350.0));
+      expect(tester.takeException(), isNull);
+
+      await fakeCamera.dispose();
+      controller.dispose();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('short landscape phone (780x360 at 2.0x scale) and small portrait phone (320x568) render without overflow',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      for (final scenario in const [
+        (size: Size(780, 360), scale: 2.0),
+        (size: Size(320, 568), scale: 1.5),
+      ]) {
+        tester.view.physicalSize = scenario.size;
+        tester.view.devicePixelRatio = 1.0;
+
+        final fakeCamera = FakeCameraController(desc);
+        final controller = GestureMindController(
+          engine: testEngine(biasTwoUp: 6.0, biasNoGesture: -6.0),
+          cameraPermission: () async => true,
+          cameraEnumerator: () async => [desc],
+          cameraFactory: (_) => FakeScreenCameraSession(fakeCamera),
+          landmarkerFactory: () async => _StubLandmarker(),
+        );
+        await controller.start();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: ThemeData(splashFactory: InkRipple.splashFactory),
+              home: MediaQuery(
+                data: MediaQueryData(
+                  textScaler: TextScaler.linear(scenario.scale),
+                ),
+                child: Scaffold(body: GestureMindScreen(controller: controller)),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final viewportBox = find.byKey(
+          const ValueKey('gesturemind_camera_viewport_box'),
+        );
+        expect(viewportBox, findsOneWidget);
+        final rect = tester.getRect(viewportBox);
+        expect(rect.width, greaterThanOrEqualTo(scenario.size.width - 32.0));
+        expect(tester.takeException(), isNull);
+
+        await fakeCamera.dispose();
+        controller.dispose();
+      }
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

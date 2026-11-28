@@ -196,9 +196,15 @@ class IslPrototypeManifest {
     final root = Map<String, dynamic>.from(json);
 
     final formatVersionRaw = _pick(root, 'formatVersion', 'format_version');
-    if (formatVersionRaw is! int || formatVersionRaw != 1) {
+    final int formatVersion;
+    if (formatVersionRaw is int && formatVersionRaw == 1) {
+      formatVersion = 1;
+    } else if (formatVersionRaw is String &&
+        formatVersionRaw == 'isl-proto-10k-v1') {
+      formatVersion = 1;
+    } else {
       throw ManifestFormatException(
-        'unsupported formatVersion: $formatVersionRaw (expected 1)',
+        'unsupported formatVersion: $formatVersionRaw (expected 1 or isl-proto-10k-v1)',
       );
     }
 
@@ -373,7 +379,7 @@ class IslPrototypeManifest {
         : const <String, dynamic>{};
 
     return IslPrototypeManifest(
-      formatVersion: formatVersionRaw,
+      formatVersion: formatVersion,
       modelVersion: modelVersion,
       inputSize: inputSizeRaw,
       embeddingDim: embeddingDimRaw,
@@ -455,6 +461,10 @@ class IslPrototypeService {
   }
 
   static const String defaultAssetPath = 'assets/models/isl-proto-10k-v1.json';
+  static const String defaultIslProtoAssetPath =
+      'assets/models/isl-proto-encoder-v1.json';
+  static const String defaultAslProtoAssetPath =
+      'assets/models/asl-proto-encoder-v1.json';
   static const int defaultInputSize =
       TemporalLandmarkBuffer.defaultMaxFrames * BimanualFeatureExtractor.featureDim;
   static const int defaultEmbeddingDim = 64;
@@ -469,6 +479,7 @@ class IslPrototypeService {
   Set<String> _customOneShotTags = const {};
   IslModelAvailability _availability = IslModelAvailability.unknown;
   String? _errorMessage;
+  Future<IslModelAvailability>? _inFlightLoad;
 
   IslModelAvailability get availability => _availability;
   bool get isAvailable =>
@@ -511,14 +522,32 @@ class IslPrototypeService {
     if (_availability == IslModelAvailability.available && _manifest != null) {
       return _availability;
     }
+    final existing = _inFlightLoad;
+    if (existing != null) {
+      return existing;
+    }
 
+    final future = _performLoad();
+    _inFlightLoad = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightLoad, future)) {
+        _inFlightLoad = null;
+      }
+    }
+  }
+
+  Future<IslModelAvailability> _performLoad() async {
     try {
       final raw = await _assetLoader(assetPath);
       if (raw == null || raw.trim().isEmpty) {
         _clearLoadedState(IslModelAvailability.unavailable, null);
         return _availability;
       }
-      final parsed = IslPrototypeManifest.fromJsonString(raw);
+      final parsed = raw.length > 512 * 1024
+          ? await compute(IslPrototypeManifest.fromJsonString, raw)
+          : IslPrototypeManifest.fromJsonString(raw);
       _setLoadedManifest(parsed);
       return _availability;
     } on ManifestFormatException catch (error) {

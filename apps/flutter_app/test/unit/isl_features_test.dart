@@ -1,18 +1,119 @@
+import 'dart:async';
+
+import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mediapipe_vision/mediapipe_vision.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:neurosense_x/core/accessibility/feedback.dart';
 import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
 import 'package:neurosense_x/core/inference/manifest_model.dart';
 import 'package:neurosense_x/core/inference/mlp_engine.dart';
 import 'package:neurosense_x/features/gesturemind/data/asl_reference_catalog.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_learning_store.dart';
+import 'package:neurosense_x/features/gesturemind/data/isl_prototype_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_reference_catalog.dart';
 import 'package:neurosense_x/features/gesturemind/domain/multi_hand_landmarks.dart';
 import 'package:neurosense_x/features/gesturemind/domain/temporal_landmark_buffer.dart';
 import 'package:neurosense_x/features/gesturemind/domain/temporal_sign_stabilizer.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_controller.dart';
 import 'package:neurosense_x/features/sharedcontext/data/conversation_message.dart';
+import 'package:neurosense_x/features/sharedcontext/data/speech_service.dart';
+
+class _FakeSpeechRecognizer implements SpeechRecognizer {
+  final StreamController<SpeechEvent> _results = StreamController<SpeechEvent>.broadcast();
+  final StreamController<String> _errors = StreamController<String>.broadcast();
+  final StreamController<String> _statuses = StreamController<String>.broadcast();
+
+  bool started = false;
+  bool stopped = false;
+
+  @override
+  Future<bool> initialize() async => true;
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  Future<bool> hasPermission() async => true;
+
+  @override
+  Stream<SpeechEvent> get results => _results.stream;
+
+  @override
+  Stream<String> get errors => _errors.stream;
+
+  @override
+  Stream<String> get statuses => _statuses.stream;
+
+  @override
+  Future<void> start() async {
+    started = true;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopped = true;
+  }
+
+  void emitResult(String text, {bool finalResult = false}) {
+    _results.add(SpeechEvent(text: text, finalResult: finalResult));
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _results.close();
+    await _errors.close();
+    await _statuses.close();
+  }
+}
+
+class _FakeCam implements GestureCameraSession {
+  _FakeCam(this._desc);
+  final CameraDescription _desc;
+
+  @override
+  CameraController? get controller => null;
+
+  @override
+  CameraDescription get description => _desc;
+
+  @override
+  DeviceOrientation get deviceOrientation => DeviceOrientation.portraitUp;
+
+  @override
+  bool get isStreamingImages => false;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> startImageStream(void Function(CameraImage image) onAvailable) async {}
+
+  @override
+  Future<void> stopImageStream() async {}
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _FakeLandmarker implements HandLandmarkerSession {
+  @override
+  Stream<HandLandmarkerResult> get results => const Stream.empty();
+
+  @override
+  void detectAsync(
+    VisionImage image, {
+    required int timestampMilliseconds,
+    int rotationDegrees = 0,
+  }) {}
+
+  @override
+  Future<void> dispose() async {}
+}
 
 MlpEngine _islTestEngine({
   int inputSize = BimanualFeatureExtractor.featureDim,
@@ -317,6 +418,8 @@ void main() {
     AppVoice.resetForTest();
     final spoken = <String>[];
     AppVoice.speakerOverride = (text) async => spoken.add(text);
+    AppVoice.stopOverride = () async {};
+    AppVoice.rateOverride = (_) async {};
     addTearDown(AppVoice.resetForTest);
 
     final unbundledAsl = IslInferenceService(
@@ -392,5 +495,167 @@ void main() {
     );
     expect(aslPred, isNotNull);
     expect(aslPred!.unknown, isFalse);
+  });
+
+  test('IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly', () async {
+    final sequence = TemporalSequenceResult(
+      frames: List.generate(
+        TemporalLandmarkBuffer.defaultMaxFrames,
+        (_) => List<double>.filled(BimanualFeatureExtractor.featureDim, 0.0),
+      ),
+      mask: List<double>.filled(TemporalLandmarkBuffer.defaultMaxFrames, 1.0),
+    );
+
+    final islProto = IslPrototypeService(
+      assetPath: IslPrototypeService.defaultIslProtoAssetPath,
+    );
+    expect(await islProto.load(), IslModelAvailability.available);
+    expect(islProto.modelVersion, 'isl-proto-encoder-v1');
+    expect(islProto.prototypeCount, 50);
+    final islProtoPred = islProto.classify(sequence, topK: 3, threshold: -1.0);
+    expect(islProtoPred, isNotNull);
+    expect(islProtoPred!.matches.length, 3);
+
+    final aslProto = IslPrototypeService(
+      assetPath: IslPrototypeService.defaultAslProtoAssetPath,
+    );
+    expect(await aslProto.load(), IslModelAvailability.available);
+    expect(aslProto.modelVersion, 'asl-proto-encoder-v1');
+    expect(aslProto.prototypeCount, 36);
+    final aslProtoPred = aslProto.classify(sequence, topK: 3, threshold: -1.0);
+    expect(aslProtoPred, isNotNull);
+    expect(aslProtoPred!.matches.length, 3);
+  });
+
+  test('GestureMindController supports prototype10k Top-3 retrieval, confirmSpecificCandidate, and Two-Way Voice Bridge', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    AppFeedback.enabled = false;
+    AppVoice.resetForTest();
+    final spoken = <String>[];
+    AppVoice.speakerOverride = (text) async => spoken.add(text);
+    AppVoice.stopOverride = () async {};
+    AppVoice.rateOverride = (_) async {};
+    addTearDown(() {
+      AppVoice.resetForTest();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    const inputSize =
+        TemporalLandmarkBuffer.defaultMaxFrames * BimanualFeatureExtractor.featureDim;
+    final w1 = List<List<double>>.generate(
+      inputSize,
+      (i) => List<double>.generate(4, (j) => i == j ? 1.0 : 0.0),
+    );
+    final w2 = List<List<double>>.generate(
+      4,
+      (i) => List<double>.generate(4, (j) => i == j ? 1.0 : 0.0),
+    );
+    final protoManifest = IslPrototypeService.buildTestManifest(
+      modelVersion: 'isl-proto-test-v1',
+      inputSize: inputSize,
+      embeddingDim: 4,
+      encoderLayers: [
+        {
+          'units': 4,
+          'activation': 'relu',
+          'weights': w1,
+          'biases': [1.0, 0.0, 0.0, 0.0],
+        },
+        {
+          'units': 4,
+          'activation': 'linear',
+          'weights': w2,
+          'biases': [0.0, 0.0, 0.0, 0.0],
+        },
+      ],
+      labels: const ['NAMASTE', 'THANK_YOU', 'HELP'],
+      sourceTags: const ['include50', 'include50', 'include50'],
+      prototypes: const [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.9, 0.43589, 0.0, 0.0],
+        [0.8, 0.0, 0.6, 0.0],
+      ],
+    );
+
+    const camDesc = CameraDescription(
+      name: 'front',
+      lensDirection: CameraLensDirection.front,
+      sensorOrientation: 0,
+    );
+    final fakeSpeech = _FakeSpeechRecognizer();
+
+    final controller = GestureMindController(
+      islProtoService: IslPrototypeService(manifest: protoManifest),
+      aslProtoService: IslPrototypeService(manifest: protoManifest),
+      speechRecognizer: fakeSpeech,
+      microphonePermission: () async => true,
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [camDesc],
+      cameraFactory: (_) => _FakeCam(camDesc),
+      landmarkerFactory: () async => _FakeLandmarker(),
+      initialMode: GestureRecognitionMode.isl,
+      initialIslTaskMode: IslTaskMode.prototype10k,
+      confidenceThreshold: 0.5,
+    );
+
+    await controller.start();
+    expect(controller.islModelAvailable, isTrue);
+    expect(controller.islModelVersion, 'isl-proto-test-v1');
+
+    final hand = [
+      for (var i = 0; i < 21; i++)
+        NormalizedLandmark(x: 0.4 + i * 0.005, y: 0.5, z: 0.0),
+    ];
+    controller.processResultForTest(
+      HandLandmarkerResult(
+        handedness: const [
+          [MediaPipeCategory(score: 0.9, index: 0, categoryName: 'Right')],
+        ],
+        handLandmarks: [hand],
+        handWorldLandmarks: const [[]],
+        imageWidth: 640,
+        imageHeight: 480,
+      ),
+    );
+
+    expect(controller.topSignMatches.length, 3);
+    expect(controller.topSignMatches.first.label, 'NAMASTE');
+    expect(controller.prediction?.label, 'NAMASTE');
+
+    // Confirm and speak a specific Top-3 candidate (#2).
+    controller.confirmSpecificCandidate('THANK_YOU', speak: true, rate: 1.0);
+    await pumpEventQueue();
+    expect(controller.composedText, 'THANK YOU');
+    expect(spoken, ['THANK YOU']);
+    expect(controller.bridgeTurns.length, 1);
+    expect(controller.bridgeTurns.first.role, 'signer');
+    expect(controller.bridgeTurns.first.text, 'THANK YOU');
+
+    // Hearing speaker replies by voice via fake SpeechRecognizer.
+    await controller.startHearingVoiceReply();
+    expect(fakeSpeech.started, isTrue);
+    expect(controller.isHearingMicListening, isTrue);
+
+    fakeSpeech.emitResult('Need water', finalResult: false);
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.hearingLiveTranscript, 'Need water');
+    expect(controller.bridgeTurns.length, 1);
+
+    fakeSpeech.emitResult('Need water please', finalResult: true);
+    await Future<void>.delayed(Duration.zero);
+    await controller.stopHearingVoiceReply();
+    expect(controller.isHearingMicListening, isFalse);
+    expect(controller.bridgeTurns.length, 2);
+    expect(controller.bridgeTurns.last.role, 'speaker');
+    expect(controller.bridgeTurns.last.text, 'Need water please');
+
+    // Switching to ASL prototype mode works cleanly too.
+    await controller.setMode(GestureRecognitionMode.asl);
+    await controller.setAslTaskMode(AslTaskMode.prototypeIndex);
+    expect(controller.aslTaskMode, AslTaskMode.prototypeIndex);
+    expect(controller.islModelAvailable, isTrue);
+    expect(controller.topSignMatches, isEmpty);
+
+    controller.dispose();
   });
 }

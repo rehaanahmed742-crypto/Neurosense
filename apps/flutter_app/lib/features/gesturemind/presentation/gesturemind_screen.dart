@@ -21,15 +21,18 @@ import '../../../../shared/widgets/confidence_meter.dart';
 import '../../../../shared/widgets/state_view.dart';
 import '../../../../shared/widgets/status_pill.dart';
 import '../data/asl_reference_catalog.dart';
+import '../data/continuous_translation_service.dart';
 import '../data/isl_inference_service.dart';
 import '../data/isl_learning_store.dart';
 import '../data/isl_prototype_service.dart';
 import '../data/isl_reference_catalog.dart';
+import '../data/recorded_video_translation_service.dart';
+import '../domain/continuous_sign_segmenter.dart';
 import '../domain/frame_scheduler.dart';
 import 'gesturemind_controller.dart';
 import 'preview_transform.dart';
 
-enum GestureMindSection { live, reference, learn }
+enum GestureMindSection { live, video, reference, learn }
 
 const _quickPhrases = [
   'Help',
@@ -71,8 +74,8 @@ class GestureMindScreen extends ConsumerStatefulWidget {
 }
 
 class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
-  late final GestureMindController _controller;
-  late final bool _ownsController;
+  late GestureMindController _controller;
+  late bool _ownsController;
 
   GestureMindSection _section = GestureMindSection.live;
   SignLanguageCatalog _catalogLanguage = SignLanguageCatalog.isl;
@@ -93,6 +96,11 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   CameraController? _lastCamera;
   late IslModelAvailability _lastSignAvailability;
   late bool _lastAutoSpeak;
+  late int _lastTranscriptCount;
+  late bool _lastShowRawTokens;
+  late bool _lastAutoFinalize;
+  late bool _lastAutoSpeakConfirmed;
+  late bool _lastExperimentalSequenceAssist;
 
   // Reference view state
   final TextEditingController _referenceSearchController =
@@ -100,8 +108,17 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   bool _allowFingerspelling = true;
   IslCategory? _referenceCategory;
 
-  // Composer custom word input
+  // Composer & reply inputs
   final TextEditingController _composerWordController = TextEditingController();
+  final TextEditingController _partnerReplyController = TextEditingController();
+
+  // Recorded video translation state (strictly local on-device)
+  final TextEditingController _videoPathController = TextEditingController();
+  RecordedVideoTranslationService? _activeVideoService;
+  bool _videoProcessing = false;
+  double _videoProgress = 0.0;
+  RecordedVideoTranslationResult? _videoResult;
+  String? _videoError;
 
   // Learning center state
   final TextEditingController _learnSearchController = TextEditingController();
@@ -114,7 +131,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   String? _appliedPendingLanguage;
 
   bool get _isAslMode => _controller.mode == GestureRecognitionMode.asl;
+  bool get _isConversationMode => _controller.isConversationMode;
   bool get _isSignLanguageMode =>
+      _controller.mode == GestureRecognitionMode.islConversation ||
       _controller.mode == GestureRecognitionMode.isl ||
       _controller.mode == GestureRecognitionMode.asl;
   String get _activeSignCode => _isAslMode ? 'ASL' : 'ISL';
@@ -132,6 +151,21 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     });
   }
 
+  @override
+  void didUpdateWidget(covariant GestureMindScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.controller, oldWidget.controller)) {
+      _controller.removeListener(_onStructuralControllerChanged);
+      if (_ownsController) {
+        _controller.dispose();
+      }
+      _ownsController = widget.controller == null;
+      _controller = widget.controller ?? GestureMindController();
+      _syncStructuralSnapshot();
+      _controller.addListener(_onStructuralControllerChanged);
+    }
+  }
+
   void _syncStructuralSnapshot() {
     _lastStatus = _controller.status;
     _lastMode = _controller.mode;
@@ -145,6 +179,11 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     _lastCamera = _controller.camera;
     _lastSignAvailability = _controller.islModelAvailability;
     _lastAutoSpeak = _controller.autoSpeakGeneric;
+    _lastTranscriptCount = _controller.conversationTranscript.length;
+    _lastShowRawTokens = _controller.showRawSignTokens;
+    _lastAutoFinalize = _controller.autoFinalizeUtterances;
+    _lastAutoSpeakConfirmed = _controller.autoSpeakConfirmedTranslation;
+    _lastExperimentalSequenceAssist = _controller.experimentalSequenceAssist;
   }
 
   Future<void> _initLearningStore() async {
@@ -189,6 +228,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         nextSection = GestureMindSection.reference;
       } else if (pendingSection == 'learn') {
         nextSection = GestureMindSection.learn;
+      } else if (pendingSection == 'video') {
+        nextSection = GestureMindSection.video;
       } else if (pendingSection == 'live') {
         nextSection = GestureMindSection.live;
       }
@@ -215,12 +256,15 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
 
   @override
   void dispose() {
+    _activeVideoService?.cancel();
     _controller.removeListener(_onStructuralControllerChanged);
     if (_ownsController) {
       _controller.dispose();
     }
     _referenceSearchController.dispose();
     _composerWordController.dispose();
+    _partnerReplyController.dispose();
+    _videoPathController.dispose();
     _learnSearchController.dispose();
     unawaited(AppVoice.stop());
     super.dispose();
@@ -239,7 +283,13 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         _lastHearingError != _controller.hearingMicError ||
         !identical(_lastCamera, _controller.camera) ||
         _lastSignAvailability != _controller.islModelAvailability ||
-        _lastAutoSpeak != _controller.autoSpeakGeneric;
+        _lastAutoSpeak != _controller.autoSpeakGeneric ||
+        _lastTranscriptCount != _controller.conversationTranscript.length ||
+        _lastShowRawTokens != _controller.showRawSignTokens ||
+        _lastAutoFinalize != _controller.autoFinalizeUtterances ||
+        _lastAutoSpeakConfirmed != _controller.autoSpeakConfirmedTranslation ||
+        _lastExperimentalSequenceAssist !=
+            _controller.experimentalSequenceAssist;
     if (!changed) return;
     _syncStructuralSnapshot();
     setState(() {});
@@ -483,6 +533,59 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   },
                 ),
                 const Divider(height: 24),
+                Text(
+                  'Live ISL Conversation Settings',
+                  style: theme.textTheme.titleSmall,
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Show raw sign tokens (Debug / Research)'),
+                  subtitle: const Text(
+                    'Displays recognized sign gloss tokens under the English translation.',
+                  ),
+                  value: _controller.showRawSignTokens,
+                  onChanged: (value) {
+                    _controller.setShowRawSignTokens(value);
+                    setSheetState(() {});
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto-finalize utterances on pause'),
+                  subtitle: const Text(
+                    'Commits sentences automatically when signing pauses.',
+                  ),
+                  value: _controller.autoFinalizeUtterances,
+                  onChanged: (value) {
+                    _controller.setAutoFinalizeUtterances(value);
+                    setSheetState(() {});
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto-speak confirmed translations'),
+                  subtitle: const Text(
+                    'Speaks confirmed continuous translations aloud automatically (off by default).',
+                  ),
+                  value: _controller.autoSpeakConfirmedTranslation,
+                  onChanged: (value) {
+                    _controller.setAutoSpeakConfirmedTranslation(value);
+                    setSheetState(() {});
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Experimental sign-sequence assist'),
+                  subtitle: const Text(
+                    'Uses isolated 50-word/10K prototypes to build draft word sequences when the continuous sentence model is unavailable. Never claims full English grammar.',
+                  ),
+                  value: _controller.experimentalSequenceAssist,
+                  onChanged: (value) {
+                    unawaited(_controller.setExperimentalSequenceAssist(value));
+                    setSheetState(() {});
+                  },
+                ),
+                const Divider(height: 24),
                 Text('Live Pipeline Diagnostics', style: theme.textTheme.titleSmall),
                 const SizedBox(height: 8),
                 ValueListenableBuilder<GestureMindPerformanceSnapshot>(
@@ -598,9 +701,12 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
             _buildCompactHeader(theme, status),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
-              child: _section == GestureMindSection.reference
-                  ? _buildReferenceView(theme)
-                  : _buildLearnView(theme),
+              child: switch (_section) {
+                GestureMindSection.video => _buildRecordedVideoView(theme),
+                GestureMindSection.reference => _buildReferenceView(theme),
+                GestureMindSection.learn => _buildLearnView(theme),
+                GestureMindSection.live => const SizedBox.shrink(),
+              },
             ),
           ],
         ),
@@ -763,72 +869,92 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SegmentedButton<GestureMindSection>(
-                showSelectedIcon: false,
-                style: const ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                segments: const [
-                  ButtonSegment<GestureMindSection>(
-                    value: GestureMindSection.live,
-                    icon: Icon(Icons.videocam_outlined, size: 18),
-                    label: Text('Live'),
-                  ),
-                  ButtonSegment<GestureMindSection>(
-                    value: GestureMindSection.reference,
-                    icon: Icon(Icons.menu_book_outlined, size: 18),
-                    label: Text('Reference'),
-                  ),
-                  ButtonSegment<GestureMindSection>(
-                    value: GestureMindSection.learn,
-                    icon: Icon(Icons.school_outlined, size: 18),
-                    label: Text('Learn'),
-                  ),
-                ],
-                selected: {_section},
-                onSelectionChanged: (selection) {
-                  ref.read(pendingGestureMindSectionProvider.notifier).state =
-                      null;
-                  _appliedPendingSection = null;
-                  setState(() => _section = selection.first);
-                },
-              ),
-              if (_section == GestureMindSection.live)
-                SegmentedButton<GestureRecognitionMode>(
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SegmentedButton<GestureMindSection>(
                   showSelectedIcon: false,
                   style: const ButtonStyle(
                     visualDensity: VisualDensity.compact,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                   segments: const [
-                    ButtonSegment<GestureRecognitionMode>(
-                      value: GestureRecognitionMode.genericGestures,
-                      label: Text('Generic'),
+                    ButtonSegment<GestureMindSection>(
+                      value: GestureMindSection.live,
+                      icon: Icon(Icons.videocam_outlined, size: 18),
+                      label: Text('Live'),
                     ),
-                    ButtonSegment<GestureRecognitionMode>(
-                      value: GestureRecognitionMode.isl,
-                      label: Text('ISL'),
+                    ButtonSegment<GestureMindSection>(
+                      value: GestureMindSection.video,
+                      icon: Icon(Icons.video_file_outlined, size: 18),
+                      label: Text('Video'),
                     ),
-                    ButtonSegment<GestureRecognitionMode>(
-                      value: GestureRecognitionMode.asl,
-                      label: Text('ASL'),
+                    ButtonSegment<GestureMindSection>(
+                      value: GestureMindSection.reference,
+                      icon: Icon(Icons.menu_book_outlined, size: 18),
+                      label: Text('Reference'),
+                    ),
+                    ButtonSegment<GestureMindSection>(
+                      value: GestureMindSection.learn,
+                      icon: Icon(Icons.school_outlined, size: 18),
+                      label: Text('Learn'),
                     ),
                   ],
-                  selected: {_controller.mode},
+                  selected: {_section},
                   onSelectionChanged: (selection) {
-                    final next = selection.first;
-                    if (next == GestureRecognitionMode.asl) {
-                      setState(() => _catalogLanguage = SignLanguageCatalog.asl);
-                    } else if (next == GestureRecognitionMode.isl) {
-                      setState(() => _catalogLanguage = SignLanguageCatalog.isl);
-                    }
-                    unawaited(_controller.setMode(next));
+                    ref.read(pendingGestureMindSectionProvider.notifier).state =
+                        null;
+                    _appliedPendingSection = null;
+                    setState(() => _section = selection.first);
                   },
+                ),
+              ),
+              if (_section == GestureMindSection.live)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SegmentedButton<GestureRecognitionMode>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    segments: const [
+                      ButtonSegment<GestureRecognitionMode>(
+                        value: GestureRecognitionMode.genericGestures,
+                        label: Text('Generic'),
+                      ),
+                      ButtonSegment<GestureRecognitionMode>(
+                        value: GestureRecognitionMode.islConversation,
+                        label: Text('Live ISL'),
+                      ),
+                      ButtonSegment<GestureRecognitionMode>(
+                        value: GestureRecognitionMode.isl,
+                        label: Text('ISL'),
+                      ),
+                      ButtonSegment<GestureRecognitionMode>(
+                        value: GestureRecognitionMode.asl,
+                        label: Text('ASL'),
+                      ),
+                    ],
+                    selected: {_controller.mode},
+                    onSelectionChanged: (selection) {
+                      final next = selection.first;
+                      if (next == GestureRecognitionMode.asl) {
+                        setState(
+                            () => _catalogLanguage = SignLanguageCatalog.asl);
+                      } else if (next == GestureRecognitionMode.isl ||
+                          next == GestureRecognitionMode.islConversation) {
+                        setState(
+                            () => _catalogLanguage = SignLanguageCatalog.isl);
+                      }
+                      unawaited(_controller.setMode(next));
+                    },
+                  ),
                 ),
             ],
           ),
-          if (_section == GestureMindSection.live && _isSignLanguageMode) ...[
+          if (_section == GestureMindSection.live &&
+              _isSignLanguageMode &&
+              !_isConversationMode) ...[
             const SizedBox(height: 8),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -904,6 +1030,25 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
           tokens.positive,
           Icons.check_circle_outline,
         ),
+      GestureRecognitionMode.islConversation => _controller
+              .continuousTranslationService.isAvailable
+          ? (
+              'Live ISL · ${_controller.islModelVersion ?? 'isl-continuous'}',
+              tokens.positive,
+              Icons.check_circle_outline,
+            )
+          : _controller.experimentalSequenceAssist &&
+                  _controller.activeSignModelAvailable
+              ? (
+                  'Live ISL · Experimental Sequence',
+                  tokens.warning,
+                  Icons.science_outlined,
+                )
+              : (
+                  'Live ISL · Continuous Model Unavailable',
+                  tokens.warning,
+                  Icons.warning_amber_outlined,
+                ),
       GestureRecognitionMode.isl => switch (_controller.islModelAvailability) {
           IslModelAvailability.available => (
               'ISL · ${_controller.islModelVersion ?? 'isl-bimanual'}',
@@ -1022,6 +1167,16 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
       );
     }
     if (camera == null || !camera.value.isInitialized) {
+      if (_isConversationMode) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 28),
+          child: ValueListenableBuilder<GesturePredictionState>(
+            valueListenable: _controller.predictionListenable,
+            builder: (_, predState, __) =>
+                _conversationTranslationPanel(theme, predState, cameraOff: true),
+          ),
+        );
+      }
       if (_isSignLanguageMode) {
         return Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 28),
@@ -1228,6 +1383,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     final content = ValueListenableBuilder<GesturePredictionState>(
       valueListenable: _controller.predictionListenable,
       builder: (_, predState, __) {
+        if (_isConversationMode) {
+          return _conversationTranslationPanel(theme, predState);
+        }
         return _isSignLanguageMode
             ? _islPredictionPanelContent(theme, predState)
             : _genericPredictionPanelContent(theme, predState);
@@ -1379,7 +1537,14 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   ) {
     final prediction = predState.prediction;
     final stabilized = predState.islStabilizedLabel;
-    final candidate = predState.pendingCandidate;
+    final candidateRecord = predState.pendingCandidateRecord;
+    final candidate = candidateRecord?.formattedLabel ??
+        (predState.pendingCandidate != null
+            ? GestureMindController.formatSignLabel(predState.pendingCandidate!)
+            : null);
+    final candidateConfPct = candidateRecord == null
+        ? null
+        : (candidateRecord.confidence * 100).toStringAsFixed(0);
     final topMatches = predState.topSignMatches;
     final isAsl = _isAslMode;
     final code = _activeSignCode;
@@ -1502,7 +1667,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          'Candidate sign ready: ${GestureMindController.formatSignLabel(candidate)}',
+                          candidateConfPct == null
+                              ? 'Candidate sign ready: $candidate'
+                              : 'Candidate sign ready: $candidate ($candidateConfPct%)',
                           style: theme.textTheme.titleSmall,
                         ),
                         const SizedBox(height: 8),
@@ -1511,8 +1678,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                           runSpacing: 8,
                           children: [
                             PrimaryAction(
-                              label:
-                                  'Confirm "${GestureMindController.formatSignLabel(candidate)}"',
+                              label: 'Confirm "$candidate"',
                               icon: Icons.check,
                               onPressed: _controller.confirmCandidateSign,
                             ),
@@ -1985,9 +2151,13 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               style: theme.textTheme.labelMedium,
             ),
             const SizedBox(height: 6),
-            for (final turn in turns.length > 6
-                ? turns.sublist(turns.length - 6)
-                : turns)
+            for (final indexed in (() {
+              final start = turns.length > 6 ? turns.length - 6 : 0;
+              return List.generate(
+                turns.length - start,
+                (offset) => (index: start + offset, turn: turns[start + offset]),
+              );
+            })())
               Container(
                 margin: const EdgeInsets.only(bottom: 6),
                 padding: const EdgeInsets.symmetric(
@@ -1995,7 +2165,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: turn.isSigner
+                  color: indexed.turn.isSigner
                       ? theme.colorScheme.primary.withValues(alpha: 0.10)
                       : theme.colorScheme.surfaceContainerHighest.withValues(
                           alpha: 0.35,
@@ -2005,28 +2175,797 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      turn.isSigner
-                          ? 'Signer (${turn.languageTag})'
-                          : 'Hearing Speaker',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: turn.isSigner
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.secondary,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            indexed.turn.isSigner
+                                ? 'Signer (${indexed.turn.languageTag})'
+                                : 'Hearing Speaker',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: indexed.turn.isSigner
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.secondary,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Edit turn',
+                          icon: const Icon(Icons.edit_outlined, size: 16),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          onPressed: () => unawaited(
+                            _editBridgeTurnDialog(indexed.index, indexed.turn.text),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Delete turn',
+                          icon: const Icon(Icons.delete_outline, size: 16),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          onPressed: () =>
+                              _controller.deleteBridgeTurn(indexed.index),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 2),
                     SelectableText(
-                      turn.text,
+                      indexed.turn.text,
                       style: theme.textTheme.bodyMedium,
                     ),
                   ],
                 ),
               ),
           ],
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+              final field = TextField(
+                controller: _partnerReplyController,
+                decoration: const InputDecoration(
+                  labelText: 'Typed partner reply',
+                  hintText: 'Hearing partner can type a response here',
+                ),
+                onSubmitted: (value) {
+                  if (value.trim().isEmpty) return;
+                  _controller.addTypedPartnerReply(value);
+                  _partnerReplyController.clear();
+                },
+              );
+              final sendButton = SecondaryAction(
+                label: 'Send reply',
+                onPressed: () {
+                  final text = _partnerReplyController.text.trim();
+                  if (text.isEmpty) return;
+                  _controller.addTypedPartnerReply(text);
+                  _partnerReplyController.clear();
+                },
+              );
+              if (constraints.maxWidth < 360 || textScale > 1.3) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    field,
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: sendButton,
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: field),
+                  const SizedBox(width: 8),
+                  sendButton,
+                ],
+              );
+            },
+          ),
         ],
       ),
+    );
+  }
+
+  Future<String?> _showTextEditDialog({
+    required String title,
+    required String label,
+    required String initialText,
+  }) async {
+    final editCtrl = TextEditingController(text: initialText);
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: editCtrl,
+          autofocus: true,
+          maxLines: 3,
+          decoration: InputDecoration(labelText: label),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(editCtrl.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    editCtrl.dispose();
+    return updated?.trim().isEmpty ?? true ? null : updated!.trim();
+  }
+
+  Future<void> _editCurrentSubtitleDialog(String current) async {
+    final updated = await _showTextEditDialog(
+      title: 'Edit Live English Translation',
+      label: 'English sentence',
+      initialText: current,
+    );
+    if (updated != null && mounted) {
+      _controller.editCurrentSubtitle(updated);
+    }
+  }
+
+  Future<void> _editTranscriptEntryDialog(
+    ConversationTranscriptEntry entry,
+  ) async {
+    final updated = await _showTextEditDialog(
+      title: 'Correct Transcript Entry',
+      label: 'English sentence',
+      initialText: entry.englishText,
+    );
+    if (updated != null && mounted) {
+      _controller.editTranscriptEntry(entry.id, updated);
+    }
+  }
+
+  Future<void> _editBridgeTurnDialog(int index, String initialText) async {
+    final updated = await _showTextEditDialog(
+      title: 'Edit Conversation Turn',
+      label: 'Message',
+      initialText: initialText,
+    );
+    if (updated != null && mounted) {
+      _controller.editBridgeTurn(index, updated);
+    }
+  }
+
+  Future<void> _editVideoSegmentDialog(int index, String initialText) async {
+    final result = _videoResult;
+    if (result == null || index < 0 || index >= result.segments.length) return;
+    final updated = await _showTextEditDialog(
+      title: 'Edit Subtitle Segment #${index + 1}',
+      label: 'English subtitle',
+      initialText: initialText,
+    );
+    if (updated != null && mounted) {
+      final nextSegments = List<VideoSubtitleSegment>.of(result.segments);
+      nextSegments[index] = nextSegments[index].copyWith(englishText: updated);
+      setState(() {
+        _videoResult = RecordedVideoTranslationResult(
+          videoPath: result.videoPath,
+          segments: nextSegments,
+          modelAvailable: result.modelAvailable,
+          statusMessage: result.statusMessage,
+        );
+      });
+    }
+  }
+
+  Future<void> _copyTranslationText(String text, {String kind = 'translation'}) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: trimmed));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Copied $kind to clipboard.')),
+    );
+  }
+
+  Future<void> _sendSubtitleToSharedContext(LiveSubtitleState sub) async {
+    final text = sub.englishText.trim();
+    if (text.isEmpty || sub.status == SubtitleStatus.uncertain) return;
+    final provenance = sub.provenance == TranslationProvenance.userCorrected
+        ? 'isl_user_edited'
+        : 'isl_translated';
+    _controller.confirmCurrentSubtitle();
+    await handoffIslTextToSharedContext(
+      ref,
+      text: text,
+      isAsl: false,
+      modelVersion: sub.modelVersion ?? 'isl-continuous-translator-v1',
+      provenanceOverride: provenance,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Sent ISL English translation to SharedContext.'),
+      ),
+    );
+    if (GoRouter.maybeOf(context) != null) {
+      context.go(AppRoutes.sharedContext);
+    }
+  }
+
+  (String, StatusTone) _subtitleStatusBadge(LiveSubtitleState sub) {
+    return switch (sub.status) {
+      SubtitleStatus.unavailable => (
+          'Model Unavailable',
+          StatusTone.warning,
+        ),
+      SubtitleStatus.partial => ('Live Draft', StatusTone.info),
+      SubtitleStatus.finalized => ('Finalized', StatusTone.success),
+      SubtitleStatus.uncertain => ('Uncertain', StatusTone.warning),
+      SubtitleStatus.userCorrected => ('User-Corrected', StatusTone.info),
+      SubtitleStatus.confirmed => ('Confirmed', StatusTone.success),
+      SubtitleStatus.idle => ('Listening for Signs', StatusTone.neutral),
+    };
+  }
+
+  Widget _conversationTranslationPanel(
+    ThemeData theme,
+    GesturePredictionState predState, {
+    bool cameraOff = false,
+  }) {
+    final sub = predState.liveSubtitle;
+    final (badgeLabel, badgeTone) = _subtitleStatusBadge(sub);
+    final transcript = _controller.conversationTranscript;
+    final hasSpeakable = sub.isSpeakable || transcript.isNotEmpty;
+    final currentText = sub.englishText.trim();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'LIVE ENGLISH TRANSLATION',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      letterSpacing: 0.6,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  StatusPill(label: badgeLabel, tone: badgeTone),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Semantics(
+                liveRegion: true,
+                label: sub.hasText
+                    ? 'Live English translation: $currentText'
+                    : badgeLabel,
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest
+                        .withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+                    border: Border.all(
+                      color: sub.status == SubtitleStatus.uncertain ||
+                              sub.status == SubtitleStatus.unavailable
+                          ? theme.colorScheme.outline
+                          : theme.colorScheme.primary.withValues(alpha: 0.6),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (sub.hasText)
+                        SelectableText(
+                          currentText,
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            height: 1.25,
+                            color: sub.status == SubtitleStatus.uncertain
+                                ? theme.colorScheme.error
+                                : theme.colorScheme.onSurface,
+                          ),
+                        )
+                      else if (sub.status == SubtitleStatus.unavailable)
+                        Text(
+                          sub.statusDetail ??
+                              'Continuous ISL-to-English sentence model (isl-continuous-translator-v1) is not bundled yet. Live ISL Conversation refuses to leak A–Z alphabet predictions or invent fake translations.',
+                          style: theme.textTheme.bodyMedium,
+                        )
+                      else
+                        Text(
+                          cameraOff
+                              ? 'Start the camera to sign naturally in ISL, or use Experimental Sign-Sequence Assist / Manual Edit below.'
+                              : 'Sign naturally in front of the camera. Live English subtitles will appear here as sentences form.',
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      if (sub.statusDetail != null && sub.hasText) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          sub.statusDetail!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      if (_controller.showRawSignTokens &&
+                          sub.signTokens.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final tok in sub.signTokens)
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(
+                                  GestureMindController.formatSignLabel(tok),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (cameraOff)
+                    PrimaryAction(
+                      label: 'Start camera',
+                      icon: Icons.play_arrow,
+                      onPressed: _controller.start,
+                    ),
+                  PrimaryAction(
+                    label: 'Confirm sentence',
+                    icon: Icons.check,
+                    onPressed:
+                        sub.hasText && sub.status != SubtitleStatus.uncertain
+                            ? () => _controller.confirmCurrentSubtitle()
+                            : null,
+                  ),
+                  SecondaryAction(
+                    label: 'Finish sentence',
+                    icon: Icons.done_all,
+                    onPressed: _controller.finishCurrentUtterance,
+                  ),
+                  SecondaryAction(
+                    label: 'Edit',
+                    icon: Icons.edit_outlined,
+                    onPressed: () => unawaited(
+                      _editCurrentSubtitleDialog(currentText),
+                    ),
+                  ),
+                  SecondaryAction(
+                    label: 'Repeat',
+                    icon: Icons.replay,
+                    onPressed: _controller.repeatCurrentSigning,
+                  ),
+                  PrimaryAction(
+                    label: 'Speak',
+                    icon: Icons.volume_up,
+                    onPressed: hasSpeakable
+                        ? () => unawaited(
+                              _controller.speakCurrentOrConfirmedTranslation(
+                                rate: _currentSpeechRate(),
+                              ),
+                            )
+                        : null,
+                  ),
+                  SecondaryAction(
+                    label: 'Stop speech',
+                    icon: Icons.stop_circle_outlined,
+                    onPressed: () => unawaited(AppVoice.stop()),
+                  ),
+                  SecondaryAction(
+                    label: 'Copy',
+                    icon: Icons.copy,
+                    onPressed: sub.hasText
+                        ? () => unawaited(_copyTranslationText(currentText))
+                        : null,
+                  ),
+                  PrimaryAction(
+                    label: 'Send to SharedContext',
+                    icon: Icons.send,
+                    onPressed:
+                        sub.hasText && sub.status != SubtitleStatus.uncertain
+                            ? () => unawaited(_sendSubtitleToSharedContext(sub))
+                            : null,
+                  ),
+                ],
+              ),
+              if (sub.status == SubtitleStatus.unavailable) ...[
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SecondaryAction(
+                    label: _controller.experimentalSequenceAssist
+                        ? 'Disable Experimental Sign-Sequence Assist'
+                        : 'Enable Experimental Sign-Sequence Assist',
+                    icon: Icons.science_outlined,
+                    onPressed: () => unawaited(
+                      _controller.setExperimentalSequenceAssist(
+                        !_controller.experimentalSequenceAssist,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Confirmed Conversation Transcript',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      SecondaryAction(
+                        label: 'Undo',
+                        icon: Icons.undo,
+                        onPressed: _controller.canUndoTranscript
+                            ? _controller.undoLastTranscriptEntry
+                            : null,
+                      ),
+                      SecondaryAction(
+                        label: 'Speak all',
+                        icon: Icons.volume_up_outlined,
+                        onPressed: transcript.isNotEmpty
+                            ? () => unawaited(
+                                  _controller.speakFullConversationTranscript(
+                                    rate: _currentSpeechRate(),
+                                  ),
+                                )
+                            : null,
+                      ),
+                      SecondaryAction(
+                        label: 'Clear',
+                        onPressed: transcript.isNotEmpty || sub.hasText
+                            ? _controller.clearConversationTranscript
+                            : null,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (transcript.isEmpty)
+                Text(
+                  'Confirmed translations and user corrections appear here.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                )
+              else
+                for (final entry in transcript.reversed)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      borderRadius:
+                          BorderRadius.circular(AppTokens.radiusControl),
+                      border: Border.all(
+                        color:
+                            theme.colorScheme.outline.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: StatusPill(
+                                label: entry.edited
+                                    ? 'Edited'
+                                    : entry.confirmed
+                                        ? 'Confirmed'
+                                        : 'Auto-finalized',
+                                tone: entry.confirmed || entry.edited
+                                    ? StatusTone.success
+                                    : StatusTone.info,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Speak sentence',
+                              icon: const Icon(Icons.volume_up_outlined, size: 18),
+                              onPressed: () =>
+                                  unawaited(_speakText(entry.englishText)),
+                            ),
+                            IconButton(
+                              tooltip: 'Edit sentence',
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              onPressed: () =>
+                                  unawaited(_editTranscriptEntryDialog(entry)),
+                            ),
+                            IconButton(
+                              tooltip: 'Look up in ISL Reference',
+                              icon: const Icon(Icons.menu_book_outlined, size: 18),
+                              onPressed: () => setState(() {
+                                _catalogLanguage = SignLanguageCatalog.isl;
+                                _referenceSearchController.text =
+                                    entry.englishText;
+                                _section = GestureMindSection.reference;
+                              }),
+                            ),
+                            IconButton(
+                              tooltip: 'Delete entry',
+                              icon: const Icon(Icons.delete_outline, size: 18),
+                              onPressed: () =>
+                                  _controller.deleteTranscriptEntry(entry.id),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        SelectableText(
+                          entry.englishText,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ],
+                    ),
+                  ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _twoWayBridgeCard(theme),
+      ],
+    );
+  }
+
+  Future<void> _processLocalVideo() async {
+    final path = _videoPathController.text.trim();
+    if (path.isEmpty) {
+      setState(() => _videoError = 'Enter or select a local video file path.');
+      return;
+    }
+    _activeVideoService?.cancel();
+    final service = RecordedVideoTranslationService(
+      translationService: _controller.continuousTranslationService,
+    );
+    _activeVideoService = service;
+    setState(() {
+      _videoProcessing = true;
+      _videoProgress = 0.0;
+      _videoError = null;
+    });
+    try {
+      final result = await service.processVideo(
+        path,
+        confidenceThreshold: _controller.confidenceThreshold,
+        onProgress: (p) {
+          if (mounted) {
+            setState(() => _videoProgress = p.clamp(0.0, 1.0));
+          }
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _videoResult = result;
+        _videoProcessing = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _videoError = '$error';
+        _videoProcessing = false;
+      });
+    }
+  }
+
+  Widget _buildRecordedVideoView(ThemeData theme) {
+    final result = _videoResult;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'Recorded ISL Video Translation',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const StatusPill(
+                    label: 'On-Device Only · No Upload',
+                    tone: StatusTone.info,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Translate a local ISL video into timestamped English subtitles and export SRT, VTT, or plain text. Selected videos are read locally on this device and are never uploaded.',
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _videoPathController,
+                decoration: const InputDecoration(
+                  labelText: 'Local video file path',
+                  hintText: '/storage/emulated/0/Download/isl_sample.mp4',
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  PrimaryAction(
+                    label: _videoProcessing
+                        ? 'Processing…'
+                        : 'Translate Local Video',
+                    icon: Icons.subtitles_outlined,
+                    onPressed: _videoProcessing
+                        ? null
+                        : () => unawaited(_processLocalVideo()),
+                  ),
+                  if (_videoProcessing)
+                    SecondaryAction(
+                      label: 'Cancel',
+                      icon: Icons.cancel_outlined,
+                      onPressed: () {
+                        _activeVideoService?.cancel();
+                        setState(() => _videoProcessing = false);
+                      },
+                    ),
+                  if (_videoError != null && !_videoProcessing)
+                    SecondaryAction(
+                      label: 'Retry',
+                      icon: Icons.refresh,
+                      onPressed: () => unawaited(_processLocalVideo()),
+                    ),
+                ],
+              ),
+              if (_videoProcessing) ...[
+                const SizedBox(height: 10),
+                LinearProgressIndicator(value: _videoProgress),
+              ],
+              if (_videoError != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _videoError!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (result != null) ...[
+          const SizedBox(height: 12),
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Generated English Subtitles',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    StatusPill(
+                      label: result.modelAvailable
+                          ? '${result.segments.length} segments'
+                          : 'Model Unavailable',
+                      tone: result.modelAvailable
+                          ? StatusTone.success
+                          : StatusTone.warning,
+                    ),
+                  ],
+                ),
+                if (result.statusMessage != null) ...[
+                  const SizedBox(height: 8),
+                  Text(result.statusMessage!, style: theme.textTheme.bodyMedium),
+                ],
+                if (result.segments.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      SecondaryAction(
+                        label: 'Copy SRT',
+                        icon: Icons.copy,
+                        onPressed: () => unawaited(
+                          _copyTranslationText(
+                            result.toSrt(),
+                            kind: 'SRT subtitles',
+                          ),
+                        ),
+                      ),
+                      SecondaryAction(
+                        label: 'Copy VTT',
+                        icon: Icons.copy,
+                        onPressed: () => unawaited(
+                          _copyTranslationText(
+                            result.toVtt(),
+                            kind: 'VTT subtitles',
+                          ),
+                        ),
+                      ),
+                      SecondaryAction(
+                        label: 'Copy TXT',
+                        icon: Icons.copy,
+                        onPressed: () => unawaited(
+                          _copyTranslationText(
+                            result.toPlainText(),
+                            kind: 'plain transcript',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  for (var i = 0; i < result.segments.length; i++)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(result.segments[i].englishText),
+                      subtitle: Text(
+                        '${result.segments[i].startMs}ms – ${result.segments[i].endMs}ms',
+                      ),
+                      trailing: IconButton(
+                        tooltip: 'Edit subtitle segment',
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed: () => unawaited(
+                          _editVideoSegmentDialog(
+                            i,
+                            result.segments[i].englishText,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -2611,6 +3550,19 @@ class _CameraViewport extends StatelessWidget {
   }
 
   String _overlayStatusText(GestureOverlayState overlay) {
+    if (controller.isConversationMode) {
+      final phaseLabel = switch (controller.signingPhase) {
+        ContinuousSigningPhase.signingStarted ||
+        ContinuousSigningPhase.signingInProgress =>
+          'Signing',
+        ContinuousSigningPhase.partialRecognition => 'Recognizing',
+        ContinuousSigningPhase.utteranceBoundary => 'Pause',
+        ContinuousSigningPhase.finalizedUtterance => 'Finalized',
+        ContinuousSigningPhase.uncertain => 'Uncertain',
+        ContinuousSigningPhase.idle => 'Ready',
+      };
+      return 'LIVE · $phaseLabel · ${overlay.handCount}h';
+    }
     if (isSignLanguageMode) {
       return 'LIVE · ${overlay.handCount} hand(s) · ${overlay.temporalBufferedFrames}/30';
     }
@@ -2728,8 +3680,67 @@ class _FullScreenGesturePreviewState extends State<_FullScreenGesturePreview> {
               child: ValueListenableBuilder<GesturePredictionState>(
                 valueListenable: widget.controller.predictionListenable,
                 builder: (_, predState, __) {
+                  if (widget.controller.isConversationMode) {
+                    final sub = predState.liveSubtitle;
+                    final subtitleText = sub.hasText
+                        ? sub.englishText
+                        : (sub.status == SubtitleStatus.unavailable
+                            ? 'Continuous ISL-to-English model not bundled yet.'
+                            : 'Waiting for ISL signing…');
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.78),
+                        borderRadius:
+                            BorderRadius.circular(AppTokens.radiusCard),
+                      ),
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        alignment: WrapAlignment.spaceBetween,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 460),
+                            child: Text(
+                              subtitleText,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              if (sub.hasText &&
+                                  sub.status != SubtitleStatus.uncertain)
+                                PrimaryAction(
+                                  label: 'Confirm & Speak',
+                                  icon: Icons.check,
+                                  onPressed: () =>
+                                      widget.controller.confirmCurrentSubtitle(
+                                    speak: true,
+                                  ),
+                                ),
+                              SecondaryAction(
+                                label: 'Exit full screen',
+                                icon: Icons.fullscreen_exit,
+                                onPressed: () => Navigator.of(context).pop(),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   final pred = predState.prediction;
-                  final candidate = predState.pendingCandidate;
+                  final candidateRecord = predState.pendingCandidateRecord;
+                  final candidate = candidateRecord?.formattedLabel ??
+                      predState.pendingCandidate;
                   final label = pred == null
                       ? 'Waiting for hand…'
                       : pred.unknown
@@ -2766,7 +3777,7 @@ class _FullScreenGesturePreviewState extends State<_FullScreenGesturePreview> {
                           children: [
                             if (widget.isSignLanguageMode && candidate != null)
                               PrimaryAction(
-                                label: 'Confirm & Speak',
+                                label: 'Confirm "$candidate" & Speak',
                                 icon: Icons.check,
                                 onPressed: () =>
                                     unawaited(widget.onConfirmAndSpeak()),

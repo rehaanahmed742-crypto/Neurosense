@@ -253,4 +253,12 @@ void main() {
     expect(aslProto.recallAt1, closeTo(0.153684, 1e-4));
     expect(aslProto.recallAt5, closeTo(0.442105, 1e-4));
   });
+
+  test('neuroSenseModelRegistry honestly includes isl-continuous-translator-v1 as unavailable', () {
+    final continuous = neuroSenseModelRegistry.firstWhere(
+      (m) => m.modelId == 'isl-continuous-translator-v1',
+    );
+    expect(continuous.deploymentStatus, contains('Unavailable'));
+    expect(continuous.module, contains('Live ISL'));
+  });
 }

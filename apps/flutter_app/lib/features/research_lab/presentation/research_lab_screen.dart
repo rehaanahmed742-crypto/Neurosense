@@ -428,6 +428,22 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
         '18.32% cls acc / 15.37% Recall@1 / 44.21% Recall@5 across 36 ASL Citizen prototypes, MSRLA Non-Commercial Research. Non-commercial research only; device-unverified.',
   ),
   ModelRegistryEntry(
+    name: 'ISL Continuous Sentence Recognition & English Translation',
+    modelId: 'isl-continuous-translator-v1',
+    module: 'GestureMind (Live ISL)',
+    deploymentStatus: 'Unavailable (Awaiting Dataset & Training Approval)',
+    tone: StatusTone.neutral,
+    deviceVerification: 'Not trained / not bundled',
+    assetSummary:
+        'Expected isl-continuous-translator-v1.json + TFLite encoder (115-dim holistic pose+hands sequence) — not bundled yet',
+    dataset:
+        'Candidate continuous corpora evaluated: ISLTranslate (31,222 pairs), iSign (118,228 pairs), ISL-CSLTR (700 videos) — pending approval & download',
+    license:
+        'Research evaluation only (CC BY 4.0 for ISL-CSLTR; CC BY-NC / CC BY-NC-SA 4.0 for ISLTranslate & iSign)',
+    limitations:
+        'Not trained or deployed yet. Live ISL Conversation refuses to fabricate English sentences or substitute A–Z alphabet predictions while unbundled.',
+  ),
+  ModelRegistryEntry(
     name: 'SafePath Monocular Depth',
     modelId: 'midas-v2-1-small-fp32',
     module: 'SafePath',

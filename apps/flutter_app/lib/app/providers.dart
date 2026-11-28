@@ -783,6 +783,7 @@ Future<void> handoffIslTextToSharedContext(
   String sender = 'non_speaking_user',
   String? modelVersion,
   bool isAsl = false,
+  String? provenanceOverride,
 }) async {
   final trimmed = text.trim();
   if (trimmed.isEmpty) return;
@@ -791,7 +792,8 @@ Future<void> handoffIslTextToSharedContext(
   final existing = await store.load();
   final now = DateTime.now();
   final channel = isAsl ? 'asl' : 'isl';
-  final provenance = isAsl ? 'asl_confirmed' : 'isl_confirmed';
+  final provenance =
+      provenanceOverride ?? (isAsl ? 'asl_confirmed' : 'isl_confirmed');
   final languageLabel = isAsl ? 'ASL' : 'ISL';
   final msg = ConversationMessage(
     id: now.microsecondsSinceEpoch.toString(),

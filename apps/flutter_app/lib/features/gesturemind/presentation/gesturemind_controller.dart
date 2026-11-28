@@ -13,18 +13,21 @@ import '../../../core/inference/manifest_model.dart';
 import '../../../core/inference/mlp_engine.dart';
 import '../../sharedcontext/data/speech_service.dart';
 import '../data/camera_frame_conversion.dart';
+import '../data/continuous_translation_service.dart';
 import '../data/isl_inference_service.dart';
 import '../data/isl_prototype_service.dart';
+import '../domain/continuous_sign_segmenter.dart';
 import '../domain/frame_scheduler.dart';
 import '../domain/landmark_features.dart';
 import '../domain/multi_hand_landmarks.dart';
+import '../domain/multimodal_sign_features.dart';
 import '../domain/temporal_landmark_buffer.dart';
 import '../domain/temporal_sign_stabilizer.dart';
 import 'preview_transform.dart';
 
 enum GestureMindStatus { idle, starting, running, stopping, error, unsupported }
 
-enum GestureRecognitionMode { genericGestures, isl, asl }
+enum GestureRecognitionMode { genericGestures, islConversation, isl, asl }
 
 enum IslTaskMode { alphabetDigits, isolatedWords, prototype10k }
 
@@ -188,21 +191,27 @@ class GesturePredictionState {
     this.prediction,
     this.islStabilizedLabel,
     this.pendingCandidate,
+    this.pendingCandidateRecord,
     this.topSignMatches = const [],
     this.activeSignModelAvailable = false,
     this.islModelAvailability = IslModelAvailability.unknown,
     this.islModelVersion,
     this.confidenceThreshold = 0.6,
+    this.liveSubtitle = const LiveSubtitleState(),
+    this.signingPhase = ContinuousSigningPhase.idle,
   });
 
   final GesturePrediction? prediction;
   final String? islStabilizedLabel;
   final String? pendingCandidate;
+  final SignCandidate? pendingCandidateRecord;
   final List<IslPrototypeMatch> topSignMatches;
   final bool activeSignModelAvailable;
   final IslModelAvailability islModelAvailability;
   final String? islModelVersion;
   final double confidenceThreshold;
+  final LiveSubtitleState liveSubtitle;
+  final ContinuousSigningPhase signingPhase;
 
   @override
   bool operator ==(Object other) {
@@ -211,11 +220,14 @@ class GesturePredictionState {
             identical(other.prediction, prediction) &&
             other.islStabilizedLabel == islStabilizedLabel &&
             other.pendingCandidate == pendingCandidate &&
+            other.pendingCandidateRecord == pendingCandidateRecord &&
             listEquals(other.topSignMatches, topSignMatches) &&
             other.activeSignModelAvailable == activeSignModelAvailable &&
             other.islModelAvailability == islModelAvailability &&
             other.islModelVersion == islModelVersion &&
-            other.confidenceThreshold == confidenceThreshold);
+            other.confidenceThreshold == confidenceThreshold &&
+            other.liveSubtitle == liveSubtitle &&
+            other.signingPhase == signingPhase);
   }
 
   @override
@@ -223,11 +235,14 @@ class GesturePredictionState {
         prediction,
         islStabilizedLabel,
         pendingCandidate,
+        pendingCandidateRecord,
         Object.hashAll(topSignMatches),
         activeSignModelAvailable,
         islModelAvailability,
         islModelVersion,
         confidenceThreshold,
+        liveSubtitle,
+        signingPhase,
       );
 }
 
@@ -265,6 +280,9 @@ class GestureMindController extends ChangeNotifier {
     TemporalLandmarkBuffer? temporalBuffer,
     TemporalSignStabilizer? signStabilizer,
     BimanualFeatureExtractor? bimanualExtractor,
+    MultimodalSignFeatureExtractor? multimodalExtractor,
+    ContinuousSignSegmenter? continuousSegmenter,
+    ContinuousIslTranslationService? continuousTranslationService,
     GestureRecognitionMode initialMode = GestureRecognitionMode.genericGestures,
     IslTaskMode initialIslTaskMode = IslTaskMode.alphabetDigits,
     AslTaskMode initialAslTaskMode = AslTaskMode.dailyWords,
@@ -292,9 +310,18 @@ class GestureMindController extends ChangeNotifier {
             ),
         _speechRecognizer = speechRecognizer ?? PluginSpeechRecognizer(),
         _temporalBuffer = temporalBuffer ?? TemporalLandmarkBuffer(),
+        _multimodalBuffer = TemporalLandmarkBuffer(
+          maxFrames: TemporalLandmarkBuffer.defaultMaxFrames,
+          featureDim: MultimodalSignFeatureExtractor.featureDim,
+        ),
         _signStabilizer = signStabilizer ?? TemporalSignStabilizer(),
         _bimanualExtractor =
             bimanualExtractor ?? const BimanualFeatureExtractor(),
+        _multimodalExtractor =
+            multimodalExtractor ?? const MultimodalSignFeatureExtractor(),
+        _continuousSegmenter = continuousSegmenter ?? ContinuousSignSegmenter(),
+        _continuousTranslationService =
+            continuousTranslationService ?? ContinuousIslTranslationService(),
         _mode = initialMode,
         _islTaskMode = initialIslTaskMode,
         _aslTaskMode = initialAslTaskMode {
@@ -308,6 +335,7 @@ class GestureMindController extends ChangeNotifier {
   static const int _maxFrameMetadataEntries = 32;
   static const int _maxCompositionHistory = 40;
   static const int _maxBridgeTurns = 30;
+  static const int _maxTranscriptEntries = 40;
   static const Duration _feedbackCooldown = Duration(milliseconds: 1500);
 
   late final AppLifecycleListener _lifecycleListener;
@@ -327,8 +355,12 @@ class GestureMindController extends ChangeNotifier {
   final IslPrototypeService _aslProtoService;
   final SpeechRecognizer _speechRecognizer;
   final TemporalLandmarkBuffer _temporalBuffer;
+  final TemporalLandmarkBuffer _multimodalBuffer;
   final TemporalSignStabilizer _signStabilizer;
   final BimanualFeatureExtractor _bimanualExtractor;
+  final MultimodalSignFeatureExtractor _multimodalExtractor;
+  final ContinuousSignSegmenter _continuousSegmenter;
+  final ContinuousIslTranslationService _continuousTranslationService;
 
   late final StreamSubscription<SpeechEvent> _speechResultSub;
   late final StreamSubscription<String> _speechErrorSub;
@@ -340,7 +372,9 @@ class GestureMindController extends ChangeNotifier {
   IslTaskMode get islTaskMode => _islTaskMode;
   AslTaskMode _aslTaskMode;
   AslTaskMode get aslTaskMode => _aslTaskMode;
+  bool get isConversationMode => _mode == GestureRecognitionMode.islConversation;
   bool get _isSignLanguageMode =>
+      _mode == GestureRecognitionMode.islConversation ||
       _mode == GestureRecognitionMode.isl ||
       _mode == GestureRecognitionMode.asl;
   bool get _isPrototypeModeActive =>
@@ -429,11 +463,31 @@ class GestureMindController extends ChangeNotifier {
   /// Stabilized ISL sign label currently meeting sliding-window consensus.
   String? islStabilizedLabel;
 
-  /// Candidate ISL sign ready for explicit user confirmation into composed text.
-  String? pendingCandidate;
+  /// Immutable synchronized candidate ISL sign ready for explicit confirmation.
+  SignCandidate? pendingCandidateRecord;
+
+  /// Label of [pendingCandidateRecord], preserved for backwards compatibility.
+  String? get pendingCandidate => pendingCandidateRecord?.label;
+
+  int _candidateSequence = 0;
 
   /// Top-3 retrieved prototype matches when a prototype encoder mode is active.
   List<IslPrototypeMatch> topSignMatches = const [];
+
+  /// Continuous ISL-to-English conversation state & user preferences.
+  LiveSubtitleState liveSubtitle = const LiveSubtitleState();
+  ContinuousSigningPhase signingPhase = ContinuousSigningPhase.idle;
+  final List<ConversationTranscriptEntry> _conversationTranscript =
+      <ConversationTranscriptEntry>[];
+  final List<List<ConversationTranscriptEntry>> _transcriptUndoStack =
+      <List<ConversationTranscriptEntry>>[];
+  bool showRawSignTokens = false;
+  bool autoFinalizeUtterances = true;
+  bool autoSpeakConfirmedTranslation = false;
+  bool experimentalSequenceAssist = false;
+  List<double>? _lastBimanualForMotion;
+  String? _lastSpokenSubtitleKey;
+  DateTime? _lastSpokenSubtitleAt;
 
   final List<BridgeTurn> _bridgeTurns = <BridgeTurn>[];
   bool isHearingMicListening = false;
@@ -456,21 +510,54 @@ class GestureMindController extends ChangeNotifier {
   CameraController? get camera => _camera?.controller;
   bool get isRunning => status == GestureMindStatus.running;
 
-  bool get activeSignModelAvailable => _isPrototypeModeActive
-      ? (_activeProtoService?.isAvailable ?? false)
-      : _activeSignService.isAvailable;
+  bool get activeSignModelAvailable {
+    if (isConversationMode) {
+      return _continuousTranslationService.isAvailable;
+    }
+    return _isPrototypeModeActive
+        ? (_activeProtoService?.isAvailable ?? false)
+        : _activeSignService.isAvailable;
+  }
+
   bool get islModelAvailable => activeSignModelAvailable;
-  IslModelAvailability get islModelAvailability => _isPrototypeModeActive
-      ? (_activeProtoService?.availability ?? IslModelAvailability.unavailable)
-      : _activeSignService.availability;
-  String? get islModelError => _isPrototypeModeActive
-      ? _activeProtoService?.errorMessage
-      : _activeSignService.errorMessage;
-  String? get islModelVersion => _isPrototypeModeActive
-      ? _activeProtoService?.modelVersion
-      : _activeSignService.modelVersion;
-  int get temporalBufferedFrames => _temporalBuffer.length;
-  bool get temporalWindowValid => _temporalBuffer.hasValidWindow;
+
+  IslModelAvailability get islModelAvailability {
+    if (isConversationMode) {
+      return _continuousTranslationService.availability;
+    }
+    return _isPrototypeModeActive
+        ? (_activeProtoService?.availability ?? IslModelAvailability.unavailable)
+        : _activeSignService.availability;
+  }
+
+  String? get islModelError {
+    if (isConversationMode) {
+      return _continuousTranslationService.errorMessage;
+    }
+    return _isPrototypeModeActive
+        ? _activeProtoService?.errorMessage
+        : _activeSignService.errorMessage;
+  }
+
+  String? get islModelVersion {
+    if (isConversationMode) {
+      return _continuousTranslationService.modelVersion;
+    }
+    return _isPrototypeModeActive
+        ? _activeProtoService?.modelVersion
+        : _activeSignService.modelVersion;
+  }
+
+  List<ConversationTranscriptEntry> get conversationTranscript =>
+      List<ConversationTranscriptEntry>.unmodifiable(_conversationTranscript);
+  bool get canUndoTranscript => _transcriptUndoStack.isNotEmpty;
+  ContinuousIslTranslationService get continuousTranslationService =>
+      _continuousTranslationService;
+  int get temporalBufferedFrames =>
+      isConversationMode ? _multimodalBuffer.length : _temporalBuffer.length;
+  bool get temporalWindowValid => isConversationMode
+      ? _multimodalBuffer.hasValidWindow
+      : _temporalBuffer.hasValidWindow;
 
   List<BridgeTurn> get bridgeTurns => List<BridgeTurn>.unmodifiable(_bridgeTurns);
   List<String> get composedTokens => List<String>.unmodifiable(_composedTokens);
@@ -548,7 +635,7 @@ class GestureMindController extends ChangeNotifier {
       frameRotation: frameRotation,
       frameMirrored: frameMirrored,
       handCount: handCount,
-      temporalBufferedFrames: _temporalBuffer.length,
+      temporalBufferedFrames: temporalBufferedFrames,
       fitMode: _previewFitMode,
       showFramingGuide: _showFramingGuide,
     );
@@ -556,11 +643,14 @@ class GestureMindController extends ChangeNotifier {
       prediction: prediction,
       islStabilizedLabel: islStabilizedLabel,
       pendingCandidate: pendingCandidate,
+      pendingCandidateRecord: pendingCandidateRecord,
       topSignMatches: topSignMatches,
       activeSignModelAvailable: activeSignModelAvailable,
       islModelAvailability: islModelAvailability,
       islModelVersion: islModelVersion,
       confidenceThreshold: confidenceThreshold,
+      liveSubtitle: liveSubtitle,
+      signingPhase: signingPhase,
     );
     final now = _now();
     if (forceMetrics ||
@@ -624,26 +714,14 @@ class GestureMindController extends ChangeNotifier {
       rawLabel.trim().replaceAll('_', ' ');
 
   /// Switches between [GestureRecognitionMode.genericGestures],
-  /// [GestureRecognitionMode.isl], and [GestureRecognitionMode.asl] without
-  /// leaking camera resources.
+  /// [GestureRecognitionMode.islConversation], [GestureRecognitionMode.isl],
+  /// and [GestureRecognitionMode.asl] without leaking camera resources.
   Future<void> setMode(GestureRecognitionMode nextMode) async {
     if (_disposed || _mode == nextMode) return;
     _mode = nextMode;
     final modeGen = ++_generation;
     _inferenceGeneration++;
-    _temporalBuffer.reset();
-    _signStabilizer.reset();
-    _lastIslTimestamp = -1;
-    _lastFeatures = null;
-    _lastFeedbackLabel = null;
-    _lastFeedbackAt = null;
-    handCount = 0;
-    prediction = null;
-    overlayLandmarks = null;
-    overlayHands = const [];
-    islStabilizedLabel = null;
-    pendingCandidate = null;
-    topSignMatches = const [];
+    _resetRecognitionTransientState();
     _safeNotifyListeners();
 
     if (_isSignLanguageMode) {
@@ -651,19 +729,62 @@ class GestureMindController extends ChangeNotifier {
     }
   }
 
+  void _resetRecognitionTransientState() {
+    _temporalBuffer.reset();
+    _multimodalBuffer.reset();
+    _signStabilizer.reset();
+    _continuousSegmenter.reset();
+    _lastIslTimestamp = -1;
+    _lastFeatures = null;
+    _lastBimanualForMotion = null;
+    _lastFeedbackLabel = null;
+    _lastFeedbackAt = null;
+    handCount = 0;
+    prediction = null;
+    overlayLandmarks = null;
+    overlayHands = const [];
+    islStabilizedLabel = null;
+    pendingCandidateRecord = null;
+    topSignMatches = const [];
+    signingPhase = ContinuousSigningPhase.idle;
+    if (isConversationMode) {
+      liveSubtitle = _idleOrUnavailableSubtitle();
+    } else {
+      liveSubtitle = const LiveSubtitleState();
+    }
+  }
+
+  LiveSubtitleState _idleOrUnavailableSubtitle() {
+    if (_continuousTranslationService.isAvailable) {
+      return LiveSubtitleState(
+        status: SubtitleStatus.idle,
+        provenance: TranslationProvenance.continuousModelTranslation,
+        modelVersion: _continuousTranslationService.modelVersion,
+      );
+    }
+    if (experimentalSequenceAssist && _islProtoService.isAvailable) {
+      return LiveSubtitleState(
+        status: SubtitleStatus.idle,
+        provenance: TranslationProvenance.experimentalSignSequence,
+        modelVersion: _islProtoService.modelVersion,
+        statusDetail:
+            'Experimental limited-vocabulary sign sequence active (not full English sentence translation).',
+      );
+    }
+    return LiveSubtitleState(
+      status: SubtitleStatus.unavailable,
+      provenance: TranslationProvenance.modelUnavailable,
+      statusDetail: _continuousTranslationService.errorMessage ??
+          'Continuous ISL-to-English sentence model (isl-continuous-translator-v1) is not bundled in this build.',
+    );
+  }
+
   Future<void> setIslTaskMode(IslTaskMode nextTaskMode) async {
     if (_disposed || _islTaskMode == nextTaskMode) return;
     _islTaskMode = nextTaskMode;
     final modeGen = ++_generation;
     _inferenceGeneration++;
-    _temporalBuffer.reset();
-    _signStabilizer.reset();
-    _lastIslTimestamp = -1;
-    _lastFeatures = null;
-    prediction = null;
-    islStabilizedLabel = null;
-    pendingCandidate = null;
-    topSignMatches = const [];
+    _resetRecognitionTransientState();
     _safeNotifyListeners();
 
     if (_mode == GestureRecognitionMode.isl) {
@@ -676,14 +797,7 @@ class GestureMindController extends ChangeNotifier {
     _aslTaskMode = nextTaskMode;
     final modeGen = ++_generation;
     _inferenceGeneration++;
-    _temporalBuffer.reset();
-    _signStabilizer.reset();
-    _lastIslTimestamp = -1;
-    _lastFeatures = null;
-    prediction = null;
-    islStabilizedLabel = null;
-    pendingCandidate = null;
-    topSignMatches = const [];
+    _resetRecognitionTransientState();
     _safeNotifyListeners();
 
     if (_mode == GestureRecognitionMode.asl) {
@@ -698,6 +812,27 @@ class GestureMindController extends ChangeNotifier {
       if (_disposed || expectedGeneration != _generation) return;
     }
     if (!_isSignLanguageMode) return;
+    if (isConversationMode) {
+      final loadFuture = _continuousTranslationService.load().then((_) async {
+        if (!_continuousTranslationService.isAvailable &&
+            experimentalSequenceAssist &&
+            !_islProtoService.isAvailable) {
+          await _islProtoService.load();
+        }
+      });
+      _islLoadInFlight = loadFuture;
+      try {
+        await loadFuture;
+      } finally {
+        if (identical(_islLoadInFlight, loadFuture)) {
+          _islLoadInFlight = null;
+        }
+      }
+      if (_disposed || expectedGeneration != _generation) return;
+      liveSubtitle = _idleOrUnavailableSubtitle();
+      _safeNotifyListeners();
+      return;
+    }
     if (_isPrototypeModeActive) {
       final protoService = _activeProtoService;
       if (protoService == null || protoService.isAvailable) return;
@@ -732,23 +867,29 @@ class GestureMindController extends ChangeNotifier {
 
   String? _consumePendingCandidate() {
     if (_disposed) return null;
-    final candidate = pendingCandidate?.trim();
-    if (candidate == null || candidate.isEmpty) return null;
-    final formatted = formatSignLabel(candidate);
+    final record = pendingCandidateRecord;
+    final candidate = record?.label.trim();
+    if (record == null || candidate == null || candidate.isEmpty) return null;
+    if (record.sessionGeneration != _generation) {
+      pendingCandidateRecord = null;
+      _safeNotifyListeners();
+      return null;
+    }
+    final formatted = record.formattedLabel;
     _pushCompositionSnapshot();
     _composedTokens.add(formatted);
-    pendingCandidate = null;
+    pendingCandidateRecord = null;
     _safeNotifyListeners();
     return formatted;
   }
 
-  /// Appends [pendingCandidate] to composed text and clears [pendingCandidate].
+  /// Appends [pendingCandidateRecord] to composed text and clears it.
   void confirmCandidateSign() {
     _consumePendingCandidate();
   }
 
-  /// Confirms [pendingCandidate] into composed text and immediately speaks it
-  /// aloud via [AppVoice.speakNow]. Unstable predictions are never auto-spoken.
+  /// Confirms [pendingCandidateRecord] into composed text and immediately speaks
+  /// it aloud via [AppVoice.speakNow]. Unstable predictions are never auto-spoken.
   Future<void> confirmAndSpeakCandidateSign({double rate = 1.0}) async {
     final confirmed = _consumePendingCandidate();
     if (confirmed == null) return;
@@ -769,7 +910,7 @@ class GestureMindController extends ChangeNotifier {
     final formatted = formatSignLabel(trimmed);
     _pushCompositionSnapshot();
     _composedTokens.add(formatted);
-    pendingCandidate = null;
+    pendingCandidateRecord = null;
     _safeNotifyListeners();
     if (speak) {
       recordSignerTurn(formatted);
@@ -863,6 +1004,370 @@ class GestureMindController extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
+  /// Adds a typed reply from a hearing partner directly into the two-way thread.
+  void addTypedPartnerReply(String text) {
+    if (_disposed) return;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    _appendBridgeTurn(role: 'speaker', text: trimmed, languageTag: 'TEXT');
+    _safeNotifyListeners();
+  }
+
+  void editBridgeTurn(int index, String nextText) {
+    if (_disposed || index < 0 || index >= _bridgeTurns.length) return;
+    final trimmed = nextText.trim();
+    if (trimmed.isEmpty) return;
+    final current = _bridgeTurns[index];
+    _bridgeTurns[index] = BridgeTurn(
+      role: current.role,
+      text: trimmed,
+      timestamp: current.timestamp,
+      languageTag: current.languageTag,
+    );
+    _safeNotifyListeners();
+  }
+
+  void deleteBridgeTurn(int index) {
+    if (_disposed || index < 0 || index >= _bridgeTurns.length) return;
+    _bridgeTurns.removeAt(index);
+    _safeNotifyListeners();
+  }
+
+  void setShowRawSignTokens(bool value) {
+    if (_disposed || showRawSignTokens == value) return;
+    showRawSignTokens = value;
+    _safeNotifyListeners();
+  }
+
+  void setAutoFinalizeUtterances(bool value) {
+    if (_disposed || autoFinalizeUtterances == value) return;
+    autoFinalizeUtterances = value;
+    _safeNotifyListeners();
+  }
+
+  void setAutoSpeakConfirmedTranslation(bool value) {
+    if (_disposed || autoSpeakConfirmedTranslation == value) return;
+    autoSpeakConfirmedTranslation = value;
+    if (!value) {
+      unawaited(AppVoice.stop());
+    }
+    _safeNotifyListeners();
+  }
+
+  Future<void> setExperimentalSequenceAssist(bool value) async {
+    if (_disposed || experimentalSequenceAssist == value) return;
+    experimentalSequenceAssist = value;
+    if (value && !_islProtoService.isAvailable) {
+      await _islProtoService.load();
+    }
+    if (isConversationMode) {
+      liveSubtitle = _idleOrUnavailableSubtitle();
+    }
+    _safeNotifyListeners();
+  }
+
+  void _pushTranscriptUndo() {
+    _transcriptUndoStack.add(
+      List<ConversationTranscriptEntry>.of(_conversationTranscript),
+    );
+    while (_transcriptUndoStack.length > _maxCompositionHistory) {
+      _transcriptUndoStack.removeAt(0);
+    }
+  }
+
+  void _appendTranscriptEntry({
+    required String englishText,
+    required List<String> signTokens,
+    required TranslationProvenance provenance,
+    bool confirmed = false,
+    bool edited = false,
+    String? modelVersion,
+  }) {
+    final trimmed = englishText.trim();
+    if (trimmed.isEmpty) return;
+    // Prevent consecutive duplicate entries from rapid boundary/confirm events.
+    if (_conversationTranscript.isNotEmpty &&
+        _conversationTranscript.last.englishText == trimmed &&
+        _now().difference(_conversationTranscript.last.timestamp) <
+            const Duration(seconds: 2)) {
+      return;
+    }
+    _pushTranscriptUndo();
+    _conversationTranscript.add(
+      ConversationTranscriptEntry(
+        id: '${_now().microsecondsSinceEpoch}_${_conversationTranscript.length}',
+        englishText: trimmed,
+        signTokens: List<String>.unmodifiable(signTokens),
+        timestamp: _now(),
+        provenance: provenance,
+        confirmed: confirmed,
+        edited: edited,
+        modelVersion: modelVersion,
+      ),
+    );
+    while (_conversationTranscript.length > _maxTranscriptEntries) {
+      _conversationTranscript.removeAt(0);
+    }
+  }
+
+  /// Manually finishes the active continuous utterance (accessible fallback).
+  void finishCurrentUtterance() {
+    if (_disposed) return;
+    final finalized = _continuousSegmenter.finishUtterance(
+      timestampMs: _lastIslTimestamp > 0 ? _lastIslTimestamp : 0,
+    );
+    signingPhase = finalized.phase;
+    if (finalized.didFinalize) {
+      _commitFinalizedUtterance(finalized.finalizedTokens);
+    } else if (liveSubtitle.hasText &&
+        liveSubtitle.status == SubtitleStatus.partial) {
+      liveSubtitle = LiveSubtitleState(
+        status: SubtitleStatus.finalized,
+        provenance: liveSubtitle.provenance,
+        englishText: liveSubtitle.englishText,
+        signTokens: liveSubtitle.signTokens,
+        confidence: liveSubtitle.confidence,
+        utteranceId: liveSubtitle.utteranceId,
+        modelVersion: liveSubtitle.modelVersion,
+      );
+    }
+    _safeNotifyListeners();
+  }
+
+  void _commitFinalizedUtterance(List<String> tokens) {
+    if (_continuousTranslationService.isAvailable) {
+      final result = _continuousTranslationService.translate(
+        sequenceFrames: _multimodalBuffer.sequence().frames,
+        observedTokens: tokens,
+        isPartial: false,
+        threshold: confidenceThreshold,
+      );
+      if (result != null) {
+        liveSubtitle = LiveSubtitleState(
+          status: result.isUncertain
+              ? SubtitleStatus.uncertain
+              : SubtitleStatus.finalized,
+          provenance: TranslationProvenance.continuousModelTranslation,
+          englishText: result.englishText,
+          signTokens: result.signTokens,
+          confidence: result.confidence,
+          utteranceId: _continuousSegmenter.utteranceId,
+          modelVersion: result.modelVersion,
+          statusDetail: result.uncertaintyReason,
+        );
+        if (!result.isUncertain) {
+          _appendTranscriptEntry(
+            englishText: result.englishText,
+            signTokens: result.signTokens,
+            provenance: TranslationProvenance.continuousModelTranslation,
+            confirmed: false,
+            modelVersion: result.modelVersion,
+          );
+          if (autoSpeakConfirmedTranslation) {
+            unawaited(_speakGuardedSubtitle(result.englishText));
+          }
+        }
+        return;
+      }
+    }
+
+    if (experimentalSequenceAssist && tokens.isNotEmpty) {
+      final joined = tokens.map(formatSignLabel).join(' · ');
+      liveSubtitle = LiveSubtitleState(
+        status: SubtitleStatus.finalized,
+        provenance: TranslationProvenance.experimentalSignSequence,
+        englishText: joined,
+        signTokens: tokens,
+        confidence: prediction?.confidence ?? 0.0,
+        utteranceId: _continuousSegmenter.utteranceId,
+        modelVersion: _islProtoService.modelVersion,
+        statusDetail:
+            'Experimental isolated sign sequence — review or edit into English before speaking.',
+      );
+      return;
+    }
+
+    liveSubtitle = _idleOrUnavailableSubtitle();
+  }
+
+  /// Confirms the active subtitle into [conversationTranscript] and bridge thread.
+  void confirmCurrentSubtitle({bool speak = false, double rate = 1.0}) {
+    if (_disposed) return;
+    final sub = liveSubtitle;
+    if (!sub.hasText || sub.status == SubtitleStatus.uncertain) return;
+    final provenance = sub.status == SubtitleStatus.userCorrected
+        ? TranslationProvenance.userCorrected
+        : TranslationProvenance.userConfirmed;
+    liveSubtitle = LiveSubtitleState(
+      status: SubtitleStatus.confirmed,
+      provenance: provenance,
+      englishText: sub.englishText,
+      signTokens: sub.signTokens,
+      confidence: sub.confidence,
+      utteranceId: sub.utteranceId,
+      modelVersion: sub.modelVersion,
+    );
+    _appendTranscriptEntry(
+      englishText: sub.englishText,
+      signTokens: sub.signTokens,
+      provenance: provenance,
+      confirmed: true,
+      edited: sub.status == SubtitleStatus.userCorrected,
+      modelVersion: sub.modelVersion,
+    );
+    recordSignerTurn(sub.englishText);
+    _safeNotifyListeners();
+    if (speak) {
+      unawaited(_speakGuardedSubtitle(sub.englishText, rate: rate));
+    }
+  }
+
+  /// Updates the active subtitle with user-edited English text.
+  void editCurrentSubtitle(String editedText) {
+    if (_disposed) return;
+    final trimmed = editedText.trim();
+    if (trimmed.isEmpty) return;
+    liveSubtitle = LiveSubtitleState(
+      status: SubtitleStatus.userCorrected,
+      provenance: TranslationProvenance.userCorrected,
+      englishText: trimmed,
+      signTokens: liveSubtitle.signTokens,
+      confidence: 1.0,
+      utteranceId: liveSubtitle.utteranceId,
+      modelVersion: liveSubtitle.modelVersion,
+    );
+    _safeNotifyListeners();
+  }
+
+  void repeatCurrentSigning() {
+    if (_disposed) return;
+    _continuousSegmenter.reset();
+    _multimodalBuffer.reset();
+    _temporalBuffer.reset();
+    _signStabilizer.reset();
+    signingPhase = ContinuousSigningPhase.idle;
+    liveSubtitle = _idleOrUnavailableSubtitle();
+    _safeNotifyListeners();
+  }
+
+  void undoLastTranscriptEntry() {
+    if (_disposed || _transcriptUndoStack.isEmpty) return;
+    final prev = _transcriptUndoStack.removeLast();
+    _conversationTranscript
+      ..clear()
+      ..addAll(prev);
+    _safeNotifyListeners();
+  }
+
+  void editTranscriptEntry(String id, String nextText) {
+    if (_disposed) return;
+    final trimmed = nextText.trim();
+    if (trimmed.isEmpty) return;
+    final idx = _conversationTranscript.indexWhere((e) => e.id == id);
+    if (idx < 0) return;
+    _pushTranscriptUndo();
+    _conversationTranscript[idx] = _conversationTranscript[idx].copyWith(
+      englishText: trimmed,
+      edited: true,
+      confirmed: true,
+      provenance: TranslationProvenance.userCorrected,
+    );
+    _safeNotifyListeners();
+  }
+
+  void deleteTranscriptEntry(String id) {
+    if (_disposed) return;
+    final exists = _conversationTranscript.any((e) => e.id == id);
+    if (!exists) return;
+    _pushTranscriptUndo();
+    _conversationTranscript.removeWhere((e) => e.id == id);
+    _safeNotifyListeners();
+  }
+
+  void clearConversationTranscript() {
+    if (_disposed) return;
+    if (_conversationTranscript.isEmpty && !liveSubtitle.hasText) return;
+    if (_conversationTranscript.isNotEmpty) {
+      _pushTranscriptUndo();
+      _conversationTranscript.clear();
+    }
+    repeatCurrentSigning();
+  }
+
+  Future<bool> _speakGuardedSubtitle(String text, {double rate = 1.0}) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty ||
+        trimmed == TranslationSanityGuard.uncertainFallbackMessage) {
+      return false;
+    }
+    final now = _now();
+    if (_lastSpokenSubtitleKey == trimmed &&
+        _lastSpokenSubtitleAt != null &&
+        now.difference(_lastSpokenSubtitleAt!) < _feedbackCooldown) {
+      return false;
+    }
+    _lastSpokenSubtitleKey = trimmed;
+    _lastSpokenSubtitleAt = now;
+    await AppVoice.speakNow(trimmed, rate: rate);
+    return true;
+  }
+
+  Future<bool> speakCurrentOrConfirmedTranslation({double rate = 1.0}) async {
+    if (_disposed) return false;
+    if (liveSubtitle.isSpeakable) {
+      return _speakGuardedSubtitle(liveSubtitle.englishText, rate: rate);
+    }
+    for (final entry in _conversationTranscript.reversed) {
+      if (entry.confirmed ||
+          entry.provenance == TranslationProvenance.continuousModelTranslation ||
+          entry.provenance == TranslationProvenance.userCorrected) {
+        return _speakGuardedSubtitle(entry.englishText, rate: rate);
+      }
+    }
+    return false;
+  }
+
+  Future<bool> speakFullConversationTranscript({double rate = 1.0}) async {
+    if (_disposed || _conversationTranscript.isEmpty) return false;
+    final joined = _conversationTranscript
+        .map((e) => e.englishText.trim())
+        .where((e) => e.isNotEmpty)
+        .join('. ');
+    if (joined.isEmpty) return false;
+    await AppVoice.speakNow(joined, rate: rate);
+    return true;
+  }
+
+  @visibleForTesting
+  void processConversationInferenceForTest({
+    required List<HandObservation> hands,
+    UpperBodyPoseObservation? pose,
+    required int timestampMs,
+    List<String> observedTokens = const [],
+    int rotationDegrees = 0,
+  }) {
+    final res = _multimodalExtractor.extract(
+      hands,
+      pose: pose,
+      rotationDegrees: rotationDegrees,
+      previousBimanualFeatures: _lastBimanualForMotion,
+    );
+    if (res == null) return;
+    _lastBimanualForMotion = res.features.sublist(0, BimanualFeatureExtractor.featureDim);
+    _multimodalBuffer.push(
+      features: res.features,
+      timestampMs: timestampMs,
+      hasHands: res.hasAnyHand,
+    );
+    _processConversationSegment(
+      timestampMs: timestampMs,
+      hasHands: res.hasAnyHand,
+      motionEnergy: res.motionEnergy,
+      observedToken: observedTokens.isNotEmpty ? observedTokens.last : null,
+    );
+    _safeNotifyListeners();
+  }
+
   void _appendBridgeTurn({
     required String role,
     required String text,
@@ -917,10 +1422,10 @@ class GestureMindController extends ChangeNotifier {
     }
   }
 
-  /// Dismisses [pendingCandidate] without appending it.
+  /// Dismisses [pendingCandidateRecord] without appending it.
   void dismissCandidateSign() {
-    if (_disposed || pendingCandidate == null) return;
-    pendingCandidate = null;
+    if (_disposed || pendingCandidateRecord == null) return;
+    pendingCandidateRecord = null;
     _safeNotifyListeners();
   }
 
@@ -964,12 +1469,12 @@ class GestureMindController extends ChangeNotifier {
   /// Clears all composed ISL tokens and any pending candidate sign.
   void clearComposition() {
     if (_disposed) return;
-    if (_composedTokens.isEmpty && pendingCandidate == null) return;
+    if (_composedTokens.isEmpty && pendingCandidateRecord == null) return;
     if (_composedTokens.isNotEmpty) {
       _pushCompositionSnapshot();
       _composedTokens.clear();
     }
-    pendingCandidate = null;
+    pendingCandidateRecord = null;
     _safeNotifyListeners();
   }
 
@@ -1037,9 +1542,12 @@ class GestureMindController extends ChangeNotifier {
     _generation++;
     _inferenceGeneration++;
     _temporalBuffer.reset();
+    _multimodalBuffer.reset();
     _signStabilizer.reset();
+    _continuousSegmenter.reset();
     _lastIslTimestamp = -1;
     _lastFeatures = null;
+    _lastBimanualForMotion = null;
     _lastFeedbackLabel = null;
     _lastFeedbackAt = null;
     _frameMetadata.clear();
@@ -1050,7 +1558,12 @@ class GestureMindController extends ChangeNotifier {
     overlayLandmarks = null;
     overlayHands = const [];
     islStabilizedLabel = null;
+    pendingCandidateRecord = null;
     topSignMatches = const [];
+    signingPhase = ContinuousSigningPhase.idle;
+    liveSubtitle = isConversationMode
+        ? _idleOrUnavailableSubtitle()
+        : const LiveSubtitleState();
     frameSize = null;
     frameRotation = 0;
     frameMirrored = false;
@@ -1096,9 +1609,18 @@ class GestureMindController extends ChangeNotifier {
       // Preload the active mode's model in parallel with camera initialization
       // and HandLandmarker creation so first-hand inference has no extra latency.
       final modelFuture = (_isSignLanguageMode
-              ? (_isPrototypeModeActive
-                  ? (_activeProtoService?.load().then((_) {}) ?? Future<void>.value())
-                  : _activeSignService.load().then((_) {}))
+              ? (isConversationMode
+                  ? _continuousTranslationService.load().then((_) async {
+                      if (!_continuousTranslationService.isAvailable &&
+                          experimentalSequenceAssist &&
+                          !_islProtoService.isAvailable) {
+                        await _islProtoService.load();
+                      }
+                    })
+                  : _isPrototypeModeActive
+                      ? (_activeProtoService?.load().then((_) {}) ??
+                          Future<void>.value())
+                      : _activeSignService.load().then((_) {}))
               : (_engineCache ??= _loadEngine()).then((engine) {
                   _loadedEngine = engine;
                 }))
@@ -1381,6 +1903,7 @@ class GestureMindController extends ChangeNotifier {
       overlayLandmarks = null;
       overlayHands = const [];
       islStabilizedLabel = null;
+      pendingCandidateRecord = null;
       topSignMatches = const [];
       rejectedFrames++;
       _notifyThrottled();
@@ -1408,6 +1931,16 @@ class GestureMindController extends ChangeNotifier {
     _lastFeatures = features;
     _inferenceGeneration++;
 
+    if (isConversationMode) {
+      _onConversationResult(
+        observations: observations,
+        bimanual: bimanual,
+        islTs: islTs,
+        rotation: rotation,
+      );
+      return;
+    }
+
     if (!activeSignModelAvailable) {
       if (islModelAvailability == IslModelAvailability.unknown) {
         unawaited(_ensureIslLoaded(_generation));
@@ -1415,15 +1948,19 @@ class GestureMindController extends ChangeNotifier {
       // Never substitute HaGRIDv2 generic gesture outputs for ISL or ASL.
       prediction = null;
       islStabilizedLabel = null;
+      pendingCandidateRecord = null;
       topSignMatches = const [];
       _notifyThrottled();
       return;
     }
 
     if (!(bimanual?.hasAnyHand ?? false)) {
-      _signStabilizer.observe(label: null);
+      final stabilized = _signStabilizer.observe(label: null);
       prediction = null;
-      islStabilizedLabel = null;
+      islStabilizedLabel = stabilized.confirmedLabel;
+      if (stabilized.confirmedLabel == null) {
+        pendingCandidateRecord = null;
+      }
       topSignMatches = const [];
       _notifyThrottled();
       return;
@@ -1450,12 +1987,169 @@ class GestureMindController extends ChangeNotifier {
     prediction = rawPrediction;
     final stabilized = _signStabilizer.observePrediction(rawPrediction);
     islStabilizedLabel = stabilized.confirmedLabel;
-    if (stabilized.newlyConfirmed && stabilized.confirmedLabel != null) {
-      pendingCandidate = stabilized.confirmedLabel;
+    if (stabilized.confirmedLabel == null) {
+      // Keep displayed label and confirmation candidate synchronized.
+      pendingCandidateRecord = null;
+    } else if (stabilized.newlyConfirmed) {
+      pendingCandidateRecord = SignCandidate(
+        id: ++_candidateSequence,
+        label: stabilized.confirmedLabel!,
+        formattedLabel: formatSignLabel(stabilized.confirmedLabel!),
+        confidence: stabilized.averageConfidence > 0
+            ? stabilized.averageConfidence
+            : (rawPrediction?.confidence ?? confidenceThreshold),
+        timestampMs: islTs,
+        modeName: _mode.name,
+        taskModeName: _mode == GestureRecognitionMode.asl
+            ? _aslTaskMode.name
+            : _islTaskMode.name,
+        sessionGeneration: _generation,
+      );
       AppFeedback.light();
     }
     // Never auto-speak unstable sign predictions; user speaks or confirms on demand.
     _notifyThrottled();
+  }
+
+  void _onConversationResult({
+    required List<HandObservation> observations,
+    required BimanualFrameResult? bimanual,
+    required int islTs,
+    required int rotation,
+  }) {
+    final mm = _multimodalExtractor.extract(
+      observations,
+      pose: null,
+      rotationDegrees: rotation,
+      previousBimanualFeatures: _lastBimanualForMotion,
+    );
+    if (mm != null) {
+      _lastBimanualForMotion =
+          mm.features.sublist(0, BimanualFeatureExtractor.featureDim);
+      _multimodalBuffer.push(
+        features: mm.features,
+        timestampMs: islTs,
+        hasHands: mm.hasAnyHand,
+      );
+    }
+    final hasHands = bimanual?.hasAnyHand ?? false;
+    final motionEnergy = mm?.motionEnergy ?? 0.0;
+
+    if (!_continuousTranslationService.isAvailable) {
+      if (_continuousTranslationService.availability ==
+          IslModelAvailability.unknown) {
+        unawaited(_ensureIslLoaded(_generation));
+      }
+      String? experimentalToken;
+      if (experimentalSequenceAssist &&
+          hasHands &&
+          _islProtoService.isAvailable) {
+        final protoPred = _islProtoService.classify(
+          _temporalBuffer.sequence(),
+          topK: 3,
+          threshold: confidenceThreshold,
+        );
+        topSignMatches = protoPred?.matches ?? const [];
+        final rawPred = _predictionFromPrototype(protoPred);
+        prediction = rawPred;
+        final stabilized = _signStabilizer.observePrediction(rawPred);
+        if (stabilized.newlyConfirmed && stabilized.confirmedLabel != null) {
+          experimentalToken = stabilized.confirmedLabel;
+        }
+      } else {
+        topSignMatches = const [];
+        prediction = null;
+      }
+
+      _processConversationSegment(
+        timestampMs: islTs,
+        hasHands: hasHands,
+        motionEnergy: motionEnergy,
+        observedToken: experimentalToken,
+      );
+      _notifyThrottled();
+      return;
+    }
+
+    _processConversationSegment(
+      timestampMs: islTs,
+      hasHands: hasHands,
+      motionEnergy: motionEnergy,
+      observedToken: null,
+    );
+    _notifyThrottled();
+  }
+
+  void _processConversationSegment({
+    required int timestampMs,
+    required bool hasHands,
+    required double motionEnergy,
+    String? observedToken,
+  }) {
+    final seg = _continuousSegmenter.observeFrame(
+      timestampMs: timestampMs,
+      hasHands: hasHands,
+      motionEnergy: motionEnergy,
+      token: observedToken,
+    );
+    signingPhase = seg.phase;
+
+    if (seg.didFinalize) {
+      if (autoFinalizeUtterances) {
+        _commitFinalizedUtterance(seg.finalizedTokens);
+      }
+      return;
+    }
+
+    if (!_continuousTranslationService.isAvailable) {
+      if (experimentalSequenceAssist && seg.activeTokens.isNotEmpty) {
+        final joined = seg.activeTokens.map(formatSignLabel).join(' · ');
+        liveSubtitle = LiveSubtitleState(
+          status: SubtitleStatus.partial,
+          provenance: TranslationProvenance.experimentalSignSequence,
+          englishText: joined,
+          signTokens: seg.activeTokens,
+          confidence: prediction?.confidence ?? 0.0,
+          utteranceId: seg.utteranceId,
+          modelVersion: _islProtoService.modelVersion,
+          statusDetail:
+              'Experimental sign sequence only — not continuous English translation.',
+        );
+      } else if (liveSubtitle.status != SubtitleStatus.finalized &&
+          liveSubtitle.status != SubtitleStatus.userCorrected &&
+          liveSubtitle.status != SubtitleStatus.confirmed) {
+        liveSubtitle = _idleOrUnavailableSubtitle();
+      }
+      return;
+    }
+
+    if (!hasHands && seg.phase == ContinuousSigningPhase.idle) {
+      if (liveSubtitle.status == SubtitleStatus.partial) {
+        liveSubtitle = _idleOrUnavailableSubtitle();
+      }
+      return;
+    }
+
+    final res = _continuousTranslationService.translate(
+      sequenceFrames: _multimodalBuffer.sequence().frames,
+      observedTokens: seg.activeTokens,
+      isPartial: true,
+      threshold: confidenceThreshold,
+    );
+    if (res != null) {
+      liveSubtitle = LiveSubtitleState(
+        status: res.isUncertain
+            ? SubtitleStatus.uncertain
+            : SubtitleStatus.partial,
+        provenance: TranslationProvenance.continuousModelTranslation,
+        englishText: res.englishText,
+        signTokens: res.signTokens,
+        confidence: res.confidence,
+        utteranceId: seg.utteranceId,
+        modelVersion: res.modelVersion,
+        statusDetail: res.uncertaintyReason,
+      );
+    }
   }
 
   GesturePrediction? _predictionFromPrototype(IslPrototypePrediction? pred) {
@@ -1513,16 +2207,24 @@ class GestureMindController extends ChangeNotifier {
     _generation++;
     _inferenceGeneration++;
     _temporalBuffer.reset();
+    _multimodalBuffer.reset();
     _signStabilizer.reset();
+    _continuousSegmenter.reset();
     _lastIslTimestamp = -1;
     _frameMetadata.clear();
     _lastFeatures = null;
+    _lastBimanualForMotion = null;
     handCount = 0;
     prediction = null;
     overlayLandmarks = null;
     overlayHands = const [];
     islStabilizedLabel = null;
+    pendingCandidateRecord = null;
     topSignMatches = const [];
+    signingPhase = ContinuousSigningPhase.idle;
+    liveSubtitle = isConversationMode
+        ? _idleOrUnavailableSubtitle()
+        : const LiveSubtitleState();
     status = GestureMindStatus.error;
     errorCode = 'detector';
     errorMessage = 'Hand detection failed: $error';
@@ -1537,21 +2239,11 @@ class GestureMindController extends ChangeNotifier {
     _generation++;
     _inferenceGeneration++;
     _scheduler.resetSession(preserveInitTimings: true);
-    _temporalBuffer.reset();
-    _signStabilizer.reset();
-    _lastIslTimestamp = -1;
-    _lastFeatures = null;
-    _lastFeedbackLabel = null;
+    _resetRecognitionTransientState();
     _frameMetadata.clear();
     frameRotation = 0;
     frameMirrored = false;
     frameSize = null;
-    overlayLandmarks = null;
-    overlayHands = const [];
-    islStabilizedLabel = null;
-    topSignMatches = const [];
-    prediction = null;
-    handCount = 0;
 
     final old = _camera;
     _camera = null;
@@ -1657,11 +2349,7 @@ class GestureMindController extends ChangeNotifier {
     _generation++;
     _inferenceGeneration++;
     _scheduler.resetSession(preserveInitTimings: true);
-    _temporalBuffer.reset();
-    _signStabilizer.reset();
-    _lastIslTimestamp = -1;
-    _lastFeatures = null;
-    _lastFeedbackLabel = null;
+    _resetRecognitionTransientState();
     _frameMetadata.clear();
     _safeNotifyListeners();
     await _releaseResources();
@@ -1669,12 +2357,7 @@ class GestureMindController extends ChangeNotifier {
     unawaited(AppVoice.stop());
     if (_disposed) return;
     status = GestureMindStatus.idle;
-    handCount = 0;
-    prediction = null;
-    overlayLandmarks = null;
-    overlayHands = const [];
-    islStabilizedLabel = null;
-    topSignMatches = const [];
+    _resetRecognitionTransientState();
     frameSize = null;
     frameRotation = 0;
     frameMirrored = false;
@@ -1731,7 +2414,9 @@ class GestureMindController extends ChangeNotifier {
     _scheduler.resetSession(preserveInitTimings: false);
     _reusableRgbBuffer = null;
     _temporalBuffer.cancel();
+    _multimodalBuffer.cancel();
     _signStabilizer.reset();
+    _continuousSegmenter.reset();
     _frameMetadata.clear();
     _lifecycleListener.dispose();
     overlayListenable.dispose();
@@ -1766,8 +2451,25 @@ class GestureMindController extends ChangeNotifier {
   @visibleForTesting
   void setPendingCandidateForTest(String? candidate) {
     if (_disposed) return;
-    pendingCandidate = candidate;
-    islStabilizedLabel = candidate;
+    if (candidate == null || candidate.trim().isEmpty) {
+      pendingCandidateRecord = null;
+      islStabilizedLabel = null;
+    } else {
+      final trimmed = candidate.trim();
+      pendingCandidateRecord = SignCandidate(
+        id: ++_candidateSequence,
+        label: trimmed,
+        formattedLabel: formatSignLabel(trimmed),
+        confidence: 0.9,
+        timestampMs: 0,
+        modeName: _mode.name,
+        taskModeName: _mode == GestureRecognitionMode.asl
+            ? _aslTaskMode.name
+            : _islTaskMode.name,
+        sessionGeneration: _generation,
+      );
+      islStabilizedLabel = trimmed;
+    }
     _safeNotifyListeners();
   }
 

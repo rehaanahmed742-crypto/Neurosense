@@ -8,11 +8,11 @@
 
 ## 1. Current Checkpoint & Storage Snapshot
 
-- **Current Stage:** All 12 local AI models/indices, **MindPicture 2.0** (MobileCLIP-S2 open-vocabulary + personal item teaching + ML Kit book/document OCR + Find-My-Item + light/color + expiry/dosage/banknote highlights + advisory-only crosswalk cues), **SafePath 2.0** (auto-start scanning, hardware vibration/tone alerts, shake-to-open, direct-mic voice navigation), **GestureMind** (10K-ready ISL/ASL prototype encoders + Two-Way Deaf <-> Speaking bridge), **BioSense Deaf Sound Radar**, **SharedContext ICE / Cannot Speak Card**, **Multilingual TTS**, **Screen-Reader Audio Ducking**, **Simple / Care Mode**, **Volume-Button Hold Voice Mic**, and **Caregiver SOS** are **Implemented, Bundled & Automated-Verified**; **Physical-Device Testing** is deferred to owner.
+- **Current Stage:** All 12 bundled local AI models/indices, **MindPicture 2.0**, **SafePath 2.0**, **GestureMind Live ISL Conversation Platform + Recorded Video Subtitle Architecture** (`SignCandidate` candidate/label sync, `115`-dim `isl-multimodal-holistic-v1` Python/Dart parity, `ContinuousSignSegmenter`, `TranslationSanityGuard`, camera-first `LIVE ENGLISH TRANSLATION` card, transcript undo/edit/speak, `RecordedVideoTranslationService` SRT/VTT/TXT export, two-way typed/voice replies, and Research Lab `isl-continuous-translator-v1` entry — with continuous sentence model honestly `Unavailable` awaiting dataset/training approval), **BioSense Deaf Sound Radar**, **SharedContext ICE / Cannot Speak Card**, **Multilingual TTS**, **Screen-Reader Audio Ducking**, **Simple / Care Mode**, **Volume-Button Hold Voice Mic**, and **Caregiver SOS** are **Implemented & Automated-Verified**; **Physical-Device Testing** and **Continuous ISL Dataset/Training + Updated Release APK** await owner approval.
 - **Storage Observed:**
   - `/` (`/dev/nvme0n1p1`): `70G` total, `60G` used, `6.3G` free (`91%` used)
-  - `/home` (`/dev/nvme0n1p6`): `55G` total, `41G` used, `11G` free (`80%` used)
-  - `/run/media/irfan/0ADF-7DAE` (`/dev/sda1`): `60G` total, `45G` used, `16G` free (`75%` used)
+  - `/home` (`/dev/nvme0n1p6`): `55G` total, `42G` used, `11G` free (`81%` used)
+  - `/run/media/irfan/0ADF-7DAE` (`/dev/sda1`): `60G` total, `45G` used, `15G` free (`75%` used)
 - **App Config:** `version: 0.1.0+1`, `applicationId = com.neurosense.neurosense_x`, `minSdk = 28`, `compileSdk = 37`
 - **Latest Release APK:** `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk` (`400 MiB` / `418.6 MB`, SHA-256 `5d96d2f1abfe60211c5e3a0449103a82cb4662d349e59bc843e3a777bec36084`, built incrementally in `435.1s` with all 14 model/index assets and 8 reports packaged)
 
@@ -43,8 +43,8 @@
 | Suite | Result | Notes |
 |---|---|---|
 | `flutter analyze --no-pub --no-fatal-infos` | **0 errors, 0 warnings** | 40 `info` notices (`package:flutter/material.dart` Flutter 3.47 deprecation) |
-| `flutter test --no-pub --enable-impeller` | **299 / 299 passed** | Hardware/plugins mocked; includes GestureMind camera-first layout, `LatestFrameScheduler`, fixed-point YUV->RGB, rapid mode-switch load chaining, all 3 accessibility pillars, MindPicture 2.0 + OCR + Find-My-Item, SafePath 2.0 + voice nav, GestureMind prototypes + two-way bridge, BioSense Sound Radar, SharedContext ICE card, VisualMemory & Research Lab |
-| Python `unittest` | **90 / 90 passed** | Includes NN, BioSense, BioSense 2.0 benchmark, HaGRID, Singh ISL, INCLUDE-50, ASL Citizen, ISL 10K prototype, and MobileCLIP open-vocab index tests |
+| `flutter test --no-pub --enable-impeller` | **308 / 308 passed** | Hardware/plugins mocked; includes `isl_continuous_translation_test.dart`, synchronized `pendingCandidateRecord`, `Live ISL Conversation` (`LIVE ENGLISH TRANSLATION`, transcript undo/edit, `2.0x` scale), `Video` SRT/VTT view, Research Lab `isl-continuous-translator-v1`, plus all existing modules |
+| Python `unittest` | **95 / 95 passed** | Includes NN, BioSense, BioSense 2.0 benchmark, HaGRID, Singh ISL, INCLUDE-50, ASL Citizen, ISL 10K prototype, MobileCLIP index, and `115`-dim continuous ISL multimodal/evaluation pipeline tests |
 | C++ `ctest` | **2 / 2 passed** | `engines/cpp/build` |
 | JavaScript `node --test` | **3 / 3 passed** | `tests/javascript/*.test.js` |
 | Backend integration `unittest` | **8 / 8 passed** | FastAPI TestClient |

@@ -11,6 +11,7 @@ import 'package:neurosense_x/core/accessibility/feedback.dart';
 import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
 import 'package:neurosense_x/core/inference/manifest_model.dart';
 import 'package:neurosense_x/core/inference/mlp_engine.dart';
+import 'package:neurosense_x/features/gesturemind/data/continuous_translation_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_prototype_service.dart';
 import 'package:neurosense_x/features/gesturemind/domain/multi_hand_landmarks.dart';
@@ -910,6 +911,8 @@ void main() {
     AppVoice.enabled = true;
     AppVoice.audioDuckingEnabled = false;
     AppVoice.clock = () => now;
+    AppVoice.stopOverride = () async {};
+    AppVoice.rateOverride = (_) async {};
     AppVoice.speakerOverride = (msg) async => spoken.add(msg);
 
     final controller = GestureMindController(
@@ -942,4 +945,217 @@ void main() {
 
     controller.dispose();
   });
+
+  test('pendingCandidateRecord stays synchronized with label and clears on no-sign, stop, and switchCamera', () async {
+    final weights = List<List<double>>.generate(93, (_) => [0.0, 0.0]);
+    weights[0][0] = 0.0;
+    final islEngine = MlpEngine(
+      parseManifest({
+        'format_version': 1,
+        'model_version': 'isl-sync-test',
+        'name': 'isl-sync',
+        'input': {
+          'name': 'bimanual',
+          'size': 93,
+          'normalization': {
+            'mean': List<double>.filled(93, 0.0),
+            'std': List<double>.filled(93, 1.0),
+          },
+        },
+        'layers': [
+          {
+            'type': 'dense',
+            'units': 2,
+            'activation': 'softmax',
+            'weights': weights,
+            'biases': [4.0, -4.0],
+          },
+        ],
+        'output': {
+          'activation': 'softmax',
+          'labels': ['THANK_YOU', 'WATER'],
+        },
+        'metrics': {},
+      }),
+    );
+
+    final controller = GestureMindController(
+      islService: IslInferenceService(engine: islEngine),
+      initialMode: GestureRecognitionMode.isl,
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera, backCamera],
+      cameraFactory: (desc) => FakeCameraSession(desc),
+      landmarkerFactory: () async => FakeHandLandmarkerSession(),
+    );
+    await controller.start();
+
+    final handRes = HandLandmarkerResult(
+      handedness: const [
+        [MediaPipeCategory(score: 0.9, index: 0, categoryName: 'Right')],
+      ],
+      handLandmarks: [uprightHand()],
+      handWorldLandmarks: const [[]],
+      imageWidth: 640,
+      imageHeight: 480,
+    );
+
+    // 3 identical frames stabilize THANK_YOU and create matching immutable SignCandidate.
+    controller.processResultForTest(handRes);
+    controller.processResultForTest(handRes);
+    controller.processResultForTest(handRes);
+    expect(controller.islStabilizedLabel, 'THANK_YOU');
+    expect(controller.pendingCandidate, 'THANK_YOU');
+    expect(controller.pendingCandidateRecord?.formattedLabel, 'THANK YOU');
+    expect(
+      controller.predictionListenable.value.pendingCandidateRecord?.label,
+      'THANK_YOU',
+    );
+
+    // Empty hands drop consensus -> pendingCandidateRecord must clear too (never stale).
+    controller.processResultForTest(makeResult(const []));
+    controller.processResultForTest(makeResult(const []));
+    controller.processResultForTest(makeResult(const []));
+    expect(controller.islStabilizedLabel, isNull);
+    expect(controller.pendingCandidateRecord, isNull);
+    expect(controller.pendingCandidate, isNull);
+
+    // Re-stabilize, then verify switchCamera() and stop() clear pendingCandidateRecord.
+    controller.processResultForTest(handRes);
+    controller.processResultForTest(handRes);
+    controller.processResultForTest(handRes);
+    expect(controller.pendingCandidateRecord?.label, 'THANK_YOU');
+
+    await controller.switchCamera();
+    expect(controller.pendingCandidateRecord, isNull);
+
+    controller.processResultForTest(handRes);
+    controller.processResultForTest(handRes);
+    controller.processResultForTest(handRes);
+    expect(controller.pendingCandidateRecord?.label, 'THANK_YOU');
+
+    await controller.stop();
+    expect(controller.pendingCandidateRecord, isNull);
+    controller.dispose();
+  });
+
+  test('islConversation never falls back to A–Z and manages live subtitles, transcript undo/edit, TTS cooldown, and partner replies', () async {
+    var now = DateTime(2026, 11, 28, 12, 0, 0);
+    final spoken = <String>[];
+    AppVoice.enabled = true;
+    AppVoice.audioDuckingEnabled = false;
+    AppVoice.clock = () => now;
+    AppVoice.stopOverride = () async {};
+    AppVoice.rateOverride = (_) async {};
+    AppVoice.speakerOverride = (msg) async => spoken.add(msg);
+
+    // Unbundled continuous model must honestly stay unavailable even when hand frames arrive.
+    final unbundledController = GestureMindController(
+      continuousTranslationService: ContinuousIslTranslationService(
+        assetLoader: (_) async => null,
+      ),
+      initialMode: GestureRecognitionMode.islConversation,
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => FakeCameraSession(frontCamera),
+      landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      clock: () => now,
+    );
+    await unbundledController.start();
+    expect(unbundledController.liveSubtitle.status, SubtitleStatus.unavailable);
+    unbundledController.processResultForTest(makeResult([uprightHand()]));
+    expect(unbundledController.liveSubtitle.status, SubtitleStatus.unavailable);
+    expect(unbundledController.liveSubtitle.englishText, isEmpty);
+    unbundledController.dispose();
+
+    // Mock backend tests continuous partial -> finalized -> transcript -> edit/undo -> speak cooldown -> partner reply.
+    final controller = GestureMindController(
+      continuousTranslationService: ContinuousIslTranslationService(
+        backend: _TestContinuousBackend(),
+      ),
+      initialMode: GestureRecognitionMode.islConversation,
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => FakeCameraSession(frontCamera),
+      landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      clock: () => now,
+    );
+    await controller.start();
+
+    controller.processConversationInferenceForTest(
+      hands: [
+        HandObservation.fromMediaPipe(uprightHand(), 'Right'),
+      ],
+      timestampMs: 100,
+      observedTokens: const ['NEED', 'WATER'],
+    );
+    expect(controller.liveSubtitle.status, SubtitleStatus.partial);
+    expect(controller.liveSubtitle.englishText, 'I need water.');
+
+    // Finalize manually, edit, confirm & test duplicate TTS cooldown.
+    controller.finishCurrentUtterance();
+    expect(controller.liveSubtitle.status, SubtitleStatus.finalized);
+    expect(controller.conversationTranscript.length, 1);
+
+    controller.editCurrentSubtitle('Please bring me water.');
+    expect(controller.liveSubtitle.status, SubtitleStatus.userCorrected);
+    controller.confirmCurrentSubtitle(speak: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(spoken, ['Please bring me water.']);
+
+    // Duplicate speak within cooldown is suppressed; after cooldown allowed.
+    expect(await controller.speakCurrentOrConfirmedTranslation(), isFalse);
+    now = now.add(const Duration(seconds: 2));
+    expect(await controller.speakCurrentOrConfirmedTranslation(), isTrue);
+    expect(spoken.length, 2);
+
+    // Transcript editing, deletion & undo.
+    final lastId = controller.conversationTranscript.last.id;
+    controller.editTranscriptEntry(lastId, 'I need warm water.');
+    expect(controller.conversationTranscript.last.englishText, 'I need warm water.');
+    expect(controller.canUndoTranscript, isTrue);
+    controller.undoLastTranscriptEntry();
+    expect(controller.conversationTranscript.last.englishText, 'Please bring me water.');
+
+    // Two-way partner typed reply + edit + delete.
+    controller.addTypedPartnerReply('Sure, bringing water right now.');
+    expect(controller.bridgeTurns.last.isSpeaker, isTrue);
+    controller.editBridgeTurn(
+      controller.bridgeTurns.length - 1,
+      'Bringing water right now.',
+    );
+    expect(controller.bridgeTurns.last.text, 'Bringing water right now.');
+    controller.deleteBridgeTurn(controller.bridgeTurns.length - 1);
+
+    // Show raw sign tokens toggle is off by default.
+    expect(controller.showRawSignTokens, isFalse);
+    controller.setShowRawSignTokens(true);
+    expect(controller.showRawSignTokens, isTrue);
+
+    controller.dispose();
+  });
+}
+
+class _TestContinuousBackend implements ContinuousTranslationBackend {
+  @override
+  String get modelVersion => 'test-continuous-v1';
+
+  @override
+  List<String> get supportedDomains => const ['medical', 'daily'];
+
+  @override
+  ContinuousTranslationResult? translateSequence({
+    required List<List<double>> sequenceFrames,
+    required List<String> observedTokens,
+    required bool isPartial,
+    double threshold = 0.6,
+  }) {
+    return ContinuousTranslationResult(
+      englishText: 'I need water.',
+      signTokens: observedTokens.isEmpty ? const ['NEED', 'WATER'] : observedTokens,
+      confidence: 0.91,
+      isUncertain: false,
+      isPartial: isPartial,
+      modelVersion: modelVersion,
+    );
+  }
 }

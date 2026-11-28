@@ -1,0 +1,265 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:neurosense_x/features/gesturemind/data/continuous_translation_service.dart';
+import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
+import 'package:neurosense_x/features/gesturemind/data/recorded_video_translation_service.dart';
+import 'package:neurosense_x/features/gesturemind/domain/continuous_sign_segmenter.dart';
+import 'package:neurosense_x/features/gesturemind/domain/multi_hand_landmarks.dart';
+import 'package:neurosense_x/features/gesturemind/domain/multimodal_sign_features.dart';
+
+class _FakeBackend implements ContinuousTranslationBackend {
+  _FakeBackend(this.englishOut, {this.tokens = const ['HELLO']});
+
+  final String englishOut;
+  final double confidence = 0.92;
+  final List<String> tokens;
+
+  @override
+  String get modelVersion => 'test-continuous-v1';
+
+  @override
+  List<String> get supportedDomains => const ['general'];
+
+  @override
+  ContinuousTranslationResult? translateSequence({
+    required List<List<double>> sequenceFrames,
+    required List<String> observedTokens,
+    required bool isPartial,
+    double threshold = 0.6,
+  }) {
+    return ContinuousTranslationResult(
+      englishText: englishOut,
+      signTokens: tokens,
+      confidence: confidence,
+      isUncertain: false,
+      isPartial: isPartial,
+      modelVersion: modelVersion,
+    );
+  }
+}
+
+class _FakeVideoSource implements LocalVideoLandmarkSource {
+  @override
+  Future<List<({int timestampMs, List<List<double>> windowFrames})>> extractWindows(
+    String videoPath, {
+    required bool Function() isCancelled,
+    void Function(double progress)? onProgress,
+  }) async {
+    onProgress?.call(0.5);
+    return [
+      (
+        timestampMs: 1000,
+        windowFrames: [List<double>.filled(MultimodalSignFeatureExtractor.featureDim, 0.1)],
+      ),
+      (
+        timestampMs: 3200,
+        windowFrames: [List<double>.filled(MultimodalSignFeatureExtractor.featureDim, 0.2)],
+      ),
+    ];
+  }
+}
+
+File _locateParityFixture() {
+  for (final candidate in const [
+    '../../tests/fixtures/isl_multimodal_parity.json',
+    'tests/fixtures/isl_multimodal_parity.json',
+  ]) {
+    final f = File(candidate);
+    if (f.existsSync()) return f;
+  }
+  throw StateError('Could not locate tests/fixtures/isl_multimodal_parity.json');
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('MultimodalSignFeatureExtractor 115-dim parity matches Python goldens', () {
+    final fixture = jsonDecode(_locateParityFixture().readAsStringSync()) as Map<String, dynamic>;
+    final cases = (fixture['cases'] as List<dynamic>).cast<Map<String, dynamic>>();
+    const extractor = MultimodalSignFeatureExtractor();
+
+    expect(cases, isNotEmpty);
+    for (final c in cases) {
+      final rot = c['rotation_degrees'] as int;
+      final handsRaw = (c['hands'] as List<dynamic>).cast<Map<String, dynamic>>();
+      final hands = handsRaw.map((h) {
+        final pts = (h['points'] as List<dynamic>)
+            .map((p) => p as List<dynamic>)
+            .map((p) => Offset(
+                  (p[0] as num).toDouble(),
+                  (p[1] as num).toDouble(),
+                ))
+            .toList(growable: false);
+        return HandObservation(
+          handedness: HandObservation.parseHandedness(h['handedness'] as String?),
+          points: pts,
+        );
+      }).toList(growable: false);
+
+      UpperBodyPoseObservation? pose;
+      if (c['pose_points'] != null) {
+        final posePts = (c['pose_points'] as List<dynamic>)
+            .map((p) => p as List<dynamic>)
+            .map((p) => Offset((p[0] as num).toDouble(), (p[1] as num).toDouble()))
+            .toList(growable: false);
+        final poseVis = (c['pose_visibility'] as List<dynamic>?)
+            ?.map((v) => (v as num).toDouble())
+            .toList(growable: false);
+        pose = UpperBodyPoseObservation(points: posePts, visibility: poseVis);
+      }
+
+      final prev = (c['prev_bimanual'] as List<dynamic>?)
+          ?.map((v) => (v as num).toDouble())
+          .toList(growable: false);
+      final expected = (c['expected_features'] as List<dynamic>)
+          .map((v) => (v as num).toDouble())
+          .toList(growable: false);
+
+      final result = extractor.extract(
+        hands,
+        pose: pose,
+        rotationDegrees: rot,
+        previousBimanualFeatures: prev,
+      );
+      expect(result, isNotNull, reason: 'Failed on case ${c['name']}');
+      expect(result!.features.length, 115);
+      for (var i = 0; i < 115; i++) {
+        expect(
+          result.features[i],
+          closeTo(expected[i], 1e-6),
+          reason: 'Mismatch in case ${c['name']} at index $i',
+        );
+      }
+    }
+  });
+
+  test('ContinuousSignSegmenter handles pauses, transitions, intentional repeats, and reset', () {
+    final seg = ContinuousSignSegmenter(
+      pauseBoundaryMs: 500,
+      repeatCooldownMs: 300,
+      minActiveFramesForAutoFinalize: 2,
+    );
+
+    final s1 = seg.observeFrame(timestampMs: 100, hasHands: true, motionEnergy: 0.05, token: 'HELLO');
+    expect(s1.phase, ContinuousSigningPhase.partialRecognition);
+    expect(s1.activeTokens, ['HELLO']);
+
+    // Immediate duplicate without transition blank is collapsed.
+    final s2 = seg.observeFrame(timestampMs: 200, hasHands: true, motionEnergy: 0.05, token: 'HELLO');
+    expect(s2.activeTokens, ['HELLO']);
+
+    // Blank transition + cooldown allows intentional repeat of HELLO.
+    seg.observeFrame(timestampMs: 350, hasHands: true, motionEnergy: 0.05, token: null);
+    final s3 = seg.observeFrame(timestampMs: 700, hasHands: true, motionEnergy: 0.05, token: 'HELLO');
+    expect(s3.activeTokens, ['HELLO', 'HELLO']);
+
+    // Silence past pauseBoundaryMs finalizes utterance.
+    final s4 = seg.observeFrame(timestampMs: 1300, hasHands: false, motionEnergy: 0.0);
+    expect(s4.didFinalize, isTrue);
+    expect(s4.finalizedTokens, ['HELLO', 'HELLO']);
+    expect(s4.phase, ContinuousSigningPhase.finalizedUtterance);
+
+    // Manual finish & reset behavior.
+    seg.observeFrame(timestampMs: 1500, hasHands: true, motionEnergy: 0.04, token: 'HELP');
+    final manual = seg.finishUtterance(timestampMs: 1600);
+    expect(manual.didFinalize, isTrue);
+    expect(manual.finalizedTokens, ['HELP']);
+
+    seg.observeFrame(timestampMs: 1700, hasHands: true, motionEnergy: 0.04, token: 'WATER');
+    seg.reset();
+    expect(seg.phase, ContinuousSigningPhase.idle);
+    expect(seg.activeTokens, isEmpty);
+  });
+
+  test('TranslationSanityGuard enforces confidence, negation, and number preservation', () {
+    final lowConf = TranslationSanityGuard.validate(
+      rawEnglish: 'Hello there',
+      sourceTokens: const ['HELLO'],
+      confidence: 0.3,
+      threshold: 0.6,
+      isPartial: false,
+      modelVersion: 'test-v1',
+    );
+    expect(lowConf.isUncertain, isTrue);
+    expect(lowConf.englishText, TranslationSanityGuard.uncertainFallbackMessage);
+
+    final negDrop = TranslationSanityGuard.validate(
+      rawEnglish: 'I need water.',
+      sourceTokens: const ['NO', 'WATER'],
+      confidence: 0.9,
+      threshold: 0.6,
+      isPartial: false,
+      modelVersion: 'test-v1',
+    );
+    expect(negDrop.isUncertain, isTrue);
+    expect(negDrop.uncertaintyReason, 'negation_mismatch');
+
+    final numDrop = TranslationSanityGuard.validate(
+      rawEnglish: 'Take tablet now.',
+      sourceTokens: const ['2', 'TABLET'],
+      confidence: 0.9,
+      threshold: 0.6,
+      isPartial: false,
+      modelVersion: 'test-v1',
+    );
+    expect(numDrop.isUncertain, isTrue);
+    expect(numDrop.uncertaintyReason, 'number_mismatch');
+
+    final valid = TranslationSanityGuard.validate(
+      rawEnglish: 'No water now, take 2 tablets.',
+      sourceTokens: const ['NO', '2', 'TABLET'],
+      confidence: 0.92,
+      threshold: 0.6,
+      isPartial: false,
+      modelVersion: 'test-v1',
+    );
+    expect(valid.isUncertain, isFalse);
+    expect(valid.englishText, 'No water now, take 2 tablets.');
+  });
+
+  test('ContinuousIslTranslationService honestly reports unavailable when no model is bundled', () async {
+    final service = ContinuousIslTranslationService(assetLoader: (_) async => null);
+    final availability = await service.load();
+    expect(availability, IslModelAvailability.unavailable);
+    expect(service.isAvailable, isFalse);
+    expect(
+      service.translate(
+        sequenceFrames: [List<double>.filled(115, 0.0)],
+        observedTokens: const ['HELLO'],
+        isPartial: false,
+      ),
+      isNull,
+    );
+  });
+
+  test('RecordedVideoTranslationService exports SRT/VTT/TXT and discloses unavailable continuous model', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('nsx_video_test_');
+    addTearDown(() async => tmpDir.delete(recursive: true));
+    final videoFile = File('${tmpDir.path}/sample.mp4')..writeAsBytesSync([0, 1, 2]);
+
+    final unavailSvc = RecordedVideoTranslationService(
+      translationService: ContinuousIslTranslationService(assetLoader: (_) async => null),
+    );
+    final unavailRes = await unavailSvc.processVideo(videoFile.path);
+    expect(unavailRes.modelAvailable, isFalse);
+    expect(unavailRes.segments, isEmpty);
+    expect(unavailRes.statusMessage, contains('not bundled'));
+
+    final mockSvc = RecordedVideoTranslationService(
+      translationService: ContinuousIslTranslationService(
+        backend: _FakeBackend('Please call the doctor.', tokens: const ['CALL', 'DOCTOR']),
+      ),
+      videoSource: _FakeVideoSource(),
+    );
+    final okRes = await mockSvc.processVideo(videoFile.path);
+    expect(okRes.modelAvailable, isTrue);
+    expect(okRes.segments.length, 2);
+    expect(okRes.toSrt(), contains('00:00:01,000 --> 00:00:03,200'));
+    expect(okRes.toVtt(), startsWith('WEBVTT'));
+    expect(okRes.toVtt(), contains('00:00:01.000 --> 00:00:03.200'));
+    expect(okRes.toPlainText(), 'Please call the doctor.\nPlease call the doctor.');
+  });
+}

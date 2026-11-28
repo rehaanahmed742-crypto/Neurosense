@@ -35,6 +35,8 @@ class ConversationMessage {
 
   String get provenanceLabel => switch (provenance) {
         'speech' => 'Speech transcript',
+        'isl_translated' => 'ISL Translation',
+        'isl_user_edited' => 'User-Edited ISL',
         'isl_confirmed' => 'Confirmed ISL',
         'asl_confirmed' => 'Confirmed ASL',
         _ => 'Typed',

@@ -15,7 +15,8 @@
 - [ ] **No-hand clearing & TTS cooldown:** Remove hands from frame → verify prediction clears promptly; hold a static generic gesture → verify TTS obeys `1.5s` cooldown and `no_gesture` is never spoken.
 - [ ] **Camera resource release:** Navigate away from GestureMind or background the app → verify camera indicator turns off immediately (no camera leak).
 
-## 2. GestureMind ISL / ASL & Two-Way Communication
+## 2. GestureMind Live ISL Conversation, Video Tab, ISL/ASL & Two-Way Bridge
+- [ ] **Live ISL Conversation & Candidate Sync:** Open `Live ISL` → verify honest `Model Unavailable` explanation (zero `A–Z` leak), optionally toggle experimental sequence assist, test `Confirm sentence`, `Finish sentence`, `Edit`, `Repeat`, `Speak`, `Stop speech`, `Send to SharedContext`, transcript `Undo`/`Edit`/`Delete`, typed partner reply, and `Video` local path / SRT-VTT export UI; in `ISL` mode confirm displayed candidate label matches the `Confirm "<label>"` button 100% and clears when hands leave view.
 - [ ] **Generic mode (`HaGRIDv2`):** Verify `palm`, `two_up`, `fist`, `ok`, `stop`, `like`, etc. classify upright in portrait.
 - [ ] **ISL A–Z / 0–9, Words (INCLUDE-50), and 10K Prototype:** Switch to ISL sub-modes → verify models load without freezing UI, Top-3 candidate chips appear in 10K Prototype mode, and unstable predictions are never auto-spoken.
 - [ ] **ISL Composer → Speech & SharedContext:** Confirm sign, append Quick Phrases, `Space`, `Backspace`, `Undo`, `Edit`, `Copy`, `Speak text`, `Stop speech`, and `Send to SharedContext` → verify `Confirmed ISL` provenance in SharedContext.

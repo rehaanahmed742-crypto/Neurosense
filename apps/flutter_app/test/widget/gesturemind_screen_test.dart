@@ -12,6 +12,7 @@ import 'package:neurosense_x/app/providers.dart';
 import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
 import 'package:neurosense_x/core/inference/manifest_model.dart';
 import 'package:neurosense_x/core/inference/mlp_engine.dart';
+import 'package:neurosense_x/features/gesturemind/data/continuous_translation_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_learning_store.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_prototype_service.dart';
@@ -880,4 +881,126 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
   });
+
+  testWidgets('Live ISL Conversation displays honest unavailable state when unbundled and translates cleanly at 2.0x textScale with mock backend',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    SharedPreferences.setMockInitialValues({});
+    try {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // 1. Unbundled continuous model state.
+      final unavailController = GestureMindController(
+        continuousTranslationService: ContinuousIslTranslationService(
+          assetLoader: (_) async => null,
+        ),
+        initialMode: GestureRecognitionMode.islConversation,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: ThemeData(splashFactory: InkRipple.splashFactory),
+            home: MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+              child: Scaffold(
+                body: GestureMindScreen(controller: unavailController),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('LIVE ENGLISH TRANSLATION'), findsOneWidget);
+      expect(find.textContaining('Model Unavailable'), findsWidgets);
+      expect(tester.takeException(), isNull);
+      unavailController.dispose();
+
+      // 2. Mock continuous translation backend with camera active + 2.0x textScale.
+      final fakeCamera = FakeCameraController(desc);
+      final convController = GestureMindController(
+        continuousTranslationService: ContinuousIslTranslationService(
+          backend: _WidgetContinuousBackend(),
+        ),
+        initialMode: GestureRecognitionMode.islConversation,
+        cameraPermission: () async => true,
+        cameraEnumerator: () async => [desc],
+        cameraFactory: (_) => FakeScreenCameraSession(fakeCamera),
+        landmarkerFactory: () async => _StubLandmarker(),
+      );
+      await convController.start();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: ThemeData(splashFactory: InkRipple.splashFactory),
+            home: MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+              child: Scaffold(
+                body: GestureMindScreen(controller: convController),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      convController.processConversationInferenceForTest(
+        hands: [
+          HandObservation.fromMediaPipe(dummyHand(), 'Right'),
+        ],
+        timestampMs: 250,
+        observedTokens: const ['NEED', 'DOCTOR'],
+      );
+      await tester.pump();
+
+      expect(find.text('Please call a doctor.'), findsOneWidget);
+      // Raw sign tokens are hidden by default.
+      expect(find.text('NEED'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // Navigate to Video section and verify local-only disclosure & UI controls.
+      await tester.ensureVisible(find.text('Video'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Video'));
+      await tester.pumpAndSettle();
+      expect(find.text('Recorded ISL Video Translation'), findsOneWidget);
+      expect(find.text('On-Device Only · No Upload'), findsOneWidget);
+      expect(find.text('Translate Local Video'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await fakeCamera.dispose();
+      convController.dispose();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+}
+
+class _WidgetContinuousBackend implements ContinuousTranslationBackend {
+  @override
+  String get modelVersion => 'widget-test-continuous-v1';
+
+  @override
+  List<String> get supportedDomains => const ['medical'];
+
+  @override
+  ContinuousTranslationResult? translateSequence({
+    required List<List<double>> sequenceFrames,
+    required List<String> observedTokens,
+    required bool isPartial,
+    double threshold = 0.6,
+  }) {
+    return ContinuousTranslationResult(
+      englishText: 'Please call a doctor.',
+      signTokens: const ['NEED', 'DOCTOR'],
+      confidence: 0.94,
+      isUncertain: false,
+      isPartial: isPartial,
+      modelVersion: modelVersion,
+    );
+  }
 }

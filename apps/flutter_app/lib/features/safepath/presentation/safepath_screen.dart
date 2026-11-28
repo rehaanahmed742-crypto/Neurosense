@@ -255,8 +255,8 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
             children: [
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Interval scan (every ~2.8 s)'),
-                subtitle: const Text('Off by default; stops automatically on backgrounding'),
+                title: const Text('Continuous scan (~2.2 s)'),
+                subtitle: const Text('Auto-starts on Android; stops automatically on backgrounding'),
                 value: _controller.intervalScanEnabled,
                 onChanged: (status == SafePathStatus.ready || status == SafePathStatus.result)
                     ? _controller.setIntervalScan
@@ -265,10 +265,18 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
               const Divider(height: 1),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Haptic cue on foreground prominence'),
-                subtitle: const Text('Cooldown-throttled pulse for relative closer surfaces'),
+                title: const Text('Vibration alert on closer obstacles'),
+                subtitle: const Text('Hardware vibration pulse for left, center, or right obstacles'),
                 value: _controller.hapticAlertEnabled,
                 onChanged: _controller.setHapticAlert,
+              ),
+              const Divider(height: 1),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Audible alert tone (beeps)'),
+                subtitle: const Text('Urgent accessibility tone when closer obstacles are detected'),
+                value: _controller.soundAlertEnabled,
+                onChanged: _controller.setSoundAlert,
               ),
             ],
           ),
@@ -311,7 +319,7 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
             else if (cam is CameraController && cam.value.isInitialized)
               AspectRatio(
                 aspectRatio: cam.value.aspectRatio > 0 ? 1 / cam.value.aspectRatio : 3 / 4,
-                child: CameraPreview(cam),
+                child: RepaintBoundary(child: CameraPreview(cam)),
               )
             else
               const SizedBox(
@@ -373,7 +381,32 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
             ],
           ),
           const SizedBox(height: AppTokens.spaceS),
-          Text(result.accessibleSummary(), style: theme.textTheme.bodyMedium),
+          Text(_controller.voiceSummary(), style: theme.textTheme.bodyMedium),
+          if (_controller.latestObstacles.isNotEmpty) ...[
+            const SizedBox(height: AppTokens.spaceM),
+            Text(
+              'Identified foreground obstacles',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: AppTokens.spaceXS),
+            Wrap(
+              spacing: AppTokens.spaceS,
+              runSpacing: AppTokens.spaceXS,
+              children: [
+                for (final obs in _controller.latestObstacles)
+                  StatusPill(
+                    label: SafePathController.formatObstacleLabel(
+                      obs,
+                      _controller.latestImageWidth,
+                    ),
+                    tone: StatusTone.warning,
+                    icon: Icons.warning_amber_rounded,
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: AppTokens.spaceM),
           ConfidenceMeter(label: 'Left relative prominence', value: summary.leftP90),
           const SizedBox(height: AppTokens.spaceS),

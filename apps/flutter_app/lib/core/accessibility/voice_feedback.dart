@@ -1,10 +1,26 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
 /// Optional spoken announcements for key results, driven by Settings, plus
 /// explicit on-demand speech via [speakNow].
 abstract final class AppVoice {
   static bool enabled = false;
+  static String languageCode = 'en-IN';
+  static bool duckNonEssential = false;
+  static bool audioDuckingEnabled = true;
+
+  static const Map<String, String> supportedTtsLanguages = {
+    'en-IN': 'English (India)',
+    'hi-IN': 'Hindi (हिन्दी)',
+    'ta-IN': 'Tamil (தமிழ்)',
+    'te-IN': 'Telugu (తెలుగు)',
+    'bn-IN': 'Bengali (বাংলা)',
+    'mr-IN': 'Marathi (मराठी)',
+    'kn-IN': 'Kannada (ಕನ್ನಡ)',
+    'en-US': 'English (US)',
+  };
+
   static final FlutterTts _tts = FlutterTts();
 
   static const Duration defaultCooldown = Duration(milliseconds: 1500);
@@ -19,11 +35,28 @@ abstract final class AppVoice {
   static Future<void> Function(double rate)? rateOverride;
 
   @visibleForTesting
+  static Future<void> Function(String code)? languageOverride;
+
+  @visibleForTesting
+  static bool? screenReaderOverride;
+
+  @visibleForTesting
   static DateTime Function() clock = DateTime.now;
 
   static String? _lastAnnounceKey;
   static DateTime? _lastAnnounceAt;
 
+  /// Returns whether a platform screen reader (e.g. TalkBack/VoiceOver) is active.
+  static bool isScreenReaderActive() {
+    if (screenReaderOverride != null) return screenReaderOverride!;
+    try {
+      return SemanticsBinding.instance.accessibilityFeatures.accessibleNavigation;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Configures the active TTS speech rate (best-effort).
   static Future<void> setRate(double rate) async {
     try {
       if (rateOverride != null) {
@@ -36,8 +69,25 @@ abstract final class AppVoice {
     }
   }
 
+  /// Configures the active TTS language locale (best-effort).
+  static Future<void> setLanguage(String code) async {
+    final trimmed = code.trim();
+    if (trimmed.isEmpty) return;
+    languageCode = trimmed;
+    try {
+      if (languageOverride != null) {
+        await languageOverride!(trimmed);
+      } else {
+        await _tts.setLanguage(trimmed);
+      }
+    } catch (_) {
+      // Voice language configuration is best-effort.
+    }
+  }
+
   /// Announces [message] when [enabled] is true, suppressing identical
-  /// [announceKey] (or [message]) announcements within [cooldown].
+  /// [announceKey] (or [message]) announcements within [cooldown], and pausing
+  /// non-essential speech when screen-reader audio ducking is active.
   ///
   /// Returns `true` when speech was triggered.
   static Future<bool> announce(
@@ -46,6 +96,9 @@ abstract final class AppVoice {
     Duration cooldown = defaultCooldown,
   }) async {
     if (!enabled) return false;
+    if (audioDuckingEnabled && (duckNonEssential || isScreenReaderActive())) {
+      return false;
+    }
     final key = announceKey ?? message;
     final now = clock();
     final lastAt = _lastAnnounceAt;
@@ -105,9 +158,14 @@ abstract final class AppVoice {
   @visibleForTesting
   static void resetForTest() {
     enabled = false;
+    languageCode = 'en-IN';
+    duckNonEssential = false;
+    audioDuckingEnabled = true;
     speakerOverride = null;
     stopOverride = null;
     rateOverride = null;
+    languageOverride = null;
+    screenReaderOverride = null;
     clock = DateTime.now;
     _lastAnnounceKey = null;
     _lastAnnounceAt = null;

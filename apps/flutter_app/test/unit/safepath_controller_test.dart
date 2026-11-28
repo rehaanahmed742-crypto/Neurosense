@@ -4,6 +4,7 @@ import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
 import 'package:neurosense_x/features/mindpicture/data/object_detection.dart';
 import 'package:neurosense_x/features/safepath/domain/depth_estimator.dart';
 import 'package:neurosense_x/features/safepath/presentation/safepath_controller.dart';
@@ -81,8 +82,70 @@ class FakeCapture implements ImageCapture {
   }
 }
 
+class FakeAlertService implements ObstacleAlertService {
+  final List<String> vibrations = [];
+  final List<String> tones = [];
+  int disposeCalls = 0;
+
+  @override
+  Future<void> vibrate(String urgency) async {
+    vibrations.add(urgency);
+  }
+
+  @override
+  Future<void> playTone(String urgency) async {
+    tones.add(urgency);
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposeCalls++;
+  }
+}
+
+class FakeObstacleDetector implements ObjectDetectorService {
+  int initializeCalls = 0;
+  int detectCalls = 0;
+  int disposeCalls = 0;
+  DetectionResult Function(String path)? onDetect;
+
+  @override
+  Future<void> initialize() async {
+    initializeCalls++;
+  }
+
+  @override
+  Future<DetectionResult> detect(String imagePath) async {
+    detectCalls++;
+    if (onDetect != null) return onDetect!(imagePath);
+    return const DetectionResult(
+      objects: [
+        DetectedObject(
+          label: 'chair',
+          score: 0.88,
+          left: 110,
+          top: 60,
+          right: 190,
+          bottom: 240,
+        ),
+      ],
+      imageWidth: 300,
+      imageHeight: 300,
+    );
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposeCalls++;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  tearDown(() {
+    AppVoice.resetForTest();
+  });
 
   test('initializes, scans surroundings, deletes previous temp file, and clears cleanly', () async {
     final dir = await Directory.systemTemp.createTemp('safepath_ctrl_');
@@ -150,6 +213,54 @@ void main() {
     await controller.scanSurroundings();
     expect(controller.status, SafePathStatus.error);
     expect(controller.errorCode, 'timeout');
+    controller.dispose();
+  });
+
+  test('autoStartScan starts continuous monitoring, emits hardware alerts, and merges COCO obstacles', () async {
+    AppVoice.resetForTest();
+    AppVoice.enabled = true;
+    final spoken = <String>[];
+    AppVoice.speakerOverride = (text) async => spoken.add(text);
+
+    final alertService = FakeAlertService();
+    final obstacleDetector = FakeObstacleDetector();
+    var now = DateTime(2026, 11, 27, 12, 0, 0);
+    AppVoice.clock = () => now;
+
+    final controller = SafePathController(
+      estimator: FakeDepthEstimator(),
+      capture: FakeCapture(),
+      alertService: alertService,
+      obstacleDetector: obstacleDetector,
+      autoStartScan: true,
+      clock: () => now,
+    );
+
+    await controller.initialize();
+    expect(controller.status, SafePathStatus.result);
+    expect(controller.intervalScanEnabled, isTrue);
+    expect(controller.hapticAlertEnabled, isTrue);
+    expect(controller.soundAlertEnabled, isTrue);
+    expect(obstacleDetector.initializeCalls, 1);
+    expect(obstacleDetector.detectCalls, 1);
+    expect(controller.latestObstacles, hasLength(1));
+    expect(controller.latestObstacles.first.label, 'chair');
+    expect(controller.voiceSummary(), contains('Obstacles detected: chair (middle)'));
+    expect(controller.voiceSummary(), contains('not distance in meters'));
+
+    // Initial auto-scan (fromInterval: true) triggers hardware vibration, tone, and spoken alert.
+    expect(alertService.vibrations, ['high']);
+    expect(alertService.tones, ['high']);
+    expect(spoken, hasLength(1));
+    expect(spoken.first, contains('chair (middle)'));
+
+    // Interval scan after cooldown speaks and triggers alerts again.
+    now = now.add(const Duration(seconds: 4));
+    await controller.scanSurroundings(fromInterval: true);
+    expect(alertService.vibrations, ['high', 'high']);
+    expect(alertService.tones, ['high', 'high']);
+    expect(spoken, hasLength(2));
+
     controller.dispose();
   });
 }

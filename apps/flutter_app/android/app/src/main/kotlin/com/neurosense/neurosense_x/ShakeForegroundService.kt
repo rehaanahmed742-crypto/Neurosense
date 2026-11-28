@@ -25,10 +25,11 @@ class ShakeForegroundService : Service(), SensorEventListener {
     private var accelerometer: Sensor? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastShake = 0L
-    private var lastX = 0f
-    private var lastY = 0f
-    private var lastZ = 0f
+    private var gravityX = 0f
+    private var gravityY = 0f
+    private var gravityZ = 0f
     private var hasSample = false
+    private val burstPeaks = ArrayDeque<Pair<Long, Int>>()
 
     override fun onCreate() {
         super.onCreate()
@@ -89,22 +90,43 @@ class ShakeForegroundService : Service(), SensorEventListener {
         val y = event.values[1]
         val z = event.values[2]
         if (!hasSample) {
-            lastX = x; lastY = y; lastZ = z
+            gravityX = x
+            gravityY = y
+            gravityZ = z
             hasSample = true
             return
         }
-        val delta = kotlin.math.abs(x - lastX) + kotlin.math.abs(y - lastY) + kotlin.math.abs(z - lastZ)
-        lastX = x; lastY = y; lastZ = z
-        if (delta < SHAKE_THRESHOLD) return
+        // High-pass filter out gravity so gentle tilts and pickups never trigger.
+        gravityX = GRAVITY_ALPHA * gravityX + (1f - GRAVITY_ALPHA) * x
+        gravityY = GRAVITY_ALPHA * gravityY + (1f - GRAVITY_ALPHA) * y
+        gravityZ = GRAVITY_ALPHA * gravityZ + (1f - GRAVITY_ALPHA) * z
+        val lx = x - gravityX
+        val ly = y - gravityY
+        val lz = z - gravityZ
+        val magnitude = kotlin.math.sqrt(lx * lx + ly * ly + lz * lz)
+        if (magnitude < SHAKE_THRESHOLD) return
+
         val now = System.currentTimeMillis()
         if (now - lastShake < COOLDOWN_MS) return
+
+        val dominantSign = dominantSignedAxis(lx, ly, lz)
+        while (burstPeaks.isNotEmpty() && now - burstPeaks.first().first > BURST_WINDOW_MS) {
+            burstPeaks.removeFirst()
+        }
+        if (burstPeaks.isEmpty() || burstPeaks.last().second != dominantSign) {
+            burstPeaks.addLast(Pair(now, dominantSign))
+        }
+        if (burstPeaks.size < REQUIRED_REVERSALS) return
+        burstPeaks.clear()
         lastShake = now
 
         sendBroadcast(Intent(ACTION_SHAKE).setPackage(packageName))
         if (!MainActivity.isForeground) {
             try {
-                val launch = Intent(this, MainActivity::class.java)
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val launch = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra(EXTRA_SHAKE_TRIGGERED, true)
+                }
                 startActivity(launch)
             } catch (e: SecurityException) {
                 Log.w(TAG, "Background activity launch blocked by OS", e)
@@ -151,8 +173,8 @@ class ShakeForegroundService : Service(), SensorEventListener {
         }
         return builder
             .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("NeuroSense X is listening for a shake")
-            .setContentText("Tap to open the app")
+            .setContentTitle("NeuroSense X Blind Assist ready")
+            .setContentText("Shake anytime to open SafePath & Voice Command")
             .setContentIntent(pending)
             .setOngoing(true)
             .build()
@@ -163,8 +185,25 @@ class ShakeForegroundService : Service(), SensorEventListener {
         const val CHANNEL_ID = "neurosense_shake"
         const val NOTIFICATION_ID = 4242
         const val ACTION_SHAKE = "com.neurosense.neurosense_x.SHAKE"
-        const val SHAKE_THRESHOLD = 18f
-        const val COOLDOWN_MS = 2000L
+        const val EXTRA_SHAKE_TRIGGERED = "neurosense_shake_triggered"
+        const val GRAVITY_ALPHA = 0.8f
+        const val SHAKE_THRESHOLD = 13.5f
+        const val REQUIRED_REVERSALS = 3
+        const val BURST_WINDOW_MS = 700L
+        const val COOLDOWN_MS = 2500L
         const val MAX_RUN_MS = 12 * 60 * 60 * 1000L
+
+        private fun dominantSignedAxis(x: Float, y: Float, z: Float): Int {
+            val ax = kotlin.math.abs(x)
+            val ay = kotlin.math.abs(y)
+            val az = kotlin.math.abs(z)
+            return if (ax >= ay && ax >= az) {
+                if (x >= 0f) 1 else -1
+            } else if (ay >= ax && ay >= az) {
+                if (y >= 0f) 2 else -2
+            } else {
+                if (z >= 0f) 3 else -3
+            }
+        }
     }
 }

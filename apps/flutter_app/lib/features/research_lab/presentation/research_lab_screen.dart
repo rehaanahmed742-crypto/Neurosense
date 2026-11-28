@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,7 @@ import '../../../../shared/widgets/app_card.dart';
 import '../../../../shared/widgets/app_sheet.dart';
 import '../../../../shared/widgets/state_view.dart';
 import '../../../../shared/widgets/status_pill.dart';
+import '../../gesturemind/data/isl_prototype_service.dart';
 
 class ClassMetric {
   const ClassMetric(this.label, this.precision, this.recall, this.f1);
@@ -178,6 +180,10 @@ class ExperimentReport {
     required this.classes,
     required this.confusionMatrix,
     required this.trainedAt,
+    this.secondaryMetricLabel = 'Macro-F1',
+    this.classCountOverride,
+    this.recallAt1,
+    this.recallAt5,
   });
 
   final String name;
@@ -193,6 +199,12 @@ class ExperimentReport {
   final List<ClassMetric> classes;
   final List<List<int>> confusionMatrix;
   final String trainedAt;
+  final String secondaryMetricLabel;
+  final int? classCountOverride;
+  final double? recallAt1;
+  final double? recallAt5;
+
+  int get displayClassCount => classCountOverride ?? classes.length;
 }
 
 class ModelRegistryEntry {
@@ -260,6 +272,20 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
     license: 'Apache 2.0',
     limitations:
         '2D bounding boxes only — no metric distance, depth estimation, or obstacle clearance claims.',
+  ),
+  ModelRegistryEntry(
+    name: 'MobileCLIP-S2 (Open-Vocab)',
+    modelId: 'mobileclip-s2-open-vocab-v1',
+    module: 'MindPicture',
+    deploymentStatus: 'Bundled / Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
+    assetSummary:
+        'mobileclip_s2_image.tflite + mindpicture_vocab_index_v1.json (137.4 MiB + 1.7 MiB · 512-dim × 1,254 everyday object prompts)',
+    dataset: 'Apple MobileCLIP-S2 + 1,254-class prompt vocabulary',
+    license: 'Apache 2.0',
+    limitations:
+        'Open-vocabulary cosine retrieval over 2D camera frames only — no metric distance, depth estimation, or safety guarantees; device-unverified.',
   ),
   ModelRegistryEntry(
     name: 'BioSense ESC-50 Animal Sound MLP',
@@ -360,6 +386,20 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
         'Experimental low-sample 30x93 temporal MLP baseline (22.47% test acc / 0.1805 macro-F1 across 50 classes; 2.00% random chance); device-unverified.',
   ),
   ModelRegistryEntry(
+    name: 'ISL Prototype Encoder (10K Ready)',
+    modelId: 'isl-proto-encoder-v1',
+    module: 'GestureMind (ISL)',
+    deploymentStatus: 'Trained & Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
+    assetSummary:
+        'isl-proto-encoder-v1.json (22.6 MiB · 30x93 → 64-dim cosine encoder, 50 prototypes · 39.89% Recall@1 / 73.03% Recall@5)',
+    dataset: 'AI4Bharat INCLUDE-50 (869 extracted clips across 50 words, official split)',
+    license: 'CC BY 4.0',
+    limitations:
+        '39.89% Recall@1 / 73.03% Recall@5 across 50 INCLUDE-50 prototypes, 10K-ready metric encoder. External one-shot dictionary prototypes lack independent multi-signer validation; device-unverified.',
+  ),
+  ModelRegistryEntry(
     name: 'ASL Communication Words',
     modelId: 'asl-temporal-seq-v1',
     module: 'GestureMind (ASL)',
@@ -372,6 +412,20 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
     license: 'MSRLA Non-Commercial Research Only',
     limitations:
         'Experimental 30x93 MLP baseline (16.63% test acc across 36 classes on 475 unseen-signer clips; 2.78% random chance). Non-commercial research only; device-unverified.',
+  ),
+  ModelRegistryEntry(
+    name: 'ASL Prototype Encoder',
+    modelId: 'asl-proto-encoder-v1',
+    module: 'GestureMind (ASL)',
+    deploymentStatus: 'Trained & Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
+    assetSummary:
+        'asl-proto-encoder-v1.json (22.6 MiB · 30x93 → 64-dim cosine encoder, 36 prototypes · 18.32% cls acc / 15.37% Recall@1 / 44.21% Recall@5)',
+    dataset: 'Microsoft ASL Citizen curated 36-word subset (1,155 clips, 44 signers, zero signer overlap)',
+    license: 'MSRLA Non-Commercial Research Only',
+    limitations:
+        '18.32% cls acc / 15.37% Recall@1 / 44.21% Recall@5 across 36 ASL Citizen prototypes, MSRLA Non-Commercial Research. Non-commercial research only; device-unverified.',
   ),
   ModelRegistryEntry(
     name: 'SafePath Monocular Depth',
@@ -414,7 +468,10 @@ final experimentReportsProvider = FutureProvider<List<ExperimentReport>>((ref) a
   final reports = <ExperimentReport>[];
   for (final pair in pairs) {
     try {
-      final manifest = parseManifestString(await rootBundle.loadString(pair.manifest));
+      final manifestRaw = await rootBundle.loadString(pair.manifest);
+      final manifest = manifestRaw.length > 512 * 1024
+          ? await compute(parseManifestString, manifestRaw)
+          : parseManifestString(manifestRaw);
       final raw = jsonDecode(await rootBundle.loadString(pair.report)) as Map<String, dynamic>;
       final test = raw['test'] as Map<String, dynamic>;
       final split = raw['split'] as Map<String, dynamic>;
@@ -472,6 +529,57 @@ final experimentReportsProvider = FutureProvider<List<ExperimentReport>>((ref) a
       // Missing reports are surfaced honestly by the UI, never fabricated.
     }
   }
+
+  const protoPairs = [
+    (
+      name: 'ISL Prototype Encoder (10K Ready)',
+      manifest: IslPrototypeService.defaultIslProtoAssetPath,
+      report: 'assets/reports/isl-proto-encoder-v1.json',
+    ),
+    (
+      name: 'ASL Prototype Encoder',
+      manifest: IslPrototypeService.defaultAslProtoAssetPath,
+      report: 'assets/reports/asl-proto-encoder-v1.json',
+    ),
+  ];
+  for (final pair in protoPairs) {
+    try {
+      // Confirm prototype asset exists in bundle, then read lightweight report JSON
+      // to avoid decoding 23 MB prototype weight matrices on Research Lab load.
+      await rootBundle.load(pair.manifest);
+      final raw = jsonDecode(await rootBundle.loadString(pair.report)) as Map<String, dynamic>;
+      final test = raw['test'] as Map<String, dynamic>;
+      final split = raw['split'] as Map<String, dynamic>;
+      final recall1 = (test['recall_at_1'] as num?)?.toDouble() ?? 0;
+      final recall5 = (test['recall_at_5'] as num?)?.toDouble() ?? 0;
+      final clsAcc = (test['classification_accuracy'] as num?)?.toDouble() ?? recall1;
+      final modelVersion = raw['model_version'] as String? ?? 'proto-encoder-v1';
+      final protoCount = (raw['prototype_count'] as num?)?.toInt() ?? 0;
+      reports.add(
+        ExperimentReport(
+          name: pair.name,
+          version: modelVersion,
+          inputSize: IslPrototypeService.defaultInputSize,
+          experimentId: raw['experiment_id'] as String? ?? modelVersion,
+          datasetSource: raw['encoder_dataset'] as String? ?? 'Bundled prototype encoder',
+          accuracy: clsAcc,
+          macroF1: recall5,
+          secondaryMetricLabel: 'Recall@5',
+          classCountOverride: protoCount,
+          recallAt1: recall1,
+          recallAt5: recall5,
+          trainSamples: split['train_samples'] as int? ?? 0,
+          valSamples: split['val_samples'] as int? ?? 0,
+          testSamples: split['test_samples'] as int? ?? 0,
+          classes: const [],
+          confusionMatrix: const [],
+          trainedAt: raw['trained_at'] as String? ?? '',
+        ),
+      );
+    } catch (_) {
+      // Missing prototype reports are surfaced honestly by the UI, never fabricated.
+    }
+  }
   return reports;
 });
 
@@ -520,9 +628,11 @@ class ResearchLabScreen extends ConsumerWidget {
             'name': r.name,
             'version': r.version,
             'input_size': r.inputSize,
-            'class_count': r.classes.length,
+            'class_count': r.displayClassCount,
             'accuracy': r.accuracy,
             'macro_f1': r.macroF1,
+            if (r.recallAt1 != null) 'recall_at_1': r.recallAt1,
+            if (r.recallAt5 != null) 'recall_at_5': r.recallAt5,
             'train_samples': r.trainSamples,
             'val_samples': r.valSamples,
             'test_samples': r.testSamples,
@@ -863,7 +973,7 @@ class ResearchLabScreen extends ConsumerWidget {
         children: [
           Text(report.name, style: theme.textTheme.titleLarge),
           Text(
-            '${report.version} · ${report.inputSize} inputs · ${report.classes.length} classes',
+            '${report.version} · ${report.inputSize} inputs · ${report.displayClassCount} classes',
             style: theme.textTheme.bodySmall,
           ),
           if (report.trainedAt.isNotEmpty) ...[
@@ -882,10 +992,26 @@ class ResearchLabScreen extends ConsumerWidget {
                 child: _metric(theme, 'Accuracy', '${(report.accuracy * 100).toStringAsFixed(2)}%'),
               ),
               Expanded(
-                child: _metric(theme, 'Macro-F1', report.macroF1.toStringAsFixed(4)),
+                child: _metric(
+                  theme,
+                  report.secondaryMetricLabel,
+                  report.secondaryMetricLabel == 'Recall@5'
+                      ? '${(report.macroF1 * 100).toStringAsFixed(2)}%'
+                      : report.macroF1.toStringAsFixed(4),
+                ),
               ),
             ],
           ),
+          if (report.recallAt1 != null) ...[
+            const SizedBox(height: AppTokens.spaceXS),
+            Text(
+              'Recall@1: ${(report.recallAt1! * 100).toStringAsFixed(2)}% · '
+              'Recall@5: ${((report.recallAt5 ?? report.macroF1) * 100).toStringAsFixed(2)}%',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           const SizedBox(height: AppTokens.spaceM),
           Text(
             'Split: ${report.trainSamples} train / ${report.valSamples} validation / '
@@ -900,57 +1026,59 @@ class ResearchLabScreen extends ConsumerWidget {
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: AppTokens.spaceM),
-          ExpansionTile(
-            title: const Text('Per-class metrics'),
-            children: [
-              for (final metric in report.classes)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppTokens.spaceL,
-                    vertical: AppTokens.spaceXS,
+          if (report.classes.isNotEmpty)
+            ExpansionTile(
+              title: const Text('Per-class metrics'),
+              children: [
+                for (final metric in report.classes)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppTokens.spaceL,
+                      vertical: AppTokens.spaceXS,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(metric.label)),
+                        Text(
+                          'P ${metric.precision.toStringAsFixed(2)}  '
+                          'R ${metric.recall.toStringAsFixed(2)}  '
+                          'F1 ${metric.f1.toStringAsFixed(2)}',
+                        ),
+                      ],
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(metric.label)),
-                      Text(
-                        'P ${metric.precision.toStringAsFixed(2)}  '
-                        'R ${metric.recall.toStringAsFixed(2)}  '
-                        'F1 ${metric.f1.toStringAsFixed(2)}',
-                      ),
+              ],
+            ),
+          if (report.confusionMatrix.isNotEmpty)
+            ExpansionTile(
+              title: const Text('Confusion matrix'),
+              children: [
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    columns: [
+                      const DataColumn(label: Text('actual \\ pred')),
+                      for (final metric in report.classes)
+                        DataColumn(label: Text(metric.label)),
+                    ],
+                    rows: [
+                      for (var i = 0; i < report.confusionMatrix.length; i++)
+                        DataRow(cells: [
+                          DataCell(
+                            Text(
+                              i < report.classes.length
+                                  ? report.classes[i].label
+                                  : 'class_$i',
+                            ),
+                          ),
+                          for (final value in report.confusionMatrix[i])
+                            DataCell(Text(value.toString())),
+                        ]),
                     ],
                   ),
                 ),
-            ],
-          ),
-          ExpansionTile(
-            title: const Text('Confusion matrix'),
-            children: [
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: DataTable(
-                  columns: [
-                    const DataColumn(label: Text('actual \\ pred')),
-                    for (final metric in report.classes)
-                      DataColumn(label: Text(metric.label)),
-                  ],
-                  rows: [
-                    for (var i = 0; i < report.confusionMatrix.length; i++)
-                      DataRow(cells: [
-                        DataCell(
-                          Text(
-                            i < report.classes.length
-                                ? report.classes[i].label
-                                : 'class_$i',
-                          ),
-                        ),
-                        for (final value in report.confusionMatrix[i])
-                          DataCell(Text(value.toString())),
-                      ]),
-                  ],
-                ),
-              ),
-            ],
-          ),
+              ],
+            ),
         ],
       ),
     );

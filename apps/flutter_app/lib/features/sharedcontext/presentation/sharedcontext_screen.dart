@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../app/providers.dart';
+import '../../../../core/accessibility/caregiver_sos_service.dart';
 import '../../../../core/routing/app_router.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../shared/widgets/app_button.dart';
@@ -14,13 +17,25 @@ import '../../../../shared/widgets/state_view.dart';
 import '../../../../shared/widgets/status_pill.dart';
 import '../data/conversation_message.dart';
 import '../data/conversation_store.dart';
+import '../data/ice_medical_card.dart';
 import 'sharedcontext_controller.dart';
 
 class SharedContextScreen extends ConsumerStatefulWidget {
-  const SharedContextScreen({super.key, this.controller});
+  const SharedContextScreen({
+    super.key,
+    this.controller,
+    this.iceStore,
+    this.sosService,
+  });
 
   /// Injectable for widget tests; the app uses its own instance.
   final SharedContextController? controller;
+
+  /// Injectable ICE medical card store; defaults to [PreferencesIceCardStore].
+  final IceCardStore? iceStore;
+
+  /// Injectable SOS launcher; defaults to [CaregiverSosService].
+  final CaregiverSosService? sosService;
 
   @override
   ConsumerState<SharedContextScreen> createState() => _SharedContextScreenState();
@@ -30,9 +45,13 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
   late final SharedContextController _controller;
   final _draftController = TextEditingController();
   late final bool _ownsController;
+  IceCardStore? _resolvedIceStore;
   String _channel = 'speech';
   String _sender = 'blind_user';
   bool _bannerDismissed = false;
+
+  CaregiverSosService get _sosService =>
+      widget.sosService ?? CaregiverSosService();
 
   @override
   void initState() {
@@ -48,6 +67,30 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
     if (initialRate != null) _controller.speechRate = initialRate;
     _controller.addListener(_onChanged);
     _controller.initialize();
+  }
+
+  Future<IceCardStore> _getIceStore() async {
+    if (widget.iceStore != null) return widget.iceStore!;
+    if (_resolvedIceStore != null) return _resolvedIceStore!;
+    final prefs = await ref.read(sharedPreferencesProvider.future);
+    _resolvedIceStore = PreferencesIceCardStore(prefs);
+    return _resolvedIceStore!;
+  }
+
+  Future<void> _openIceQuickCard() async {
+    final store = await _getIceStore();
+    final latest = await store.load();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      useSafeArea: false,
+      builder: (dialogContext) => _IceQuickCardDialog(
+        initialProfile: latest,
+        store: store,
+        sosService: _sosService,
+        onProfileUpdated: (_) {},
+      ),
+    );
   }
 
   @override
@@ -198,27 +241,44 @@ class _SharedContextScreenState extends ConsumerState<SharedContextScreen> {
   }
 
   Widget _header(ThemeData theme) {
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('SharedContext', style: theme.textTheme.headlineMedium),
-              const SizedBox(height: AppTokens.spaceXS),
-              Text(
-                'Speech and text stay in the conversation exactly as intended.',
-                style: theme.textTheme.bodyMedium,
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('SharedContext', style: theme.textTheme.headlineMedium),
+                  const SizedBox(height: AppTokens.spaceXS),
+                  Text(
+                    'Speech and text stay in the conversation exactly as intended.',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            if (_controller.hasMessages)
+              IconAction(
+                icon: Icons.delete_outline,
+                label: 'Clear conversation',
+                onPressed: _clearConversation,
+              ),
+          ],
         ),
-        if (_controller.hasMessages)
-          IconAction(
-            icon: Icons.delete_outline,
-            label: 'Clear conversation',
-            onPressed: _clearConversation,
-          ),
+        const SizedBox(height: AppTokens.spaceM),
+        Wrap(
+          spacing: AppTokens.spaceS,
+          runSpacing: AppTokens.spaceS,
+          children: [
+            PrimaryAction(
+              label: 'ICE / Cannot Speak Card',
+              icon: Icons.medical_information_outlined,
+              onPressed: _openIceQuickCard,
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -659,6 +719,458 @@ class _EditMessageDialogState extends State<_EditMessageDialog> {
         PrimaryAction(
           label: 'Save',
           onPressed: canSave ? () => Navigator.of(context).pop(_controller.text) : null,
+        ),
+      ],
+    );
+  }
+}
+
+class _IceQuickCardDialog extends StatefulWidget {
+  const _IceQuickCardDialog({
+    required this.initialProfile,
+    required this.store,
+    required this.sosService,
+    required this.onProfileUpdated,
+  });
+
+  final IceMedicalProfile initialProfile;
+  final IceCardStore store;
+  final CaregiverSosService sosService;
+  final ValueChanged<IceMedicalProfile> onProfileUpdated;
+
+  @override
+  State<_IceQuickCardDialog> createState() => _IceQuickCardDialogState();
+}
+
+class _IceQuickCardDialogState extends State<_IceQuickCardDialog> {
+  late IceMedicalProfile _profile;
+
+  @override
+  void initState() {
+    super.initState();
+    _profile = widget.initialProfile;
+  }
+
+  Future<void> _editCard() async {
+    final updated = await showDialog<IceMedicalProfile>(
+      context: context,
+      builder: (dialogContext) => _EditIceCardDialog(initialProfile: _profile),
+    );
+    if (updated == null) return;
+    await widget.store.save(updated);
+    if (!mounted) return;
+    setState(() => _profile = updated);
+    widget.onProfileUpdated(updated);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = AppTokens.highContrast(
+      AppTokens.of(dark: theme.brightness == Brightness.dark),
+    );
+    final hasPhone = _profile.emergencyContactPhone.trim().isNotEmpty;
+
+    return Dialog.fullscreen(
+      child: Scaffold(
+        backgroundColor: tokens.background,
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppTokens.spaceL),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: AppTokens.spaceS,
+                      runSpacing: AppTokens.spaceS,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.medical_information_outlined,
+                              color: tokens.warning,
+                              size: 28,
+                            ),
+                            const SizedBox(width: AppTokens.spaceS),
+                            Text(
+                              'Emergency & Quick Card',
+                              style: theme.textTheme.headlineSmall?.copyWith(
+                                color: tokens.ink,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Wrap(
+                          spacing: AppTokens.spaceS,
+                          runSpacing: AppTokens.spaceS,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _editCard,
+                              icon: const Icon(Icons.edit_outlined),
+                              label: const Text('Edit ICE Card'),
+                            ),
+                            FilledButton.icon(
+                              onPressed: () => Navigator.of(context).pop(),
+                              icon: const Icon(Icons.close),
+                              label: const Text('Close'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppTokens.spaceL),
+                    Semantics(
+                      liveRegion: true,
+                      child: Container(
+                        padding: const EdgeInsets.all(AppTokens.spaceXL),
+                        decoration: BoxDecoration(
+                          color: tokens.surface,
+                          borderRadius:
+                              BorderRadius.circular(AppTokens.radiusHero),
+                          border: Border.all(
+                            color: tokens.warning,
+                            width: 3,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'I CANNOT SPEAK / READ THIS',
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: tokens.warning,
+                                letterSpacing: 1.0,
+                              ),
+                            ),
+                            const SizedBox(height: AppTokens.spaceM),
+                            Text(
+                              _profile.quickMessage.trim().isEmpty
+                                  ? IceMedicalProfile.defaultProfile.quickMessage
+                                  : _profile.quickMessage,
+                              style: theme.textTheme.headlineMedium?.copyWith(
+                                color: tokens.ink,
+                                height: 1.3,
+                              ),
+                            ),
+                            if (_profile.fullName.trim().isNotEmpty) ...[
+                              const SizedBox(height: AppTokens.spaceM),
+                              Text(
+                                'Name: ${_profile.fullName.trim()}',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  color: tokens.muted,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppTokens.spaceL),
+                    _IceSectionCard(
+                      tokens: tokens,
+                      title: 'Emergency Contact',
+                      icon: Icons.contact_phone_outlined,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_profile.hasEmergencyContact) ...[
+                            if (_profile.emergencyContactName.trim().isNotEmpty)
+                              Text(
+                                _profile.emergencyContactName.trim(),
+                                style: theme.textTheme.titleLarge?.copyWith(
+                                  color: tokens.ink,
+                                ),
+                              ),
+                            if (_profile.emergencyContactPhone.trim().isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: AppTokens.spaceXS,
+                                ),
+                                child: Text(
+                                  _profile.emergencyContactPhone.trim(),
+                                  style: theme.textTheme.headlineSmall?.copyWith(
+                                    color: tokens.accent,
+                                  ),
+                                ),
+                              ),
+                            const SizedBox(height: AppTokens.spaceM),
+                            Wrap(
+                              spacing: AppTokens.spaceS,
+                              runSpacing: AppTokens.spaceS,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: hasPhone
+                                      ? () => widget.sosService.openDialer(
+                                            _profile.emergencyContactPhone,
+                                          )
+                                      : null,
+                                  icon: const Icon(Icons.call),
+                                  label: const Text('Call Contact'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: hasPhone
+                                      ? () => widget.sosService.openSms(
+                                            _profile.emergencyContactPhone,
+                                            _profile.sosDefaultMessage,
+                                          )
+                                      : null,
+                                  icon: const Icon(Icons.sms_outlined),
+                                  label: const Text('Send SMS'),
+                                ),
+                              ],
+                            ),
+                          ] else
+                            Text(
+                              'No emergency contact added yet. Tap "Edit ICE Card" to add one.',
+                              style: theme.textTheme.bodyLarge?.copyWith(
+                                color: tokens.muted,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppTokens.spaceM),
+                    _IceSectionCard(
+                      tokens: tokens,
+                      title: 'Blood Group',
+                      icon: Icons.bloodtype_outlined,
+                      child: Text(
+                        _profile.bloodGroup.trim().isEmpty
+                            ? 'Not specified'
+                            : _profile.bloodGroup.trim(),
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          color: tokens.ink,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppTokens.spaceM),
+                    _IceSectionCard(
+                      tokens: tokens,
+                      title: 'Allergies',
+                      icon: Icons.warning_amber_outlined,
+                      child: Text(
+                        _profile.allergies.trim().isEmpty
+                            ? 'None listed'
+                            : _profile.allergies.trim(),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: tokens.ink,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppTokens.spaceM),
+                    _IceSectionCard(
+                      tokens: tokens,
+                      title: 'Medical Notes',
+                      icon: Icons.notes_outlined,
+                      child: Text(
+                        _profile.medicalNotes.trim().isEmpty
+                            ? 'None listed'
+                            : _profile.medicalNotes.trim(),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: tokens.ink,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IceSectionCard extends StatelessWidget {
+  const _IceSectionCard({
+    required this.tokens,
+    required this.title,
+    required this.icon,
+    required this.child,
+  });
+
+  final AppColorTokens tokens;
+  final String title;
+  final IconData icon;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(AppTokens.spaceL),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+        border: Border.all(color: tokens.divider, width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: tokens.accent, size: 22),
+              const SizedBox(width: AppTokens.spaceS),
+              Text(
+                title,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: tokens.muted,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppTokens.spaceS),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _EditIceCardDialog extends StatefulWidget {
+  const _EditIceCardDialog({required this.initialProfile});
+
+  final IceMedicalProfile initialProfile;
+
+  @override
+  State<_EditIceCardDialog> createState() => _EditIceCardDialogState();
+}
+
+class _EditIceCardDialogState extends State<_EditIceCardDialog> {
+  late final TextEditingController _fullNameController;
+  late final TextEditingController _contactNameController;
+  late final TextEditingController _contactPhoneController;
+  late final TextEditingController _bloodGroupController;
+  late final TextEditingController _allergiesController;
+  late final TextEditingController _medicalNotesController;
+  late final TextEditingController _quickMessageController;
+  late final TextEditingController _sosMessageController;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.initialProfile;
+    _fullNameController = TextEditingController(text: p.fullName);
+    _contactNameController =
+        TextEditingController(text: p.emergencyContactName);
+    _contactPhoneController =
+        TextEditingController(text: p.emergencyContactPhone);
+    _bloodGroupController = TextEditingController(text: p.bloodGroup);
+    _allergiesController = TextEditingController(text: p.allergies);
+    _medicalNotesController = TextEditingController(text: p.medicalNotes);
+    _quickMessageController = TextEditingController(text: p.quickMessage);
+    _sosMessageController = TextEditingController(text: p.sosDefaultMessage);
+  }
+
+  @override
+  void dispose() {
+    _fullNameController.dispose();
+    _contactNameController.dispose();
+    _contactPhoneController.dispose();
+    _bloodGroupController.dispose();
+    _allergiesController.dispose();
+    _medicalNotesController.dispose();
+    _quickMessageController.dispose();
+    _sosMessageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Edit ICE Card'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _fullNameController,
+              decoration: const InputDecoration(labelText: 'Full name'),
+            ),
+            const SizedBox(height: AppTokens.spaceS),
+            TextField(
+              controller: _contactNameController,
+              decoration:
+                  const InputDecoration(labelText: 'Emergency contact name'),
+            ),
+            const SizedBox(height: AppTokens.spaceS),
+            TextField(
+              controller: _contactPhoneController,
+              keyboardType: TextInputType.phone,
+              decoration:
+                  const InputDecoration(labelText: 'Emergency contact phone'),
+            ),
+            const SizedBox(height: AppTokens.spaceS),
+            TextField(
+              controller: _bloodGroupController,
+              decoration: const InputDecoration(labelText: 'Blood group'),
+            ),
+            const SizedBox(height: AppTokens.spaceS),
+            TextField(
+              controller: _allergiesController,
+              decoration: const InputDecoration(labelText: 'Allergies'),
+            ),
+            const SizedBox(height: AppTokens.spaceS),
+            TextField(
+              controller: _medicalNotesController,
+              minLines: 2,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: 'Medical notes'),
+            ),
+            const SizedBox(height: AppTokens.spaceS),
+            TextField(
+              controller: _quickMessageController,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'Quick communication message',
+              ),
+            ),
+            const SizedBox(height: AppTokens.spaceS),
+            TextField(
+              controller: _sosMessageController,
+              minLines: 2,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: 'SOS SMS message'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        PrimaryAction(
+          label: 'Save',
+          onPressed: () {
+            final quick = _quickMessageController.text.trim();
+            final sos = _sosMessageController.text.trim();
+            Navigator.of(context).pop(
+              widget.initialProfile.copyWith(
+                fullName: _fullNameController.text.trim(),
+                emergencyContactName: _contactNameController.text.trim(),
+                emergencyContactPhone: _contactPhoneController.text.trim(),
+                bloodGroup: _bloodGroupController.text.trim(),
+                allergies: _allergiesController.text.trim(),
+                medicalNotes: _medicalNotesController.text.trim(),
+                quickMessage: quick.isEmpty
+                    ? IceMedicalProfile.defaultProfile.quickMessage
+                    : quick,
+                sosDefaultMessage: sos.isEmpty
+                    ? IceMedicalProfile.defaultProfile.sosDefaultMessage
+                    : sos,
+              ),
+            );
+          },
         ),
       ],
     );

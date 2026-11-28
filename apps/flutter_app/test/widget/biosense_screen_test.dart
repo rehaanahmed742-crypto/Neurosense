@@ -16,6 +16,7 @@ import 'package:neurosense_x/core/inference/mlp_engine.dart';
 import 'package:neurosense_x/core/theme/app_theme.dart';
 import 'package:neurosense_x/features/biosense/data/audio_capture.dart';
 import 'package:neurosense_x/features/biosense/data/biosense_vision_service.dart';
+import 'package:neurosense_x/features/biosense/domain/audio_events.dart';
 import 'package:neurosense_x/features/biosense/domain/biosense_entity.dart';
 import 'package:neurosense_x/features/biosense/presentation/biosense_controller.dart';
 import 'package:neurosense_x/features/biosense/presentation/biosense_screen.dart';
@@ -522,6 +523,57 @@ void main() {
     await tester.tap(find.text('Audio Scan'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+
+    controller.dispose();
+  });
+
+  testWidgets('Deaf Sound Radar triggers urgent visual alert banner on Smoke alarm and dismisses cleanly',
+      (tester) async {
+    final controller = BioSenseController(
+      capture: _FakeCapture('/tmp/unused.wav'),
+      cameraSessionFactory: () async => _FakeCameraSession(),
+      liveDetector: _FakeLiveDetector(),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.buildTheme(dark: true),
+          home: Scaffold(body: BioSenseScreen(controller: controller)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Deaf Sound Radar'), findsOneWidget);
+    expect(find.text('Start Sound Radar'), findsOneWidget);
+
+    controller.processRadarClassificationForTest(
+      AudioClassificationResult(
+        modelVersion: 'yamnet-audioset-tflite',
+        datasetSource: 'AudioSet',
+        reportedModelAccuracy: 0.0,
+        reportedMacroF1: 0.0,
+        predictions: const [
+          AudioClassScore(label: 'Smoke alarm', confidence: 0.88),
+        ],
+        topPrediction: const AudioClassScore(label: 'Smoke alarm', confidence: 0.88),
+        isMultiLabel: true,
+        isUncertain: false,
+        timestamp: DateTime(2026, 11, 28, 11, 0, 0),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('FIRE / SMOKE ALARM DETECTED'), findsOneWidget);
+    expect(find.text('Dismiss alert'), findsOneWidget);
+
+    await tester.tap(find.text('Dismiss alert'));
+    await tester.pump();
+
+    expect(find.text('FIRE / SMOKE ALARM DETECTED'), findsNothing);
+    expect(controller.activeRadarAlert, isNull);
+    expect(controller.radarAlertsHistory, hasLength(1));
 
     controller.dispose();
   });

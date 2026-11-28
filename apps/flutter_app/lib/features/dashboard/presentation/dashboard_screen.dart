@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../app/providers.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/events/app_event.dart';
 import '../../../../core/routing/app_router.dart';
+import '../../../../core/sensors/background_shake_service.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../shared/widgets/app_button.dart';
 import '../../../../shared/widgets/app_card.dart';
@@ -45,10 +47,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final settings =
+        ref.watch(settingsProvider).valueOrNull ?? const AccessibilitySettings();
     final models = ref.watch(modelStatusProvider);
     final system = ref.watch(systemStatusProvider);
     final activity = ref.watch(recentActivityProvider);
     final appEvents = ref.watch(appEventLogProvider);
+
+    if (settings.simpleCareMode) {
+      return _simpleCareHome(context, theme, isDark, settings, system);
+    }
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
@@ -66,6 +74,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               _header(theme, isDark, system),
               const SizedBox(height: AppTokens.spaceL),
               _hero(theme, isDark, models),
+              const SizedBox(height: AppTokens.spaceM),
+              _blindAssistShortcutCard(theme, isDark),
               const SizedBox(height: AppTokens.spaceXL),
               const SectionHeader(
                 title: 'System & model readiness',
@@ -237,15 +247,31 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ],
           ),
           const SizedBox(height: AppTokens.spaceS),
-          _HeroQuickChip(
-            icon: Icons.menu_book_outlined,
-            label: 'ISL & Reference',
-            semanticLabel: 'Open ISL & Reference in GestureMind',
-            color: AppTokens.moduleAccent(AppRoutes.gestureMind, dark: isDark),
-            onTap: () {
-              ref.read(pendingGestureMindSectionProvider.notifier).state = 'reference';
-              context.go(AppRoutes.gestureMind);
-            },
+          Row(
+            children: [
+              Expanded(
+                child: _HeroQuickChip(
+                  icon: Icons.menu_book_outlined,
+                  label: 'ISL & Reference',
+                  semanticLabel: 'Open ISL & Reference in GestureMind',
+                  color: AppTokens.moduleAccent(AppRoutes.gestureMind, dark: isDark),
+                  onTap: () {
+                    ref.read(pendingGestureMindSectionProvider.notifier).state = 'reference';
+                    context.go(AppRoutes.gestureMind);
+                  },
+                ),
+              ),
+              const SizedBox(width: AppTokens.spaceS),
+              Expanded(
+                child: _HeroQuickChip(
+                  icon: Icons.mic_rounded,
+                  label: 'Voice Command (Mic)',
+                  semanticLabel: 'Activate voice command microphone',
+                  color: AppTokens.moduleAccent(AppRoutes.safePath, dark: isDark),
+                  onTap: () => ref.read(voiceCommandProvider).listenOnce(),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -254,6 +280,230 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         icon: Icons.bolt_rounded,
         expand: true,
         onPressed: () => _showAssistanceSheet(context, isDark, models.value ?? const []),
+      ),
+    );
+  }
+
+  Future<void> _enableBackgroundShakeAndVoice() async {
+    try {
+      final notif = await Permission.notification.request();
+      if (!notif.isGranted) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Notification permission is required for background shake.'),
+            ),
+          );
+        }
+        return;
+      }
+      final started = await BackgroundShakeService().start();
+      if (!started) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Could not start background shake service on this device.'),
+            ),
+          );
+        }
+        return;
+      }
+      final current =
+          ref.read(settingsProvider).valueOrNull ?? const AccessibilitySettings();
+      await ref.read(settingsProvider.notifier).apply(
+            current.copyWith(
+              backgroundShakeEnabled: true,
+              shakeTarget: ShakeTarget.safePathAndVoice,
+            ),
+          );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Background shake & voice enabled for SafePath.'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not enable background shake: $error')),
+        );
+      }
+    }
+  }
+
+  Widget _blindAssistShortcutCard(ThemeData theme, bool isDark) {
+    final settings =
+        ref.watch(settingsProvider).valueOrNull ?? const AccessibilitySettings();
+    final safePathAccent = AppTokens.moduleAccent(AppRoutes.safePath, dark: isDark);
+    return AppCard(
+      padding: AppTokens.spaceM,
+      accentColor: safePathAccent,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.explore_outlined, size: 20, color: safePathAccent),
+              const SizedBox(width: AppTokens.spaceS),
+              Expanded(
+                child: Text(
+                  'Blind Assist · Shake & Voice',
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+              StatusPill(
+                label: settings.backgroundShakeEnabled ? 'Shake active' : 'Tap to enable',
+                tone: settings.backgroundShakeEnabled
+                    ? StatusTone.success
+                    : StatusTone.info,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppTokens.spaceS),
+          Wrap(
+            spacing: AppTokens.spaceS,
+            runSpacing: AppTokens.spaceS,
+            children: [
+              SecondaryAction(
+                label: 'Open SafePath',
+                icon: Icons.sensors,
+                onPressed: () => context.go(AppRoutes.safePath),
+              ),
+              if (!settings.backgroundShakeEnabled)
+                SecondaryAction(
+                  label: 'Enable background shake & voice',
+                  icon: Icons.vibration,
+                  onPressed: _enableBackgroundShakeAndVoice,
+                ),
+              SecondaryAction(
+                label: 'Caregiver SOS',
+                icon: Icons.sos_rounded,
+                onPressed: () =>
+                    triggerCaregiverSos(ref, rate: settings.speechRate),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _simpleCareHome(
+    BuildContext context,
+    ThemeData theme,
+    bool isDark,
+    AccessibilitySettings settings,
+    AsyncValue<SystemStatusSnapshot> system,
+  ) {
+    final tokens = AppTokens.of(dark: isDark, highContrast: true);
+    final buttons = [
+      (
+        label: 'Voice Mic',
+        subtitle: 'Speak a destination hands-free',
+        icon: Icons.mic_rounded,
+        color: tokens.accent,
+        onTap: () => ref.read(voiceCommandProvider).listenOnce(),
+      ),
+      (
+        label: 'SafePath',
+        subtitle: 'Obstacle & depth awareness',
+        icon: Icons.explore_rounded,
+        color: AppTokens.moduleAccent(AppRoutes.safePath, dark: isDark),
+        onTap: () => context.go(AppRoutes.safePath),
+      ),
+      (
+        label: 'Vision',
+        subtitle: 'Describe objects around you',
+        icon: Icons.visibility_rounded,
+        color: AppTokens.moduleAccent(AppRoutes.mindPicture, dark: isDark),
+        onTap: () => context.go(AppRoutes.mindPicture),
+      ),
+      (
+        label: 'Speak / Caregiver SOS',
+        subtitle: 'Open ICE dialer or SharedContext',
+        icon: Icons.sos_rounded,
+        color: tokens.negative,
+        onTap: () => triggerCaregiverSos(ref, rate: settings.speechRate),
+      ),
+    ];
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(
+        AppTokens.gutterMobile,
+        AppTokens.spaceL,
+        AppTokens.gutterMobile,
+        AppTokens.spaceXXXL,
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 900),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _header(theme, isDark, system),
+              const SizedBox(height: AppTokens.spaceL),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final twoCols = constraints.maxWidth >= 520;
+                  if (!twoCols) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < buttons.length; i++) ...[
+                          _SimpleCareTile(
+                            label: buttons[i].label,
+                            subtitle: buttons[i].subtitle,
+                            icon: buttons[i].icon,
+                            color: buttons[i].color,
+                            onTap: buttons[i].onTap,
+                          ),
+                          if (i < buttons.length - 1)
+                            const SizedBox(height: AppTokens.spaceM),
+                        ],
+                      ],
+                    );
+                  }
+                  const spacing = AppTokens.spaceM;
+                  final tileWidth = (constraints.maxWidth - spacing) / 2;
+                  return Wrap(
+                    spacing: spacing,
+                    runSpacing: spacing,
+                    children: [
+                      for (final btn in buttons)
+                        SizedBox(
+                          width: tileWidth,
+                          child: _SimpleCareTile(
+                            label: btn.label,
+                            subtitle: btn.subtitle,
+                            icon: btn.icon,
+                            color: btn.color,
+                            onTap: btn.onTap,
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: AppTokens.spaceXL),
+              SecondaryAction(
+                label: 'Switch off Simple Care Mode',
+                icon: Icons.grid_view_rounded,
+                expand: true,
+                onPressed: () => ref.read(settingsProvider.notifier).apply(
+                      settings.copyWith(simpleCareMode: false),
+                    ),
+              ),
+              const SizedBox(height: AppTokens.spaceL),
+              Text(
+                AppStrings.disclaimer,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -776,6 +1026,84 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   static String _formatTime(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+}
+
+class _SimpleCareTile extends StatelessWidget {
+  const _SimpleCareTile({
+    required this.label,
+    required this.subtitle,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final String subtitle;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      button: true,
+      label: '$label. $subtitle',
+      child: Material(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 124),
+            padding: const EdgeInsets.all(AppTokens.spaceL),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+              border: Border.all(color: color, width: 2),
+              color: color.withValues(alpha: 0.10),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+                  ),
+                  child: Icon(icon, size: 32, color: color),
+                ),
+                const SizedBox(width: AppTokens.spaceL),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        label,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: AppTokens.spaceXS),
+                      Text(
+                        subtitle,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.arrow_forward_rounded, size: 24, color: color),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _HeroQuickChip extends StatelessWidget {

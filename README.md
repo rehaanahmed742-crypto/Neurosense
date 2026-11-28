@@ -32,23 +32,26 @@ docs/               Architecture, setup, deployment, privacy
 # 1. See what is installed and what is missing
 bash scripts/check_environment.sh
 
-# 2. Run the Phase 1 foundation test
-python3 -m unittest discover -s tests/python -v
+# 2. Run Python, backend integration, C++, JS, and Flutter test suites
+PYTHONPATH=engines/python python3 -m unittest discover -s tests/python -p "test_*.py" -v
+PYTHONPATH=.python_pkgs python3 -m unittest discover -s tests/integration -p "test_*.py" -v
+ctest --test-dir engines/cpp/build --output-on-failure
+node --test tests/javascript/*.test.js
+cd apps/flutter_app && flutter analyze --no-pub --no-fatal-infos && flutter test --no-pub --enable-impeller
 ```
 
-The Python, C++ and JavaScript engines and the backend are implemented in later
-phases (see `docs/DEVELOPMENT_ROADMAP.md`). Flutter source is authored before the
-SDK is installed, but **compiling the app and producing APK/AAB requires the
-Flutter + Android SDKs**, which are not installed in this environment yet.
+The Python, C++, JavaScript, FastAPI backend, and Flutter accessibility app are all implemented and verified locally (`12` offline models/indices bundled in `apps/flutter_app/assets/`).
 
 ## Docs
 
 - [Architecture](docs/architecture/PROJECT_ARCHITECTURE.md)
 - [Coding standards](docs/architecture/CODING_STANDARDS.md)
 - [Toolchain setup](docs/setup/TOOLCHAIN.md)
-- [Roadmap](docs/DEVELOPMENT_ROADMAP.md)
-- [Development log](docs/DEVELOPMENT_LOG.md)
+- [Commands reference](docs/setup/COMMANDS.md)
+- [Model registry](docs/MODEL_REGISTRY.md)
+- [Execution status](docs/DEVELOPMENT_EXECUTION_STATUS.md)
+- [Final implementation report](docs/FINAL_IMPLEMENTATION_REPORT.md)
 
 ## Development status
 
-Phase 1 (Foundation) — in progress. See the development log for verified facts.
+Implemented & automated-verified across all suites (90 Python, 8 FastAPI integration, 2 C++, 3 JS, 283 Flutter tests); physical-device validation on Android hardware remains owner-verified. See [docs/DEVELOPMENT_EXECUTION_STATUS.md](docs/DEVELOPMENT_EXECUTION_STATUS.md) for verified metrics and asset inventory.

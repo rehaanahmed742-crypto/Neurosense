@@ -1,0 +1,1658 @@
+#!/usr/bin/env python3
+"""Build the MindPicture MobileCLIP-S2 open-vocabulary embedding index.
+
+Uses `mobileclip_s2_text.tflite` and `tokenizer.json` to pre-encode a curated
+everyday-object catalog across 3 CLIP prompt templates, L2-normalizing each
+template embedding, averaging, re-normalizing, and packing the resulting unit
+embeddings as little-endian IEEE-754 float16 base64 (`embeddings_f16_b64`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import html
+import json
+import re
+import sys
+from functools import lru_cache
+from pathlib import Path
+from typing import Callable, Iterable, Sequence
+
+import numpy as np
+
+CONTEXT_LENGTH = 77
+EMBEDDING_DIM = 512
+INPUT_IMAGE_SIZE = 256
+START_OF_TEXT = "<start_of_text>"
+END_OF_TEXT = "<end_of_text>"
+
+PROMPT_TEMPLATES: tuple[str, ...] = (
+    "a photo of {label}",
+    "a close-up photo of {label}",
+    "an everyday object: {label}",
+)
+
+# Organized domain catalog (~1,000 everyday objects for blind/low-vision assistance).
+# Entries are deduplicated case-insensitively at runtime while preserving domain order.
+CURATED_CATALOG: dict[str, tuple[str, ...]] = {
+    "keys_wallet_essentials": (
+        "keys",
+        "house key",
+        "car key fob",
+        "keychain",
+        "key ring",
+        "padlock",
+        "combination lock",
+        "smart lock",
+        "bike lock",
+        "wallet",
+        "leather wallet",
+        "cardholder",
+        "coin purse",
+        "money clip",
+        "coin",
+        "paper money",
+        "id card",
+        "credit card",
+        "debit card",
+        "transit card",
+        "keycard",
+        "access badge",
+        "lanyard",
+        "passport",
+        "driver license",
+        "boarding pass",
+        "ticket",
+        "receipt",
+        "business card",
+        "pocket knife",
+        "multi-tool",
+        "lighter",
+        "umbrella",
+        "folding umbrella",
+        "luggage",
+        "suitcase",
+        "carry-on bag",
+        "duffel bag",
+        "briefcase",
+        "luggage tag",
+        "travel pillow",
+        "travel adapter",
+        "carabiner",
+        "whistle",
+        "compass",
+        "key safe",
+        "fanny pack",
+        "pouch",
+        "zipper pouch",
+        "pillbox",
+        "hand sanitizer",
+        "pocket tissue",
+        "lip balm",
+        "sunglasses pouch",
+        "spare change",
+        "lockbox",
+        "safe",
+    ),
+    "eyewear_wearables": (
+        "goggles",
+        "safety goggles",
+        "swimming goggles",
+        "ski goggles",
+        "eyeglasses",
+        "reading glasses",
+        "sunglasses",
+        "bifocal glasses",
+        "glasses frame",
+        "glasses case",
+        "eyeglass cleaner",
+        "microfiber cloth",
+        "contact lens case",
+        "contact lens solution",
+        "magnifying glass",
+        "monocle",
+        "watch",
+        "wristwatch",
+        "analog watch",
+        "digital watch",
+        "pocket watch",
+        "watch band",
+        "ring",
+        "wedding ring",
+        "necklace",
+        "pendant",
+        "bracelet",
+        "bangle",
+        "earrings",
+        "brooch",
+        "cufflinks",
+        "belt",
+        "belt buckle",
+        "hat",
+        "cap",
+        "baseball cap",
+        "beanie",
+        "sun hat",
+        "straw hat",
+        "bucket hat",
+        "beret",
+        "fedora",
+        "visor",
+        "helmet",
+        "bicycle helmet",
+        "motorcycle helmet",
+        "hard hat",
+        "welding helmet",
+        "mask",
+        "face mask",
+        "respirator mask",
+        "sleep mask",
+        "earmuffs",
+        "earplugs",
+        "hairpin",
+        "hair clip",
+        "hairband",
+        "headband",
+        "scrunchie",
+        "hair tie",
+        "bowtie",
+        "suspenders",
+        "fitness tracker",
+        "medical alert bracelet",
+    ),
+    "electronics_desk": (
+        "smartphone",
+        "mobile phone",
+        "flip phone",
+        "phone case",
+        "screen protector",
+        "phone stand",
+        "phone charger",
+        "wireless charger",
+        "charging cable",
+        "usb cable",
+        "usb-c cable",
+        "lightning cable",
+        "power bank",
+        "wall adapter",
+        "power adapter",
+        "headphones",
+        "over-ear headphones",
+        "earbuds",
+        "charging case",
+        "headset",
+        "laptop",
+        "laptop charger",
+        "laptop sleeve",
+        "laptop stand",
+        "computer mouse",
+        "wireless mouse",
+        "trackpad",
+        "keyboard",
+        "mechanical keyboard",
+        "mousepad",
+        "monitor",
+        "computer screen",
+        "desktop computer",
+        "tablet",
+        "tablet case",
+        "stylus",
+        "e-reader",
+        "camera",
+        "digital camera",
+        "dslr camera",
+        "camera lens",
+        "lens cap",
+        "tripod",
+        "action camera",
+        "webcam",
+        "microphone",
+        "smartwatch",
+        "television",
+        "tv stand",
+        "remote control",
+        "streaming stick",
+        "game console",
+        "game controller",
+        "joystick",
+        "vr headset",
+        "fan",
+        "desk fan",
+        "ceiling fan",
+        "tower fan",
+        "lamp",
+        "desk lamp",
+        "floor lamp",
+        "table lamp",
+        "night light",
+        "light bulb",
+        "light switch",
+        "dimmer switch",
+        "electrical outlet",
+        "power strip",
+        "surge protector",
+        "extension cord",
+        "plug adapter",
+        "router",
+        "modem",
+        "ethernet cable",
+        "hdmi cable",
+        "audio cable",
+        "usb flash drive",
+        "memory card",
+        "sd card",
+        "external hard drive",
+        "card reader",
+        "usb hub",
+        "docking station",
+        "printer",
+        "ink cartridge",
+        "scanner",
+        "shredder",
+        "projector",
+        "projector screen",
+        "speaker",
+        "bluetooth speaker",
+        "smart speaker",
+        "soundbar",
+        "radio",
+        "walkie-talkie",
+        "alarm clock",
+        "wall clock",
+        "digital clock",
+        "stopwatch",
+        "timer",
+        "calculator",
+        "thermostat",
+        "smoke detector",
+        "carbon monoxide detector",
+        "doorbell",
+        "intercom",
+        "security camera",
+        "baby monitor",
+        "air conditioner",
+        "space heater",
+        "air purifier",
+        "humidifier",
+        "dehumidifier",
+        "battery",
+        "aa battery",
+        "aaa battery",
+        "9v battery",
+        "button battery",
+        "battery charger",
+        "solar charger",
+        "drone",
+        "electronic scale",
+    ),
+    "kitchen_dining": (
+        "water bottle",
+        "reusable bottle",
+        "thermos",
+        "flask",
+        "drinking glass",
+        "tumbler",
+        "wine glass",
+        "champagne flute",
+        "beer mug",
+        "coffee mug",
+        "travel mug",
+        "teacup",
+        "saucer",
+        "cup",
+        "paper cup",
+        "measuring cup",
+        "measuring spoon",
+        "pitcher",
+        "water jug",
+        "carafe",
+        "teapot",
+        "plate",
+        "dinner plate",
+        "salad plate",
+        "bowl",
+        "cereal bowl",
+        "soup bowl",
+        "mixing bowl",
+        "serving platter",
+        "serving tray",
+        "spoon",
+        "tablespoon",
+        "teaspoon",
+        "soup spoon",
+        "wooden spoon",
+        "fork",
+        "salad fork",
+        "table knife",
+        "butter knife",
+        "steak knife",
+        "chef knife",
+        "paring knife",
+        "bread knife",
+        "kitchen shears",
+        "chopsticks",
+        "ladle",
+        "spatula",
+        "whisk",
+        "tongs",
+        "slotted spoon",
+        "vegetable peeler",
+        "cheese grater",
+        "box grater",
+        "zester",
+        "garlic press",
+        "lemon squeezer",
+        "can opener",
+        "bottle opener",
+        "corkscrew",
+        "pizza cutter",
+        "ice cream scoop",
+        "potato masher",
+        "rolling pin",
+        "pastry brush",
+        "strainer",
+        "colander",
+        "mesh sieve",
+        "funnel",
+        "cutting board",
+        "knife block",
+        "knife sharpener",
+        "cooking pot",
+        "stockpot",
+        "saucepan",
+        "frying pan",
+        "skillet",
+        "wok",
+        "grill pan",
+        "pressure cooker",
+        "slow cooker",
+        "rice cooker",
+        "air fryer",
+        "steamer",
+        "baking sheet",
+        "baking dish",
+        "casserole dish",
+        "roasting pan",
+        "cake pan",
+        "muffin tin",
+        "loaf pan",
+        "pie dish",
+        "cooling rack",
+        "kettle",
+        "electric kettle",
+        "coffee maker",
+        "espresso machine",
+        "french press",
+        "coffee grinder",
+        "toaster",
+        "toaster oven",
+        "microwave",
+        "oven",
+        "stove",
+        "burner",
+        "range hood",
+        "refrigerator",
+        "freezer",
+        "dishwasher",
+        "blender",
+        "hand blender",
+        "food processor",
+        "stand mixer",
+        "hand mixer",
+        "juicer",
+        "waffle maker",
+        "sandwich maker",
+        "kitchen scale",
+        "meat thermometer",
+        "kitchen timer",
+        "mortar and pestle",
+        "salt shaker",
+        "pepper mill",
+        "sugar bowl",
+        "butter dish",
+        "spice jar",
+        "spice rack",
+        "oil bottle",
+        "vinegar bottle",
+        "jar",
+        "mason jar",
+        "tin can",
+        "food container",
+        "lunchbox",
+        "breadbox",
+        "napkin",
+        "napkin holder",
+        "paper towel",
+        "paper towel holder",
+        "kitchen towel",
+        "dishcloth",
+        "sponge",
+        "scrub brush",
+        "dish soap",
+        "dish rack",
+        "sink strainer",
+        "aluminum foil",
+        "plastic wrap",
+        "parchment paper",
+        "sandwich bag",
+        "ice cube tray",
+        "oven mitt",
+        "pot holder",
+        "trivet",
+        "coaster",
+        "placemat",
+        "tablecloth",
+        "drinking straw",
+        "apron",
+        "wine bottle",
+        "milk bottle",
+        "soda can",
+        "water filter pitcher",
+        "egg carton",
+        "fruit basket",
+    ),
+    "home_furniture_bath_hazards": (
+        "chair",
+        "dining chair",
+        "office chair",
+        "armchair",
+        "recliner",
+        "rocking chair",
+        "folding chair",
+        "stool",
+        "bar stool",
+        "step stool",
+        "bench",
+        "ottoman",
+        "sofa",
+        "couch",
+        "loveseat",
+        "bean bag",
+        "table",
+        "dining table",
+        "coffee table",
+        "side table",
+        "bedside table",
+        "desk",
+        "writing desk",
+        "bookshelf",
+        "bookcase",
+        "shelf",
+        "wall shelf",
+        "cabinet",
+        "kitchen cabinet",
+        "filing cabinet",
+        "dresser",
+        "chest of drawers",
+        "drawer",
+        "wardrobe",
+        "closet",
+        "coat rack",
+        "shoe rack",
+        "bed",
+        "mattress",
+        "headboard",
+        "pillow",
+        "throw pillow",
+        "blanket",
+        "quilt",
+        "comforter",
+        "bedsheet",
+        "sleeping bag",
+        "crib",
+        "mirror",
+        "wall mirror",
+        "hand mirror",
+        "picture frame",
+        "painting",
+        "poster",
+        "door",
+        "glass door",
+        "sliding door",
+        "screen door",
+        "door handle",
+        "doorknob",
+        "doorstop",
+        "deadbolt",
+        "door hinge",
+        "peephole",
+        "window",
+        "window blind",
+        "venetian blind",
+        "curtain",
+        "curtain rod",
+        "window sill",
+        "stairs",
+        "staircase",
+        "handrail",
+        "banister",
+        "step",
+        "ramp",
+        "curb",
+        "step ladder",
+        "ladder",
+        "carpet",
+        "rug",
+        "doormat",
+        "bath mat",
+        "yoga mat",
+        "floor tile",
+        "wet floor sign",
+        "traffic cone",
+        "barrier",
+        "puddle",
+        "trash can",
+        "recycling bin",
+        "trash bag",
+        "laundry basket",
+        "hamper",
+        "clothes hanger",
+        "clothespin",
+        "drying rack",
+        "ironing board",
+        "iron",
+        "steamer",
+        "washing machine",
+        "clothes dryer",
+        "vacuum cleaner",
+        "robot vacuum",
+        "broom",
+        "dustpan",
+        "mop",
+        "bucket",
+        "spray bottle",
+        "duster",
+        "lint roller",
+        "plunger",
+        "toilet brush",
+        "toilet",
+        "toilet paper",
+        "toilet seat",
+        "bidet",
+        "sink",
+        "bathroom sink",
+        "kitchen sink",
+        "faucet",
+        "tap",
+        "drain",
+        "showerhead",
+        "shower curtain",
+        "bathtub",
+        "towel",
+        "bath towel",
+        "hand towel",
+        "washcloth",
+        "towel rack",
+        "bathrobe",
+        "toothbrush",
+        "electric toothbrush",
+        "toothpaste",
+        "dental floss",
+        "mouthwash",
+        "soap",
+        "bar soap",
+        "liquid soap",
+        "soap dispenser",
+        "shampoo bottle",
+        "conditioner bottle",
+        "body wash",
+        "lotion bottle",
+        "sunscreen",
+        "deodorant",
+        "perfume bottle",
+        "razor",
+        "electric shaver",
+        "shaving cream",
+        "hair dryer",
+        "hair straightener",
+        "curling iron",
+        "comb",
+        "hairbrush",
+        "nail clippers",
+        "nail file",
+        "tweezers",
+        "cotton swab",
+        "cotton pad",
+        "tissue box",
+        "toiletries bag",
+        "scale",
+        "bathroom scale",
+        "fireplace",
+        "radiator",
+        "air vent",
+        "ceiling light",
+        "chandelier",
+        "vase",
+        "candle",
+        "candle holder",
+        "incense",
+        "laundry detergent",
+        "fabric softener",
+        "bleach bottle",
+        "fire extinguisher",
+    ),
+    "health_accessibility_medical": (
+        "medicine bottle",
+        "prescription bottle",
+        "pill bottle",
+        "pill strip",
+        "blister pack",
+        "pill organizer",
+        "capsule",
+        "medication tablet",
+        "vitamin bottle",
+        "eye drops",
+        "ear drops",
+        "nasal spray",
+        "inhaler",
+        "nebulizer",
+        "epipen",
+        "insulin pen",
+        "syringe",
+        "needle",
+        "lancet",
+        "glucose meter",
+        "test strip",
+        "thermometer",
+        "digital thermometer",
+        "blood pressure monitor",
+        "pulse oximeter",
+        "stethoscope",
+        "otoscope",
+        "bandages",
+        "adhesive bandage",
+        "gauze",
+        "medical tape",
+        "elastic bandage",
+        "first aid kit",
+        "antiseptic",
+        "rubbing alcohol",
+        "hydrogen peroxide",
+        "ointment tube",
+        "ice pack",
+        "heating pad",
+        "hot water bottle",
+        "splint",
+        "arm sling",
+        "knee brace",
+        "ankle brace",
+        "neck brace",
+        "compression sock",
+        "white cane",
+        "walking cane",
+        "walking stick",
+        "walker",
+        "rollator",
+        "wheelchair",
+        "mobility scooter",
+        "crutches",
+        "hearing aid",
+        "cochlear implant processor",
+        "braille display",
+        "braille book",
+        "tactile paving",
+        "guide dog harness",
+        "prosthetic",
+        "medical mask",
+        "latex gloves",
+        "hospital bed",
+        "iv bag",
+        "tongue depressor",
+        "pregnancy test",
+        "cotton ball",
+    ),
+    "tools_stationery_everyday": (
+        "scissors",
+        "pen",
+        "ballpoint pen",
+        "fountain pen",
+        "pencil",
+        "mechanical pencil",
+        "colored pencil",
+        "crayon",
+        "marker",
+        "highlighter",
+        "chalk",
+        "eraser",
+        "pencil sharpener",
+        "pencil case",
+        "ruler",
+        "protractor",
+        "drawing compass",
+        "notebook",
+        "spiral notebook",
+        "notepad",
+        "sticky note",
+        "index card",
+        "book",
+        "hardcover book",
+        "paperback book",
+        "dictionary",
+        "textbook",
+        "comic book",
+        "magazine",
+        "newspaper",
+        "brochure",
+        "catalog",
+        "calendar",
+        "planner",
+        "diary",
+        "bookmark",
+        "envelope",
+        "letter",
+        "postcard",
+        "stamp",
+        "paper",
+        "printer paper",
+        "folder",
+        "binder",
+        "clipboard",
+        "paperclip",
+        "binder clip",
+        "pushpin",
+        "thumbtack",
+        "rubber band",
+        "stapler",
+        "staple remover",
+        "hole punch",
+        "adhesive tape",
+        "duct tape",
+        "masking tape",
+        "packing tape",
+        "tape dispenser",
+        "glue",
+        "glue stick",
+        "super glue",
+        "paint",
+        "paintbrush",
+        "paint roller",
+        "paint can",
+        "palette",
+        "canvas",
+        "easel",
+        "sketchbook",
+        "screwdriver",
+        "phillips screwdriver",
+        "flathead screwdriver",
+        "hammer",
+        "mallet",
+        "wrench",
+        "adjustable wrench",
+        "socket wrench",
+        "allen wrench",
+        "pliers",
+        "wire cutter",
+        "utility knife",
+        "box cutter",
+        "hand saw",
+        "hacksaw",
+        "drill",
+        "cordless drill",
+        "drill bit",
+        "tape measure",
+        "measuring tape",
+        "spirit level",
+        "square ruler",
+        "chisel",
+        "metal file",
+        "sandpaper",
+        "clamp",
+        "vise",
+        "crowbar",
+        "axe",
+        "hatchet",
+        "shovel",
+        "spade",
+        "rake",
+        "hoe",
+        "trowel",
+        "watering can",
+        "garden hose",
+        "pruning shears",
+        "wheelbarrow",
+        "lawn mower",
+        "leaf blower",
+        "nail",
+        "screw",
+        "bolt",
+        "nut",
+        "washer",
+        "wall anchor",
+        "hook",
+        "zip tie",
+        "rope",
+        "string",
+        "twine",
+        "chain",
+        "bungee cord",
+        "tarp",
+        "toolbox",
+        "tool belt",
+        "soldering iron",
+        "multimeter",
+        "wire stripper",
+        "electrical tape",
+        "flashlight",
+        "headlamp",
+        "lantern",
+        "matches",
+        "matchbox",
+        "oil lamp",
+        "bag",
+        "backpack",
+        "school bag",
+        "handbag",
+        "shoulder bag",
+        "crossbody bag",
+        "tote bag",
+        "shopping bag",
+        "paper bag",
+        "plastic bag",
+        "mesh bag",
+        "gym bag",
+        "messenger bag",
+        "clutch bag",
+        "box",
+        "cardboard box",
+        "storage box",
+        "plastic bin",
+        "crate",
+        "wooden crate",
+        "basket",
+        "wicker basket",
+        "package",
+        "parcel",
+        "gift box",
+        "ribbon",
+        "wrapping paper",
+        "globe",
+        "map",
+        "whiteboard",
+        "chalkboard",
+        "bulletin board",
+        "magnifier",
+        "safety pin",
+        "sewing needle",
+        "thread spool",
+        "thimble",
+        "sewing machine",
+        "button",
+        "zipper",
+        "velcro",
+    ),
+    "clothing_footwear": (
+        "shoes",
+        "sneakers",
+        "running shoes",
+        "dress shoes",
+        "loafers",
+        "boots",
+        "rain boots",
+        "hiking boots",
+        "sandals",
+        "flip flops",
+        "slippers",
+        "high heels",
+        "shoelace",
+        "shoehorn",
+        "insole",
+        "socks",
+        "ankle socks",
+        "stockings",
+        "tights",
+        "shirt",
+        "dress shirt",
+        "polo shirt",
+        "t-shirt",
+        "tank top",
+        "blouse",
+        "sweater",
+        "cardigan",
+        "hoodie",
+        "sweatshirt",
+        "vest",
+        "jacket",
+        "denim jacket",
+        "leather jacket",
+        "windbreaker",
+        "raincoat",
+        "coat",
+        "overcoat",
+        "winter coat",
+        "blazer",
+        "suit",
+        "pants",
+        "trousers",
+        "jeans",
+        "leggings",
+        "sweatpants",
+        "shorts",
+        "dress",
+        "skirt",
+        "overalls",
+        "jumpsuit",
+        "pajamas",
+        "swimsuit",
+        "underwear",
+        "gloves",
+        "winter gloves",
+        "work gloves",
+        "oven gloves",
+        "mittens",
+        "scarf",
+        "tie",
+        "necktie",
+        "handkerchief",
+        "bandana",
+        "uniform",
+        "safety vest",
+        "life jacket",
+    ),
+    "food_produce_beverages": (
+        "apple",
+        "banana",
+        "orange",
+        "lemon",
+        "lime",
+        "grapefruit",
+        "mango",
+        "pineapple",
+        "watermelon",
+        "melon",
+        "grapes",
+        "strawberry",
+        "blueberry",
+        "raspberry",
+        "cherry",
+        "peach",
+        "pear",
+        "plum",
+        "kiwi",
+        "avocado",
+        "coconut",
+        "pomegranate",
+        "fig",
+        "tomato",
+        "potato",
+        "sweet potato",
+        "onion",
+        "garlic",
+        "carrot",
+        "broccoli",
+        "cauliflower",
+        "cabbage",
+        "lettuce",
+        "spinach",
+        "cucumber",
+        "bell pepper",
+        "chili pepper",
+        "corn",
+        "peas",
+        "green beans",
+        "eggplant",
+        "zucchini",
+        "pumpkin",
+        "mushroom",
+        "celery",
+        "radish",
+        "beet",
+        "ginger",
+        "bread",
+        "bread loaf",
+        "baguette",
+        "toast",
+        "croissant",
+        "bagel",
+        "muffin",
+        "donut",
+        "pancake",
+        "waffle",
+        "cereal",
+        "oatmeal",
+        "rice",
+        "pasta",
+        "noodles",
+        "egg",
+        "boiled egg",
+        "cheese",
+        "butter",
+        "yogurt",
+        "milk",
+        "milk carton",
+        "juice carton",
+        "ice cream",
+        "cake",
+        "cupcake",
+        "pie",
+        "cookie",
+        "biscuit",
+        "cracker",
+        "chips",
+        "popcorn",
+        "pretzel",
+        "nuts",
+        "peanut butter",
+        "jam jar",
+        "honey jar",
+        "chocolate",
+        "chocolate bar",
+        "candy",
+        "sandwich",
+        "burger",
+        "hot dog",
+        "pizza",
+        "taco",
+        "burrito",
+        "salad",
+        "soup",
+        "french fries",
+        "sushi",
+        "steak",
+        "chicken",
+        "fish",
+        "sausage",
+        "bacon",
+        "tofu",
+        "beans",
+        "flour bag",
+        "sugar bag",
+        "coffee",
+        "coffee beans",
+        "tea bag",
+        "soda",
+        "bottled water",
+        "juice",
+        "smoothie",
+        "milkshake",
+        "ketchup bottle",
+        "mustard bottle",
+        "soy sauce bottle",
+    ),
+    "people_animals_transport_outdoors": (
+        "person",
+        "face",
+        "hand",
+        "finger",
+        "arm",
+        "leg",
+        "foot",
+        "baby",
+        "child",
+        "dog",
+        "puppy",
+        "guide dog",
+        "cat",
+        "kitten",
+        "bird",
+        "pigeon",
+        "crow",
+        "sparrow",
+        "duck",
+        "swan",
+        "rooster",
+        "horse",
+        "cow",
+        "sheep",
+        "goat",
+        "pig",
+        "rabbit",
+        "squirrel",
+        "mouse",
+        "rat",
+        "deer",
+        "bear",
+        "monkey",
+        "elephant",
+        "turtle",
+        "frog",
+        "snake",
+        "lizard",
+        "goldfish",
+        "butterfly",
+        "bee",
+        "spider",
+        "ant",
+        "pet bowl",
+        "dog leash",
+        "dog collar",
+        "pet carrier",
+        "cat litter box",
+        "birdcage",
+        "aquarium",
+        "bicycle",
+        "mountain bike",
+        "tricycle",
+        "scooter",
+        "electric scooter",
+        "skateboard",
+        "roller skates",
+        "motorcycle",
+        "moped",
+        "car",
+        "sedan",
+        "suv",
+        "taxi",
+        "police car",
+        "ambulance",
+        "fire truck",
+        "van",
+        "pickup truck",
+        "truck",
+        "bus",
+        "school bus",
+        "train",
+        "subway train",
+        "tram",
+        "airplane",
+        "helicopter",
+        "boat",
+        "sailboat",
+        "ship",
+        "canoe",
+        "kayak",
+        "stroller",
+        "shopping cart",
+        "hand truck",
+        "car tire",
+        "steering wheel",
+        "car seat",
+        "seatbelt",
+        "windshield",
+        "side mirror",
+        "headlight",
+        "license plate",
+        "fuel pump",
+        "ev charger",
+        "parking meter",
+        "traffic light",
+        "pedestrian signal",
+        "crosswalk",
+        "stop sign",
+        "street sign",
+        "signboard",
+        "billboard",
+        "exit sign",
+        "restroom sign",
+        "streetlamp",
+        "fire hydrant",
+        "mailbox",
+        "post box",
+        "atm",
+        "vending machine",
+        "ticket machine",
+        "turnstile",
+        "elevator",
+        "elevator button",
+        "escalator",
+        "park bench",
+        "picnic table",
+        "fountain",
+        "statue",
+        "bridge",
+        "fence",
+        "gate",
+        "wall",
+        "brick",
+        "pillar",
+        "bollard",
+        "manhole cover",
+        "sidewalk",
+        "road",
+        "pothole",
+        "speed bump",
+        "train track",
+        "bus stop",
+        "tree",
+        "bush",
+        "hedge",
+        "branch",
+        "leaf",
+        "flower",
+        "rose",
+        "sunflower",
+        "bouquet",
+        "potted plant",
+        "cactus",
+        "succulent",
+        "grass",
+        "lawn",
+        "soil",
+        "sand",
+        "rock",
+        "stone",
+        "pebble",
+        "mountain",
+        "river",
+        "lake",
+        "ocean",
+        "beach",
+        "cloud",
+        "sun",
+        "moon",
+        "snow",
+        "rain",
+        "tent",
+        "camp chair",
+        "cooler",
+        "grill",
+        "bicycle pump",
+    ),
+    "music_sports_recreation": (
+        "guitar",
+        "acoustic guitar",
+        "electric guitar",
+        "violin",
+        "cello",
+        "piano",
+        "keyboard instrument",
+        "drum",
+        "drumstick",
+        "flute",
+        "trumpet",
+        "saxophone",
+        "harmonica",
+        "ukulele",
+        "bell",
+        "handbell",
+        "metronome",
+        "music stand",
+        "sheet music",
+        "ball",
+        "soccer ball",
+        "basketball",
+        "football",
+        "baseball",
+        "tennis ball",
+        "golf ball",
+        "volleyball",
+        "ping pong ball",
+        "bowling ball",
+        "tennis racket",
+        "badminton racket",
+        "ping pong paddle",
+        "baseball bat",
+        "golf club",
+        "hockey stick",
+        "skateboard deck",
+        "surfboard",
+        "snowboard",
+        "ski",
+        "ski pole",
+        "dumbbell",
+        "barbell",
+        "kettlebell",
+        "jump rope",
+        "resistance band",
+        "foam roller",
+        "treadmill",
+        "exercise bike",
+        "boxing glove",
+        "punching bag",
+        "fishing rod",
+        "binoculars",
+        "telescope",
+        "microscope",
+        "chessboard",
+        "chess piece",
+        "playing cards",
+        "dice",
+        "board game",
+        "puzzle",
+        "rubik cube",
+        "kite",
+        "frisbee",
+        "balloon",
+        "stuffed animal",
+        "teddy bear",
+        "doll",
+        "action figure",
+        "toy car",
+        "building blocks",
+        "trophy",
+        "medal",
+        "flag",
+    ),
+}
+
+
+@lru_cache(maxsize=1)
+def bytes_to_unicode() -> dict[int, str]:
+    """Return the reversible byte-to-unicode table used by OpenAI/OpenCLIP BPE."""
+    bs = (
+        list(range(ord("!"), ord("~") + 1))
+        + list(range(ord("¡"), ord("¬") + 1))
+        + list(range(ord("®"), ord("ÿ") + 1))
+    )
+    cs = bs[:]
+    n = 0
+    for b in range(256):
+        if b not in bs:
+            bs.append(b)
+            cs.append(256 + n)
+            n += 1
+    return dict(zip(bs, (chr(c) for c in cs)))
+
+
+def _get_pairs(word: tuple[str, ...]) -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+    if len(word) < 2:
+        return pairs
+    prev_char = word[0]
+    for char in word[1:]:
+        pairs.add((prev_char, char))
+        prev_char = char
+    return pairs
+
+
+def _whitespace_clean(text: str) -> str:
+    text = html.unescape(html.unescape(text))
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+class ClipBpeTokenizer:
+    """Pure-Python OpenCLIP BPE tokenizer matching HuggingFace `tokenizer.json`."""
+
+    _TOKEN_PATTERN = re.compile(
+        r"<start_of_text>|<end_of_text>|'s|'t|'re|'ve|'m|'ll|'d|[A-Za-z]+|[0-9]|[^\sA-Za-z0-9]+",
+        re.IGNORECASE,
+    )
+
+    def __init__(self, vocab: dict[str, int], merges: Sequence[str]) -> None:
+        self.encoder: dict[str, int] = dict(vocab)
+        self.byte_encoder = bytes_to_unicode()
+        self.bpe_ranks: dict[tuple[str, str], int] = {}
+        for rank, merge in enumerate(merges):
+            parts = merge.split()
+            if len(parts) == 2:
+                self.bpe_ranks[(parts[0], parts[1])] = rank
+        self.cache: dict[str, str] = {
+            START_OF_TEXT: START_OF_TEXT,
+            END_OF_TEXT: END_OF_TEXT,
+        }
+        if START_OF_TEXT not in self.encoder or END_OF_TEXT not in self.encoder:
+            raise ValueError(
+                f"tokenizer vocab must contain {START_OF_TEXT!r} and {END_OF_TEXT!r}"
+            )
+        self.sot_token_id = int(self.encoder[START_OF_TEXT])
+        self.eot_token_id = int(self.encoder[END_OF_TEXT])
+
+    @classmethod
+    def from_file(cls, tokenizer_path: Path | str) -> "ClipBpeTokenizer":
+        payload = json.loads(Path(tokenizer_path).read_text(encoding="utf-8"))
+        model = payload.get("model", payload)
+        vocab = model["vocab"]
+        merges = model["merges"]
+        return cls(vocab=vocab, merges=merges)
+
+    def bpe(self, token: str) -> str:
+        if token in self.cache:
+            return self.cache[token]
+        if not token:
+            return ""
+        word: tuple[str, ...] = tuple(token[:-1]) + (token[-1] + "</w>",)
+        pairs = _get_pairs(word)
+        if not pairs:
+            return token + "</w>"
+
+        while True:
+            bigram = min(pairs, key=lambda pair: self.bpe_ranks.get(pair, float("inf")))
+            if bigram not in self.bpe_ranks:
+                break
+            first, second = bigram
+            new_word: list[str] = []
+            i = 0
+            while i < len(word):
+                try:
+                    j = word.index(first, i)
+                except ValueError:
+                    new_word.extend(word[i:])
+                    break
+                new_word.extend(word[i:j])
+                i = j
+                if i < len(word) - 1 and word[i] == first and word[i + 1] == second:
+                    new_word.append(first + second)
+                    i += 2
+                else:
+                    new_word.append(word[i])
+                    i += 1
+            word = tuple(new_word)
+            if len(word) == 1:
+                break
+            pairs = _get_pairs(word)
+
+        joined = " ".join(word)
+        self.cache[token] = joined
+        return joined
+
+    def encode(self, text: str) -> list[int]:
+        cleaned = _whitespace_clean(text).lower()
+        bpe_tokens: list[int] = []
+        for match in self._TOKEN_PATTERN.findall(cleaned):
+            encoded_bytes = "".join(self.byte_encoder[b] for b in match.encode("utf-8"))
+            for bpe_tok in self.bpe(encoded_bytes).split(" "):
+                if bpe_tok in self.encoder:
+                    bpe_tokens.append(int(self.encoder[bpe_tok]))
+        return bpe_tokens
+
+    def tokenize(self, text: str, context_length: int = CONTEXT_LENGTH) -> np.ndarray:
+        """Tokenize into `[context_length]` `int64` with SOT/EOT and 0-padding."""
+        if context_length < 2:
+            raise ValueError("context_length must be >= 2")
+        tokens = [self.sot_token_id] + self.encode(text)
+        if len(tokens) > context_length - 1:
+            tokens = tokens[: context_length - 1]
+        tokens.append(self.eot_token_id)
+        out = np.zeros((context_length,), dtype=np.int64)
+        out[: len(tokens)] = tokens
+        return out
+
+
+def build_curated_labels(
+    catalog: dict[str, Sequence[str]] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Return deduplicated `(labels, categories)` in deterministic domain order."""
+    source = CURATED_CATALOG if catalog is None else catalog
+    labels: list[str] = []
+    categories: list[str] = []
+    seen: set[str] = set()
+    for category, entries in source.items():
+        for raw_label in entries:
+            label = " ".join(raw_label.strip().split())
+            if not label:
+                continue
+            key = label.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            labels.append(label)
+            categories.append(category)
+    return labels, categories
+
+
+def l2_normalize(vectors: np.ndarray, eps: float = 1e-12) -> np.ndarray:
+    """L2-normalize a 1D or 2D float array along its last axis."""
+    arr = np.asarray(vectors, dtype=np.float32)
+    norms = np.linalg.norm(arr, axis=-1, keepdims=True)
+    norms = np.maximum(norms, eps)
+    return (arr / norms).astype(np.float32, copy=False)
+
+
+def encode_float16_b64(vectors: np.ndarray) -> str:
+    """Encode float matrix `[N, D]` into base64 little-endian IEEE-754 float16."""
+    arr = np.asarray(vectors, dtype=np.float32)
+    if arr.ndim != 2:
+        raise ValueError(f"Expected 2D matrix for float16 encoding, got shape {arr.shape}")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("Cannot encode non-finite values into float16 index")
+    f16_le = np.asarray(arr, dtype="<f2")
+    return base64.b64encode(f16_le.tobytes()).decode("ascii")
+
+
+def decode_float16_b64(encoded_b64: str, count: int, dim: int) -> np.ndarray:
+    """Decode base64 little-endian IEEE-754 float16 into `[count, dim]` float32."""
+    raw = base64.b64decode(encoded_b64.encode("ascii"))
+    expected = count * dim * 2
+    if len(raw) != expected:
+        raise ValueError(f"Decoded byte length {len(raw)} != expected {expected}")
+    arr = np.frombuffer(raw, dtype="<f2").reshape((count, dim))
+    return arr.astype(np.float32)
+
+
+def load_tflite_text_encoder(model_path: Path | str) -> Callable[[np.ndarray], np.ndarray]:
+    """Load `mobileclip_s2_text.tflite` and return a callable `[77] -> [512]`."""
+    interpreter_cls = None
+    try:
+        from ai_edge_litert.interpreter import Interpreter as LitertInterpreter
+
+        interpreter_cls = LitertInterpreter
+    except ImportError:
+        try:
+            import tensorflow as tf  # type: ignore
+
+            interpreter_cls = tf.lite.Interpreter
+        except ImportError as exc:
+            raise RuntimeError(
+                "Neither ai_edge_litert nor tensorflow is available to load TFLite text encoder"
+            ) from exc
+
+    interpreter = interpreter_cls(model_path=str(model_path))
+    interpreter.allocate_tensors()
+    input_details = interpreter.get_input_details()
+    output_details = interpreter.get_output_details()
+    input_index = int(input_details[0]["index"])
+    output_index = int(output_details[0]["index"])
+
+    def _encode(token_row: np.ndarray) -> np.ndarray:
+        tokens = np.asarray(token_row, dtype=np.int64).reshape(1, -1)
+        interpreter.set_tensor(input_index, tokens)
+        interpreter.invoke()
+        out = interpreter.get_tensor(output_index)
+        return np.asarray(out[0], dtype=np.float32).copy()
+
+    return _encode
+
+
+def build_vocab_embeddings(
+    labels: Sequence[str],
+    tokenizer: ClipBpeTokenizer,
+    text_encoder: Callable[[np.ndarray], np.ndarray],
+    templates: Sequence[str] = PROMPT_TEMPLATES,
+    context_length: int = CONTEXT_LENGTH,
+    progress_every: int = 100,
+) -> np.ndarray:
+    """Encode each label across `templates`, normalize, average, and re-normalize."""
+    if not labels:
+        return np.zeros((0, EMBEDDING_DIM), dtype=np.float32)
+
+    rows: list[np.ndarray] = []
+    total = len(labels)
+    for idx, label in enumerate(labels, start=1):
+        template_vecs: list[np.ndarray] = []
+        for template in templates:
+            prompt = template.format(label=label)
+            tokens = tokenizer.tokenize(prompt, context_length=context_length)
+            raw_vec = np.asarray(text_encoder(tokens), dtype=np.float32).reshape(-1)
+            template_vecs.append(l2_normalize(raw_vec))
+        mean_vec = np.mean(np.stack(template_vecs, axis=0), axis=0)
+        rows.append(l2_normalize(mean_vec))
+        if progress_every > 0 and (idx % progress_every == 0 or idx == total):
+            print(f"[build_open_vocab_index] encoded {idx}/{total} labels", flush=True)
+    return np.stack(rows, axis=0).astype(np.float32)
+
+
+def build_open_vocab_index(
+    *,
+    text_model_path: Path | str,
+    tokenizer_path: Path | str,
+    output_path: Path | str,
+    catalog: dict[str, Sequence[str]] | None = None,
+    templates: Sequence[str] = PROMPT_TEMPLATES,
+    context_length: int = CONTEXT_LENGTH,
+) -> dict[str, object]:
+    """Generate and persist `mindpicture_vocab_index_v1.json`."""
+    tokenizer = ClipBpeTokenizer.from_file(tokenizer_path)
+    text_encoder = load_tflite_text_encoder(text_model_path)
+    labels, categories = build_curated_labels(catalog)
+    embeddings = build_vocab_embeddings(
+        labels=labels,
+        tokenizer=tokenizer,
+        text_encoder=text_encoder,
+        templates=templates,
+        context_length=context_length,
+    )
+    dim = int(embeddings.shape[1]) if embeddings.ndim == 2 and len(labels) > 0 else EMBEDDING_DIM
+    payload: dict[str, object] = {
+        "format_version": 1,
+        "schema": "mindpicture-open-vocab-v1",
+        "model": "mobileclip-s2",
+        "model_source": "plainhub/mobileclip-s2-tflite",
+        "license": "Apache-2.0",
+        "embedding_dim": dim,
+        "input_size": INPUT_IMAGE_SIZE,
+        "input_layout": "NCHW",
+        "input_range": [0.0, 1.0],
+        "dtype": "float16",
+        "endianness": "little",
+        "prompt_templates": list(templates),
+        "vocab_count": len(labels),
+        "labels": labels,
+        "categories": categories,
+        "embeddings_f16_b64": encode_float16_b64(embeddings),
+    }
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    return payload
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Build the MobileCLIP-S2 float16 open-vocabulary index JSON for MindPicture."
+    )
+    parser.add_argument(
+        "--text-model",
+        type=Path,
+        required=True,
+        help="Path to mobileclip_s2_text.tflite",
+    )
+    parser.add_argument(
+        "--tokenizer",
+        type=Path,
+        required=True,
+        help="Path to OpenCLIP tokenizer.json",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("apps/flutter_app/assets/models/mindpicture_vocab_index_v1.json"),
+        help="Output JSON index path",
+    )
+    parser.add_argument(
+        "--context-length",
+        type=int,
+        default=CONTEXT_LENGTH,
+        help="CLIP text context length (default: 77)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    payload = build_open_vocab_index(
+        text_model_path=args.text_model,
+        tokenizer_path=args.tokenizer,
+        output_path=args.output,
+        context_length=args.context_length,
+    )
+    out_size = Path(args.output).stat().st_size
+    print(
+        f"[build_open_vocab_index] wrote {args.output} "
+        f"({payload['vocab_count']} labels, dim={payload['embedding_dim']}, {out_size} bytes)"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,35 +1,42 @@
 # NeuroSense X — Known Limitations & Scope Boundaries
 
-**Last Updated:** 2026-11-27
+**Last Updated:** 2026-11-28  
+**Repository:** `/run/media/irfan/0ADF-7DAE/neurosense-x`
 
 ---
 
 ## 1. Sign Language & Gesture Recognition (`GestureMind`)
 
-- **HaGRIDv2 vs. ISL:** The bundled `hagridv2-singlehand-mlp-v1` model recognizes only **10 generic single-hand gestures + `no_gesture`**. It is **not** an Indian Sign Language (ISL) or ASL translation model, and its outputs are never substituted when GestureMind is in ISL mode.
-- **Live ISL Recognition Unavailable Until Trained:** No trained ISL model (`assets/models/isl-bimanual-mlp-v1.json` or temporal word model) is bundled yet because the large ISL video/image datasets (`Singh et al. 2022`, `INCLUDE`) require explicit user download approval. While unbundled, ISL Live mode renders real two-hand MediaPipe landmark overlays and reports `ISL Recognition Model Unavailable` honestly.
-- **ISL Reference vs. Full Grammar Translation:** The offline ISL Reference & Learning Center provides **Dictionary Lookup** (A–Z, 0–9, 12 common vocabulary signs) and **A–Z / 0–9 Fingerspelling Fallback** only. Full continuous ISL grammar translation and animated 3D signing avatars are **not implemented**; English word order is never silently substituted as ISL grammar, and arbitrary hand poses are never synthesized.
-- **Educator Review Required:** Before making educational claims about ISL sign guidance in the Learning Center, review by qualified ISL educators / Deaf community signers is required.
+- **HaGRIDv2 vs. ISL/ASL:** The bundled `hagridv2-singlehand-mlp-v1` model recognizes only **10 generic single-hand gestures + `no_gesture`** (`93.90%` test accuracy). It is **not** an Indian Sign Language (ISL) or ASL translation model, and its outputs are never substituted when GestureMind is in ISL or ASL mode.
+- **ISL & ASL Model Scope:**
+  - **ISL Alphabet & Digits (`isl-bimanual-mlp-v1`):** `75.63%` test accuracy / `0.7621` macro-F1 across 36 static classes (`0–9`, `A–Z`) from Singh et al. 2022 (`CC BY 4.0`). Dynamic letter trajectories (`J`/`Z`) are not modeled by the static 93-dim classifier.
+  - **ISL Isolated Words (`isl-temporal-seq-v1` & `isl-proto-encoder-v1`):** Trained on AI4Bharat INCLUDE-50 (`CC BY 4.0`, 869 clips across 50 words). Remains **Experimental** (`22.47%` temporal MLP test acc; `39.89%` Recall@1 / `73.03%` Recall@5 for the 64-dim cosine prototype encoder).
+  - **ASL Communication Words (`asl-temporal-seq-v1` & `asl-proto-encoder-v1`):** Trained on Microsoft ASL Citizen 36-word subset (`MSRLA` Non-Commercial Research Only; `16.63%` temporal MLP acc; `18.32%` cls acc / `44.21%` Recall@5 for prototype retrieval). Non-commercial research use only.
+- **Continuous ISL Sentence Translation:** Full continuous ISL grammar translation and synthesized signing avatars are **not implemented**. Offline Reference provides **Dictionary Lookup** and **A–Z / 0–9 Fingerspelling Fallback** only.
+- **Educator Review Required:** Before making educational claims about sign guidance in the Learning Center, review by qualified ISL/ASL educators and Deaf community signers is required.
 
 ---
 
 ## 2. Visual & Spatial Modules (`MindPicture`, `SafePath`, `VisualMemory`)
 
-- **No Metric Depth or Distance Estimation:** `MindPicture` uses EfficientDet-Lite0 (80 COCO classes, 2D bounding boxes only). It computes relative horizontal placement (`left`, `middle`, `right` of the frame) and **cannot** measure distance in meters, depth, drop-offs, stairs, or collision risk.
-- **SafePath Experimental Status:** SafePath has no bundled monocular depth model. It must **never** be used for obstacle avoidance, road crossing, or as a substitute for a white cane, guide dog, or human orientation & mobility training.
-- **VisualMemory Staleness:** Saved object locations reflect a past moment in time and become outdated immediately if objects are moved; observations older than 6 hours are flagged as potentially outdated.
+- **No Metric Distance Estimation:** `EfficientDet-Lite0` (`object_detector.tflite`, 80 COCO classes) and `MobileCLIP-S2` (`mobileclip_s2_image.tflite`, 1,254 open-vocab prompts) produce **2D image-space detections/similarities only** and cannot measure meters, depth, or collision safety.
+- **SafePath Relative Disparity Only (`MiDaS v2.1 Small`):** `midas_v2_1_small.tflite` (`MIT`) computes **relative inverse disparity** (`256×256`), never calibrated distance in meters/feet. Known failure modes include low light, glass, mirrors, uniform walls, stairs, curbs, and drop-offs. SafePath must **never** replace a white cane, guide dog, or orientation & mobility training.
+- **VisualMemory Staleness:** Saved observations reflect a past moment in time and may become outdated immediately; records older than 6 hours are flagged as potentially outdated.
 
 ---
 
-## 3. Audio & Speech (`BioSense`, `SharedContext`)
+## 3. Audio, Speech & Triggers (`BioSense`, `SharedContext`, `Settings`)
 
-- **BioSense Experimental Accuracy (`43.37%`):** `biosense-esc50-mlp-v1` is a 10-class animal sound research baseline (`CC BY-NC 3.0` non-commercial dataset) with `43.37%` test accuracy (`0.4300` macro-F1). Prediction confidence is **not** accuracy; it must never be relied upon to detect dangerous animals or safety hazards.
-- **Android Speech Recognition:** `SharedContext` uses Android's `speech_to_text` service, which on many devices routes audio through Google/OEM speech recognition services (potentially requiring internet access depending on device offline language packs).
+- **BioSense Experimental Models:**
+  - `biosense-esc50-mlp-v1` (`CC BY-NC 3.0`, non-commercial research only) achieved `43.37%` test accuracy (`0.4300` macro-F1) across 10 animal sound classes.
+  - `yamnet.tflite` (521 AudioSet classes) and `pose_landmarker_lite.task` (33 landmarks) run locally on Android; local mobile accuracy and false-positive rates remain **device-unverified**. Audio detections never count speakers or attribute sounds to specific visible individuals.
+- **Android Speech Recognition:** `SharedContext` and Voice Command (`speech_to_text`) depend on Android's system `RecognitionService`, which may require network access depending on installed offline language packs.
+- **Background Shake & Android BAL:** Android 10–16 restricts background activity launches (`startActivity` from background services while locked/off). `ShakeForegroundService` sends an internal broadcast and attempts launch best-effort; lock-screen behavior remains **device-unverified**.
 
 ---
 
 ## 4. Verification & Hardware Constraints
 
-- **Automated Tests Mock Hardware:** All `172` Flutter tests mock `CameraController`, `HandLandmarker`, `ObjectDetector`, `AudioCapture`, `SpeechRecognizer`, `flutter_tts`, and `BackgroundShakeService` MethodChannels. Automated test passes do **not** prove physical-device behavior.
-- **Physical Device Verification Pending:** No Android device is currently attached via `adb`. All camera orientation, MediaPipe landmark alignment, Android 14+ foreground shake service behavior, live STT silence auto-stop, and TalkBack focus-order checks remain **device-unverified** until tested by the owner on physical hardware.
-- **Disk Space Constraint:** Root/storage (`/` and `/storage`) has `3.0G` free (`96%` used); USB (`/run/media/irfan/0ADF-7DAE`) has `29G` free (`53%` used). Incremental builds only; `flutter clean` and cache deletion must be avoided.
+- **Automated Tests Mock Hardware:** Flutter tests mock `CameraController`, `HandLandmarker`, `ObjectDetector`, `AudioCapture`, `SpeechRecognizer`, `flutter_tts`, and Android MethodChannels.
+- **Physical-Device Verification Pending:** No Android device was attached via `adb` during automated verification. Real-device camera FPS, GestureMind thermal/CPU latency, MediaPipe landmark alignment, TalkBack focus order, and hardware button/vibration behavior remain **device-unverified** until owner testing (`docs/PHYSICAL_DEVICE_TEST_CHECKLIST.md`).
+- **Storage Constraint:** Root `/` (`2.4G` free) and `/home` (`1.1G` free) remain tight; USB workspace `/run/media/irfan/0ADF-7DAE` has `16G` free. Incremental builds only (`flutter clean` and cache deletion prohibited).

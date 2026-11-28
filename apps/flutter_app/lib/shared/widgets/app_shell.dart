@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../app/providers.dart';
+import '../../core/accessibility/voice_command_router.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/routing/app_router.dart';
 import '../../core/theme/app_tokens.dart';
@@ -107,25 +110,39 @@ class AppShell extends StatelessWidget {
 
   void navigate(BuildContext context, int index) {
     final path = AppNavigation.destinations[index].path;
+    _navigateToPath(context, path);
+  }
+
+  void _navigateToPath(BuildContext context, String path) {
     if (path == currentPath) return;
     context.go(path);
   }
 
-  void _openMore(BuildContext context) {
+  List<({String label, String subtitle, IconData icon, String path})>
+      _visibleDestinations(bool simpleCareMode) {
+    if (!simpleCareMode) return AppNavigation.destinations;
+    return AppNavigation.destinations
+        .where((d) => d.path != AppRoutes.researchLab)
+        .toList(growable: false);
+  }
+
+  void _openMore(BuildContext context, {required bool simpleCareMode}) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final destinations = _visibleDestinations(simpleCareMode);
     showAppSheet<void>(
       context: context,
       title: 'All destinations',
       children: [
-        for (var i = 0; i < AppNavigation.destinations.length; i++)
+        for (final destination in destinations)
           _MoreDestinationTile(
-            destination: AppNavigation.destinations[i],
-            selected: i == selectedIndex,
-            accent: AppTokens.moduleAccent(AppNavigation.destinations[i].path, dark: isDark),
+            destination: destination,
+            selected: destination.path == currentPath,
+            accent: AppTokens.moduleAccent(destination.path, dark: isDark),
+            oversized: simpleCareMode,
             onTap: () {
               Navigator.of(context).pop();
-              navigate(context, i);
+              _navigateToPath(context, destination.path);
             },
           ),
       ],
@@ -172,10 +189,170 @@ class AppShell extends StatelessWidget {
     );
   }
 
+  VoiceCommandController? _maybeVoiceController(BuildContext context) {
+    try {
+      return ProviderScope.containerOf(context, listen: false)
+          .read(voiceCommandProvider);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget _buildBodyWithVoiceBanner(
+    BuildContext context,
+    VoiceCommandController? voiceController,
+  ) {
+    if (voiceController == null) return child;
+    return ListenableBuilder(
+      listenable: voiceController,
+      builder: (context, _) {
+        if (!voiceController.isListening &&
+            voiceController.errorMessage == null) {
+          return child;
+        }
+        final theme = Theme.of(context);
+        final isListening = voiceController.isListening;
+        final text = isListening
+            ? (voiceController.transcript.isEmpty
+                ? 'Listening: say Vision or SafePath...'
+                : 'Listening: "${voiceController.transcript}"')
+            : voiceController.errorMessage!;
+        return Column(
+          children: [
+            Material(
+              color: isListening
+                  ? theme.colorScheme.primaryContainer
+                  : theme.colorScheme.errorContainer,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppTokens.spaceM,
+                  vertical: AppTokens.spaceS,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isListening ? Icons.mic_rounded : Icons.mic_off_outlined,
+                      size: 18,
+                      color: isListening
+                          ? theme.colorScheme.onPrimaryContainer
+                          : theme.colorScheme.onErrorContainer,
+                    ),
+                    const SizedBox(width: AppTokens.spaceS),
+                    Expanded(
+                      child: Text(
+                        text,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: isListening
+                              ? theme.colorScheme.onPrimaryContainer
+                              : theme.colorScheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                    if (isListening)
+                      TextButton(
+                        onPressed: voiceController.stopListening,
+                        child: const Text('Stop'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(child: child),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget? _buildVoiceFab(
+    BuildContext context,
+    VoiceCommandController? voiceController, {
+    bool simpleCareMode = false,
+  }) {
+    if (voiceController == null) {
+      return Semantics(
+        button: true,
+        label: 'Voice command microphone. Say Vision or SafePath.',
+        child: simpleCareMode
+            ? const FloatingActionButton(
+                heroTag: 'voice_command_fab',
+                tooltip: 'Voice command',
+                onPressed: null,
+                child: Icon(Icons.mic_none_rounded, size: 28),
+              )
+            : const FloatingActionButton.small(
+                heroTag: 'voice_command_fab',
+                tooltip: 'Voice command',
+                onPressed: null,
+                child: Icon(Icons.mic_none_rounded),
+              ),
+      );
+    }
+    return ListenableBuilder(
+      listenable: voiceController,
+      builder: (context, _) {
+        final listening = voiceController.isListening;
+        final theme = Theme.of(context);
+        final bg = listening ? theme.colorScheme.error : theme.colorScheme.primary;
+        final fg = listening ? theme.colorScheme.onError : theme.colorScheme.onPrimary;
+        final icon = Icon(
+          listening ? Icons.mic_rounded : Icons.mic_none_rounded,
+          size: simpleCareMode ? 28 : 24,
+        );
+        return Semantics(
+          button: true,
+          label: 'Voice command microphone. Say Vision or SafePath.',
+          child: simpleCareMode
+              ? FloatingActionButton(
+                  heroTag: 'voice_command_fab',
+                  tooltip: listening ? 'Stop voice command' : 'Voice command',
+                  backgroundColor: bg,
+                  foregroundColor: fg,
+                  onPressed: voiceController.listenOnce,
+                  child: icon,
+                )
+              : FloatingActionButton.small(
+                  heroTag: 'voice_command_fab',
+                  tooltip: listening ? 'Stop voice command' : 'Voice command',
+                  backgroundColor: bg,
+                  foregroundColor: fg,
+                  onPressed: voiceController.listenOnce,
+                  child: icon,
+                ),
+        );
+      },
+    );
+  }
+
+  bool _hasProviderScope(BuildContext context) {
+    try {
+      ProviderScope.containerOf(context, listen: false);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_hasProviderScope(context)) {
+      return Consumer(
+        builder: (context, ref, _) {
+          final simpleCareMode =
+              ref.watch(settingsProvider).valueOrNull?.simpleCareMode ?? false;
+          return _buildShell(context, simpleCareMode: simpleCareMode);
+        },
+      );
+    }
+    return _buildShell(context, simpleCareMode: false);
+  }
+
+  Widget _buildShell(BuildContext context, {required bool simpleCareMode}) {
     final theme = Theme.of(context);
     final isRoot = currentPath == AppRoutes.dashboard;
+    final voiceController = _maybeVoiceController(context);
+    final visibleDestinations = _visibleDestinations(simpleCareMode);
+    final railIndex = visibleDestinations.indexWhere((d) => d.path == currentPath);
 
     return PopScope(
       canPop: isRoot,
@@ -188,16 +365,24 @@ class AppShell extends StatelessWidget {
         builder: (context, constraints) {
           if (constraints.maxWidth >= 900) {
             return Scaffold(
+              floatingActionButton: _buildVoiceFab(
+                context,
+                voiceController,
+                simpleCareMode: simpleCareMode,
+              ),
               body: SafeArea(
                 child: Row(
                   children: [
                     NavigationRail(
-                      selectedIndex: selectedIndex,
-                      onDestinationSelected: (index) => navigate(context, index),
+                      selectedIndex: railIndex >= 0 ? railIndex : null,
+                      onDestinationSelected: (index) => _navigateToPath(
+                        context,
+                        visibleDestinations[index].path,
+                      ),
                       labelType: constraints.maxWidth >= 1240
                           ? NavigationRailLabelType.none
                           : NavigationRailLabelType.all,
-                      minWidth: 92,
+                      minWidth: simpleCareMode ? 104 : 92,
                       extended: constraints.maxWidth >= 1240,
                       leading: Padding(
                         padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceL),
@@ -221,15 +406,20 @@ class AppShell extends StatelessWidget {
                               ),
                       ),
                       destinations: [
-                        for (final destination in AppNavigation.destinations)
+                        for (final destination in visibleDestinations)
                           NavigationRailDestination(
-                            icon: Icon(destination.icon),
+                            icon: Icon(
+                              destination.icon,
+                              size: simpleCareMode ? 28 : 24,
+                            ),
                             label: Text(destination.label),
                           ),
                       ],
                     ),
                     VerticalDivider(width: 1, color: theme.dividerColor),
-                    Expanded(child: child),
+                    Expanded(
+                      child: _buildBodyWithVoiceBanner(context, voiceController),
+                    ),
                   ],
                 ),
               ),
@@ -238,9 +428,18 @@ class AppShell extends StatelessWidget {
 
           final activeBottom = AppNavigation.bottomIndex(currentPath);
           return Scaffold(
-            body: SafeArea(bottom: false, child: child),
+            floatingActionButton: _buildVoiceFab(
+              context,
+              voiceController,
+              simpleCareMode: simpleCareMode,
+            ),
+            body: SafeArea(
+              bottom: false,
+              child: _buildBodyWithVoiceBanner(context, voiceController),
+            ),
             bottomNavigationBar: _MidnightBottomBar(
               selectedIndex: activeBottom,
+              simpleCareMode: simpleCareMode,
               onTap: (index) {
                 if (index == 0) {
                   navigate(context, AppNavigation.selectedIndex(AppRoutes.dashboard));
@@ -251,7 +450,7 @@ class AppShell extends StatelessWidget {
                 } else if (index == 3) {
                   navigate(context, AppNavigation.selectedIndex(AppRoutes.mindPicture));
                 } else {
-                  _openMore(context);
+                  _openMore(context, simpleCareMode: simpleCareMode);
                 }
               },
             ),
@@ -266,10 +465,12 @@ class _MidnightBottomBar extends StatelessWidget {
   const _MidnightBottomBar({
     required this.selectedIndex,
     required this.onTap,
+    this.simpleCareMode = false,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onTap;
+  final bool simpleCareMode;
 
   @override
   Widget build(BuildContext context) {
@@ -299,7 +500,7 @@ class _MidnightBottomBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 74),
+          constraints: BoxConstraints(minHeight: simpleCareMode ? 84 : 74),
           child: Row(
             children: [
               _NavSlot(
@@ -501,12 +702,14 @@ class _MoreDestinationTile extends StatelessWidget {
     required this.selected,
     required this.accent,
     required this.onTap,
+    this.oversized = false,
   });
 
   final ({String label, String subtitle, IconData icon, String path}) destination;
   final bool selected;
   final Color accent;
   final VoidCallback onTap;
+  final bool oversized;
 
   @override
   Widget build(BuildContext context) {
@@ -515,7 +718,9 @@ class _MoreDestinationTile extends StatelessWidget {
       selected: selected,
       button: true,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: AppTokens.spaceS),
+        padding: EdgeInsets.only(
+          bottom: oversized ? AppTokens.spaceM : AppTokens.spaceS,
+        ),
         child: Material(
           color: selected ? accent.withValues(alpha: 0.12) : theme.colorScheme.surface,
           borderRadius: BorderRadius.circular(AppTokens.radiusControl),
@@ -523,27 +728,36 @@ class _MoreDestinationTile extends StatelessWidget {
             onTap: onTap,
             borderRadius: BorderRadius.circular(AppTokens.radiusControl),
             child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTokens.spaceM,
-                vertical: AppTokens.spaceM,
+              padding: EdgeInsets.symmetric(
+                horizontal: oversized ? AppTokens.spaceL : AppTokens.spaceM,
+                vertical: oversized ? AppTokens.spaceL : AppTokens.spaceM,
               ),
               child: Row(
                 children: [
                   Container(
-                    width: 40,
-                    height: 40,
+                    width: oversized ? 48 : 40,
+                    height: oversized ? 48 : 40,
                     decoration: BoxDecoration(
                       color: accent.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Icon(destination.icon, size: 20, color: accent),
+                    child: Icon(
+                      destination.icon,
+                      size: oversized ? 24 : 20,
+                      color: accent,
+                    ),
                   ),
                   const SizedBox(width: AppTokens.spaceM),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(destination.label, style: theme.textTheme.titleSmall),
+                        Text(
+                          destination.label,
+                          style: oversized
+                              ? theme.textTheme.titleMedium
+                              : theme.textTheme.titleSmall,
+                        ),
                         Text(
                           destination.subtitle,
                           style: theme.textTheme.bodySmall?.copyWith(

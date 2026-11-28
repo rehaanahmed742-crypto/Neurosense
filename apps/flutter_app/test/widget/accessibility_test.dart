@@ -6,9 +6,11 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:neurosense_x/app/providers.dart';
+import 'package:neurosense_x/core/routing/app_router.dart';
 import 'package:neurosense_x/core/theme/app_theme.dart';
 import 'package:neurosense_x/core/theme/app_tokens.dart';
 import 'package:neurosense_x/features/settings/presentation/settings_screen.dart';
+import 'package:neurosense_x/shared/widgets/app_shell.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -168,5 +170,135 @@ void main() {
     expect(prefs.getString('visual_memory_observations_v1'), isNull);
     expect(prefs.getString('shared_context_messages_v1'), isNull);
     expect(prefs.getString('isl_practiced_sign_ids_v1'), isNull);
+  });
+
+  testWidgets('Settings TTS locale chip updates ttsLanguage and exposes Simple Care & SOS toggles',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [initialPreferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.buildTheme(dark: true),
+          home: const Scaffold(body: SettingsScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Voice output language'), findsOneWidget);
+    expect(find.text('Simple / Care Mode'), findsOneWidget);
+    expect(find.text('Volume-button hold triggers Voice Mic'), findsOneWidget);
+    expect(find.text('Screen-reader audio ducking'), findsOneWidget);
+    expect(find.text('Triple-shake Caregiver SOS'), findsOneWidget);
+
+    final hindiChip = find.text('Hindi (हिन्दी)');
+    await tester.ensureVisible(hindiChip);
+    await tester.tap(hindiChip);
+    await tester.pumpAndSettle();
+
+    expect(container.read(settingsProvider).requireValue.ttsLanguage, 'hi-IN');
+    expect(prefs.getString(SettingsNotifier.ttsLanguageKey), 'hi-IN');
+  });
+
+  testWidgets('Simple Care Mode renders 4 oversized buttons and hides Research Lab in AppShell',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      SettingsNotifier.simpleCareModeKey: true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [
+        initialPreferencesProvider.overrideWithValue(prefs),
+        permissionReaderProvider
+            .overrideWithValue((_) async => DevicePermissionState.unavailable),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: Consumer(
+          builder: (context, ref, _) => MaterialApp.router(
+            theme: AppTheme.buildTheme(dark: true),
+            routerConfig: ref.watch(routerProvider),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Voice Mic'), findsOneWidget);
+    expect(find.text('SafePath'), findsOneWidget);
+    expect(find.text('Vision'), findsWidgets);
+    expect(find.text('Speak / Caregiver SOS'), findsOneWidget);
+    expect(find.text('Switch off Simple Care Mode'), findsOneWidget);
+    expect(find.text('Bundled models'), findsNothing);
+    expect(find.text('Research Lab'), findsNothing);
+
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Research Lab'), findsNothing);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('SafePath'), findsWidgets);
+
+    // Close More sheet and switch off Simple Care Mode.
+    await tester.tapAt(const Offset(20, 40));
+    await tester.pumpAndSettle();
+
+    final switchOffBtn = find.text('Switch off Simple Care Mode');
+    await tester.ensureVisible(switchOffBtn);
+    await tester.tap(switchOffBtn);
+    await tester.pumpAndSettle();
+
+    expect(container.read(settingsProvider).requireValue.simpleCareMode, isFalse);
+    expect(find.text('Bundled models'), findsOneWidget);
+  });
+
+  testWidgets('Simple Care Mode hides Research Lab from wide NavigationRail',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      SettingsNotifier.simpleCareModeKey: true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [initialPreferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(container.dispose);
+
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.buildTheme(dark: true),
+          home: AppShell(
+            currentPath: AppRoutes.settings,
+            selectedIndex: AppNavigation.selectedIndex(AppRoutes.settings),
+            child: const Text('settings-body'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.text('Research Lab'), findsNothing);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

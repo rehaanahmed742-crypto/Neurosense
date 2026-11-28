@@ -1,14 +1,26 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mediapipe_vision/mediapipe_vision.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:neurosense_x/app/providers.dart';
+import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
+import 'package:neurosense_x/features/biosense/data/biosense_vision_service.dart';
+import 'package:neurosense_x/features/gesturemind/data/isl_prototype_service.dart'
+    show encodeFloat16;
 import 'package:neurosense_x/features/mindpicture/data/object_detection.dart';
+import 'package:neurosense_x/features/mindpicture/data/ocr_text_service.dart';
+import 'package:neurosense_x/features/mindpicture/data/open_vocab_vision.dart';
+import 'package:neurosense_x/features/mindpicture/domain/visual_assist_analyzers.dart';
 import 'package:neurosense_x/features/mindpicture/presentation/mindpicture_controller.dart';
 import 'package:neurosense_x/features/mindpicture/presentation/mindpicture_screen.dart';
+import 'package:neurosense_x/features/visualmemory/data/observation.dart';
 import 'package:neurosense_x/features/visualmemory/data/observation_store.dart';
 import 'package:neurosense_x/shared/widgets/state_view.dart';
 
@@ -376,4 +388,502 @@ void main() {
 
     controller.dispose();
   });
+
+  testWidgets(
+      'live mode shows Switch camera, Auto-speak, Teach this item, live surroundings, and handles 2.0x text scale without overflow',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final index = OpenVocabIndex.fromJsonString(
+      jsonEncode({
+        'labels': ['keys', 'goggles'],
+        'embedding_dim': 4,
+        'embeddings_f16_b64': base64Encode(
+          Uint8List.fromList([
+            encodeFloat16(1.0) & 0xFF,
+            (encodeFloat16(1.0) >> 8) & 0xFF,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            encodeFloat16(1.0) & 0xFF,
+            (encodeFloat16(1.0) >> 8) & 0xFF,
+            0,
+            0,
+            0,
+            0,
+          ]),
+        ),
+      }),
+    );
+
+    final liveCapture = _WidgetFakeLiveCapture();
+    final openVocab = _WidgetFakeOpenVocabService();
+    final liveDetector = _WidgetFakeLiveDetector();
+    final memoryStore = InMemoryPersonalObjectStore();
+
+    final controller = MindPictureController(
+      detector: _WidgetFakeDetector(),
+      capture: liveCapture,
+      openVocab: openVocab,
+      vocabIndex: index,
+      personalMemory: memoryStore,
+      liveDetector: liveDetector,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: InkRipple.splashFactory),
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+            child: Scaffold(
+              body: MindPictureScreen(controller: controller),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Live · Back'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mindpicture_switch_camera')), findsOneWidget);
+    expect(find.text('Auto-speak live surroundings'), findsOneWidget);
+    expect(find.text('Teach this item'), findsOneWidget);
+    expect(find.text('Live surroundings'), findsOneWidget);
+
+    // Emit a live YUV frame -> MobileCLIP detects 'keys' without tapping Capture.
+    liveCapture.emitFrame(_widgetYuvFrame());
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('keys'), findsWidgets);
+    expect(find.text('Read result aloud'), findsOneWidget);
+
+    // Switch camera flips Live · Back -> Live · Front.
+    await tester.tap(find.byKey(const ValueKey('mindpicture_switch_camera')));
+    await tester.pumpAndSettle();
+    expect(find.text('Live · Front'), findsOneWidget);
+
+    // Re-emit a frame so embedding is populated on front camera, then teach item.
+    liveCapture.emitFrame(_widgetYuvFrame());
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Teach this item'));
+    await tester.tap(find.text('Teach this item'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'My House Keys');
+    await tester.tap(find.text('Save item'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Taught personal items'), findsOneWidget);
+    expect(find.text('My House Keys'), findsWidgets);
+    expect(find.text('Learned "My House Keys" for offline recognition.'), findsOneWidget);
+
+    // Toggle Auto-speak switch cleanly.
+    await tester.ensureVisible(find.text('Auto-speak live surroundings'));
+    await tester.tap(find.text('Auto-speak live surroundings'));
+    await tester.pumpAndSettle();
+    expect(controller.autoSpeakEnabled, isFalse);
+
+    expect(tester.takeException(), isNull);
+    controller.dispose();
+  });
+
+  testWidgets(
+      'Book / Document Text card renders OCR text, Read text aloud, Copy, Save, and Read book / text mode switch at 2.0x text scale',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    AppVoice.resetForTest();
+    addTearDown(AppVoice.resetForTest);
+
+    final spoken = <String>[];
+    AppVoice.speakerOverride = (text) async => spoken.add(text);
+    AppVoice.stopOverride = () async {};
+    AppVoice.rateOverride = (_) async {};
+
+    final liveCapture = _WidgetFakeLiveCapture();
+    final ocrService = _WidgetFakeTextOcrService();
+    final controller = MindPictureController(
+      detector: _WidgetFakeDetector(),
+      capture: liveCapture,
+      openVocab: _WidgetFakeOpenVocabService(),
+      vocabIndex: OpenVocabIndex.empty(embeddingDim: 4),
+      personalMemory: InMemoryPersonalObjectStore(),
+      liveDetector: _WidgetFakeLiveDetector(),
+      ocrService: ocrService,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: InkRipple.splashFactory),
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+            child: Scaffold(
+              body: MindPictureScreen(controller: controller),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Switch to Read book / text mode via SegmentedButton.
+    expect(find.byKey(const ValueKey('mindpicture_assist_mode')), findsOneWidget);
+    await tester.tap(find.text('Read book / text'));
+    await tester.pumpAndSettle();
+    expect(controller.assistMode, VisionAssistMode.readBookText);
+
+    // Emit a frame so OCR picks up book text.
+    liveCapture.emitFrame(_widgetYuvFrame());
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('mindpicture_book_text_card')), findsOneWidget);
+    expect(find.text('Book / Document Text'), findsOneWidget);
+    expect(find.text('Chapter One\nAccessible technology.'), findsOneWidget);
+    expect(find.text('Read text aloud'), findsOneWidget);
+    expect(find.text('Copy text'), findsOneWidget);
+    expect(find.text('Save text to VisualMemory'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Read text aloud'));
+    await tester.tap(find.text('Read text aloud'));
+    await tester.pumpAndSettle();
+    expect(spoken, contains('Chapter One. Accessible technology.'));
+
+    await tester.ensureVisible(find.text('Save text to VisualMemory'));
+    await tester.tap(find.text('Save text to VisualMemory'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved text to VisualMemory.'), findsOneWidget);
+
+    expect(tester.takeException(), isNull);
+    controller.dispose();
+  });
+
+  testWidgets(
+      'Find-My-Item status card, Light & Color chip, Medicine Expiry/Banknote highlights, and Advisory-only crosswalk banner render cleanly at 2.0x text scale',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    AppVoice.resetForTest();
+    addTearDown(AppVoice.resetForTest);
+
+    final spoken = <String>[];
+    AppVoice.speakerOverride = (text) async => spoken.add(text);
+    AppVoice.stopOverride = () async {};
+    AppVoice.rateOverride = (_) async {};
+
+    final obsStore = InMemoryObservationStore();
+    await obsStore.save([
+      Observation(
+        id: 'obs-keys',
+        objectName: 'House keys',
+        relativePosition: 'kitchen hook',
+        confidence: 0.92,
+        createdAt: DateTime.now().subtract(const Duration(minutes: 25)),
+      ),
+    ]);
+
+    final liveCapture = _WidgetFakeLiveCapture();
+    final ocrService = _WidgetFakeHighlightOcrService();
+    final controller = MindPictureController(
+      detector: _WidgetFakeDetector(),
+      capture: liveCapture,
+      openVocab: _WidgetFakeOpenVocabService(),
+      vocabIndex: OpenVocabIndex.empty(embeddingDim: 4),
+      personalMemory: InMemoryPersonalObjectStore(),
+      liveDetector: _WidgetFakeLiveDetector(),
+      ocrService: ocrService,
+      observationStore: obsStore,
+    );
+
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: InkRipple.splashFactory),
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+            child: Scaffold(
+              body: MindPictureScreen(controller: controller),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Emit live frame to populate OCR highlights + light/color readout.
+    liveCapture.emitFrame(_neutralDarkWidgetYuvFrame());
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('mindpicture_light_color_card')), findsOneWidget);
+    expect(find.text('Check Light & Color'), findsOneWidget);
+    await tester.ensureVisible(find.text('Check Light & Color'));
+    await tester.tap(find.text('Check Light & Color'));
+    await tester.pumpAndSettle();
+    expect(spoken.last, contains('Room lights appear off or very dark'));
+
+    // Medicine expiry & banknote highlights appear on Book / Document Text card.
+    expect(find.byKey(const ValueKey('mindpicture_ocr_highlights')), findsOneWidget);
+    expect(find.textContaining('Expiry: EXP 08/2028'), findsOneWidget);
+    expect(find.textContaining('Price: MRP ₹500'), findsOneWidget);
+    expect(find.textContaining('Banknote: Reserve Bank of India'), findsOneWidget);
+
+    // Find-My-Item input looks up VisualMemory last-seen location.
+    await tester.ensureVisible(find.byKey(const ValueKey('mindpicture_find_toggle')));
+    await tester.tap(find.byKey(const ValueKey('mindpicture_find_toggle')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('mindpicture_find_input')),
+      'House keys',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('mindpicture_find_status')), findsOneWidget);
+    expect(
+      find.textContaining('Last saved in VisualMemory: kitchen hook'),
+      findsOneWidget,
+    );
+
+    // Advisory-only crosswalk signal banner renders exact disclaimer.
+    controller.setCrosswalkAdvisoryForTest(
+      const TrafficSignalAdvisory(
+        state: CrosswalkSignalState.stopRed,
+        label: 'Red stop signal detected',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('mindpicture_crosswalk_banner')), findsOneWidget);
+    expect(find.text('Crosswalk Cue (Advisory Only)'), findsOneWidget);
+    expect(find.text('Red stop signal detected'), findsOneWidget);
+    expect(find.text(TrafficSignalAdvisory.defaultDisclaimer), findsOneWidget);
+
+    expect(tester.takeException(), isNull);
+    controller.dispose();
+  });
+}
+
+class _WidgetFakeHighlightOcrService implements TextOcrService {
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<TextOcrResult?> recognizeFile(String imagePath) async =>
+      const TextOcrResult(
+        text: 'Reserve Bank of India\nEXP 08/2028\nMRP ₹500',
+        blocks: ['Reserve Bank of India', 'EXP 08/2028', 'MRP ₹500'],
+        inferenceMs: 22,
+      );
+
+  @override
+  Future<TextOcrResult?> recognizeYuvFrame(
+    CameraImage image, {
+    required int rotationDegrees,
+    required bool mirror,
+  }) async =>
+      const TextOcrResult(
+        text: 'Reserve Bank of India\nEXP 08/2028\nMRP ₹500',
+        blocks: ['Reserve Bank of India', 'EXP 08/2028', 'MRP ₹500'],
+        inferenceMs: 22,
+      );
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _WidgetFakeLiveCapture implements ImageCapture, LiveStreamImageCapture {
+  bool _isStreaming = false;
+  bool _isFront = false;
+  void Function(CameraImage image)? _onAvailable;
+
+  @override
+  bool get isStreamingImages => _isStreaming;
+  @override
+  bool get canSwitchCamera => true;
+  @override
+  bool get isFrontCamera => _isFront;
+  @override
+  CameraLensDirection get lensDirection =>
+      _isFront ? CameraLensDirection.front : CameraLensDirection.back;
+  @override
+  int get sensorOrientation => _isFront ? 270 : 90;
+  @override
+  DeviceOrientation get deviceOrientation => DeviceOrientation.portraitUp;
+  @override
+  Object? get previewController => null;
+
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<void> startImageStream(void Function(CameraImage image) onAvailable) async {
+    _onAvailable = onAvailable;
+    _isStreaming = true;
+  }
+
+  @override
+  Future<void> stopImageStream() async {
+    _isStreaming = false;
+    _onAvailable = null;
+  }
+
+  @override
+  Future<void> switchCamera() async {
+    _isFront = !_isFront;
+  }
+
+  @override
+  Future<String> capture() async => '/tmp/widget_live_capture.jpg';
+  @override
+  Future<void> dispose() async {
+    _isStreaming = false;
+    _onAvailable = null;
+  }
+
+  void emitFrame(CameraImage image) => _onAvailable?.call(image);
+}
+
+class _WidgetFakeOpenVocabService implements OpenVocabEmbeddingService {
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<List<double>?> embedFile(String imagePath) async => [1.0, 0.0, 0.0, 0.0];
+  @override
+  Future<List<double>?> embedYuvFrame(
+    CameraImage image, {
+    required int rotationDegrees,
+    required bool mirror,
+  }) async =>
+      [1.0, 0.0, 0.0, 0.0];
+  @override
+  Future<void> dispose() async {}
+}
+
+class _WidgetFakeLiveDetector implements BioSenseLiveDetector {
+  final StreamController<DetectionResult> _controller =
+      StreamController<DetectionResult>.broadcast();
+
+  @override
+  Stream<DetectionResult> get results => _controller.stream;
+  @override
+  Future<void> initialize({RunningMode runningMode = RunningMode.liveStream}) async {}
+  @override
+  void detectAsync(
+    VisionImage image, {
+    required int timestampMilliseconds,
+    int rotationDegrees = 0,
+  }) {}
+  @override
+  Future<DetectionResult> detectFile(String imagePath, {int rotationDegrees = 0}) async =>
+      const DetectionResult(objects: [], imageWidth: 0, imageHeight: 0);
+  @override
+  Future<void> dispose() async => _controller.close();
+}
+
+class _WidgetPlane implements Plane {
+  _WidgetPlane(this.bytes, this.bytesPerRow);
+  @override
+  final Uint8List bytes;
+  @override
+  final int bytesPerRow;
+  @override
+  int? get bytesPerPixel => 1;
+  @override
+  int? get height => null;
+  @override
+  int? get width => null;
+}
+
+class _WidgetImageFormat implements ImageFormat {
+  _WidgetImageFormat(this.group);
+  @override
+  final ImageFormatGroup group;
+  @override
+  dynamic get raw => group.name;
+}
+
+class _WidgetCameraImage implements CameraImage {
+  _WidgetCameraImage({
+    required this.format,
+    required this.width,
+    required this.height,
+    required this.planes,
+  });
+  @override
+  final ImageFormat format;
+  @override
+  final int width;
+  @override
+  final int height;
+  @override
+  final List<Plane> planes;
+  @override
+  double? get lensAperture => null;
+  @override
+  int? get sensorExposureTime => null;
+  @override
+  double? get sensorSensitivity => null;
+}
+
+CameraImage _widgetYuvFrame({int width = 8, int height = 8}) => _WidgetCameraImage(
+      format: _WidgetImageFormat(ImageFormatGroup.yuv420),
+      width: width,
+      height: height,
+      planes: [
+        _WidgetPlane(Uint8List(width * height), width),
+        _WidgetPlane(Uint8List((width ~/ 2) * (height ~/ 2)), width ~/ 2),
+        _WidgetPlane(Uint8List((width ~/ 2) * (height ~/ 2)), width ~/ 2),
+      ],
+    );
+
+CameraImage _neutralDarkWidgetYuvFrame({int width = 8, int height = 8}) {
+  final uvLen = (width ~/ 2) * (height ~/ 2);
+  return _WidgetCameraImage(
+    format: _WidgetImageFormat(ImageFormatGroup.yuv420),
+    width: width,
+    height: height,
+    planes: [
+      _WidgetPlane(Uint8List(width * height), width),
+      _WidgetPlane(Uint8List.fromList(List<int>.filled(uvLen, 128)), width ~/ 2),
+      _WidgetPlane(Uint8List.fromList(List<int>.filled(uvLen, 128)), width ~/ 2),
+    ],
+  );
+}
+
+class _WidgetFakeTextOcrService implements TextOcrService {
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<TextOcrResult?> recognizeFile(String imagePath) async =>
+      const TextOcrResult(
+        text: 'Chapter One\nAccessible technology.',
+        blocks: ['Chapter One', 'Accessible technology.'],
+        inferenceMs: 25,
+      );
+
+  @override
+  Future<TextOcrResult?> recognizeYuvFrame(
+    CameraImage image, {
+    required int rotationDegrees,
+    required bool mirror,
+  }) async =>
+      const TextOcrResult(
+        text: 'Chapter One\nAccessible technology.',
+        blocks: ['Chapter One', 'Accessible technology.'],
+        inferenceMs: 20,
+      );
+
+  @override
+  Future<void> dispose() async {}
 }

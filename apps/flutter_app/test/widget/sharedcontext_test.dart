@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:neurosense_x/core/accessibility/caregiver_sos_service.dart';
 import 'package:neurosense_x/core/accessibility/feedback.dart';
 import 'package:neurosense_x/features/sharedcontext/data/conversation_store.dart';
+import 'package:neurosense_x/features/sharedcontext/data/ice_medical_card.dart';
 import 'package:neurosense_x/features/sharedcontext/data/speech_service.dart';
 import 'package:neurosense_x/features/sharedcontext/presentation/sharedcontext_controller.dart';
 import 'package:neurosense_x/features/sharedcontext/presentation/sharedcontext_screen.dart';
@@ -261,5 +263,75 @@ void main() {
       find.descendant(of: find.byType(ListTile), matching: find.text('Saved across route change')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('ICE / Cannot Speak Card displays large-print message, edits contact & allergies, and persists via IceCardStore',
+      (tester) async {
+    final iceStore = InMemoryIceCardStore();
+    final controller = SharedContextController(
+      recognizer: _Recognizer(),
+      synthesizer: _Speaker(),
+      store: InMemoryConversationStore(),
+      microphonePermission: () async => true,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: _testTheme(),
+          home: Scaffold(
+            body: SharedContextScreen(
+              controller: controller,
+              iceStore: iceStore,
+              sosService: CaregiverSosService(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('ICE / Cannot Speak Card'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Emergency & Quick Card'), findsOneWidget);
+    expect(find.text('I CANNOT SPEAK / READ THIS'), findsOneWidget);
+    expect(
+      find.text(IceMedicalProfile.defaultProfile.quickMessage),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Edit ICE Card'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Emergency contact name'),
+      'Asha Rao',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Emergency contact phone'),
+      '+919988776655',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Allergies'),
+      'Penicillin',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Asha Rao'), findsOneWidget);
+    expect(find.text('+919988776655'), findsOneWidget);
+    expect(find.text('Penicillin'), findsOneWidget);
+
+    final saved = await iceStore.load();
+    expect(saved.emergencyContactName, 'Asha Rao');
+    expect(saved.emergencyContactPhone, '+919988776655');
+    expect(saved.allergies, 'Penicillin');
+
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Emergency & Quick Card'), findsNothing);
+
+    controller.dispose();
   });
 }

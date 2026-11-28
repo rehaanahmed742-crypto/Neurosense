@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../../core/accessibility/feedback.dart';
 import '../../../core/accessibility/voice_feedback.dart';
 import '../../mindpicture/data/object_detection.dart';
 import '../data/midas_depth_estimator.dart';
+import '../data/obstacle_alert_service.dart';
 import '../domain/depth_estimator.dart';
+
+export '../data/obstacle_alert_service.dart';
 
 enum SafePathStatus { idle, initializing, ready, scanning, result, error, unsupported }
 
@@ -16,12 +19,26 @@ class SafePathController extends ChangeNotifier {
   SafePathController({
     DepthEstimator? estimator,
     ImageCapture? capture,
+    ObstacleAlertService? alertService,
+    ObjectDetectorService? obstacleDetector,
+    bool? autoStartScan,
     Duration operationTimeout = const Duration(seconds: 15),
-    Duration intervalCooldown = const Duration(milliseconds: 2800),
+    Duration intervalCooldown = const Duration(milliseconds: 2200),
     DateTime Function()? clock,
   })  : _estimator = estimator ?? MethodChannelDepthEstimator(),
         _capture = capture ?? CameraImageCapture(),
-        _usesCustomDeps = estimator != null || capture != null,
+        _alertService = alertService ?? MethodChannelObstacleAlertService(),
+        _usesCustomDeps = estimator != null ||
+            capture != null ||
+            alertService != null ||
+            obstacleDetector != null,
+        _obstacleDetector = obstacleDetector ??
+            ((estimator != null ||
+                    capture != null ||
+                    alertService != null)
+                ? null
+                : MediaPipeObjectDetectorService()),
+        _autoStartScanOverride = autoStartScan,
         _operationTimeout = operationTimeout,
         _intervalCooldown = intervalCooldown,
         _clock = clock ?? DateTime.now {
@@ -32,9 +49,15 @@ class SafePathController extends ChangeNotifier {
     }
   }
 
+  static const double strongAlertThreshold = 0.78;
+  static const Duration voiceAlertCooldown = Duration(milliseconds: 3200);
+
   final DepthEstimator _estimator;
   final ImageCapture _capture;
+  final ObstacleAlertService _alertService;
+  final ObjectDetectorService? _obstacleDetector;
   final bool _usesCustomDeps;
+  final bool? _autoStartScanOverride;
   final Duration _operationTimeout;
   final Duration _intervalCooldown;
   final DateTime Function() _clock;
@@ -45,8 +68,11 @@ class SafePathController extends ChangeNotifier {
   String? errorCode;
   String? imagePath;
   DepthEstimationResult? latestResult;
+  List<DetectedObject> latestObstacles = const [];
+  int latestImageWidth = 0;
   bool intervalScanEnabled = false;
-  bool hapticAlertEnabled = false;
+  bool hapticAlertEnabled = true;
+  bool soundAlertEnabled = true;
 
   bool _disposed = false;
   bool _isInitialized = false;
@@ -56,9 +82,34 @@ class SafePathController extends ChangeNotifier {
   Timer? _activeTimer;
   Timer? _intervalTimer;
   DateTime? _lastHapticAt;
+  DateTime? _lastSoundAt;
 
   Object? get previewController => _capture.previewController;
   bool get hasResult => latestResult != null && status == SafePathStatus.result;
+
+  bool get _shouldAutoStart =>
+      _autoStartScanOverride ??
+      (!_usesCustomDeps &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android);
+
+  String? get obstacleSummaryText {
+    if (latestObstacles.isEmpty) return null;
+    final names = latestObstacles
+        .take(3)
+        .map((o) => formatObstacleLabel(o, latestImageWidth))
+        .join(', ');
+    return 'Obstacles detected: $names';
+  }
+
+  static String formatObstacleLabel(DetectedObject obj, int imageWidth) {
+    final pos = obj.horizontalPosition(imageWidth);
+    if (pos == 'unknown') return obj.label;
+    final shortPos = pos
+        .replaceAll(' side of the image', '')
+        .replaceAll(' of the image', '');
+    return '${obj.label} ($shortPos)';
+  }
 
   Future<void> initialize() async {
     if (_disposed) return;
@@ -96,6 +147,20 @@ class SafePathController extends ChangeNotifier {
         _estimatorInitialized = false;
         return;
       }
+
+      if (_obstacleDetector != null) {
+        try {
+          await _obstacleDetector.initialize();
+        } catch (_) {
+          // Optional obstacle identification never blocks relative depth.
+        }
+        if (_disposed || generation != _generation) {
+          await _safeDisposeResources();
+          _estimatorInitialized = false;
+          return;
+        }
+      }
+
       _isInitialized = true;
       status = SafePathStatus.ready;
     } catch (error) {
@@ -107,6 +172,14 @@ class SafePathController extends ChangeNotifier {
     }
 
     if (!_disposed && generation == _generation) {
+      if (_isInitialized && _shouldAutoStart) {
+        hapticAlertEnabled = true;
+        soundAlertEnabled = true;
+        _startIntervalTimer();
+        notifyListeners();
+        await scanSurroundings(fromInterval: true);
+        return;
+      }
       notifyListeners();
     }
   }
@@ -135,6 +208,24 @@ class SafePathController extends ChangeNotifier {
         return;
       }
 
+      var detected = const <DetectedObject>[];
+      var detWidth = 0;
+      if (_obstacleDetector != null) {
+        try {
+          final detection = await _obstacleDetector.detect(path);
+          if (_disposed || generation != _generation) {
+            _deleteTempFile(capturedPath);
+            return;
+          }
+          detWidth = detection.imageWidth;
+          final filtered = detection.objects.where((o) => o.score >= 0.35).toList()
+            ..sort((a, b) => b.score.compareTo(a.score));
+          detected = List<DetectedObject>.unmodifiable(filtered.take(3));
+        } catch (_) {
+          // Optional obstacle identification never blocks relative depth scans.
+        }
+      }
+
       final previousPath = imagePath;
       final wasOwned = _ownsCurrentImage;
       imagePath = capturedPath;
@@ -145,6 +236,8 @@ class SafePathController extends ChangeNotifier {
       }
 
       latestResult = result;
+      latestObstacles = detected;
+      latestImageWidth = detWidth;
       status = SafePathStatus.result;
 
       _maybeEmitAlerts(result, fromInterval: fromInterval);
@@ -162,19 +255,25 @@ class SafePathController extends ChangeNotifier {
     }
   }
 
+  void _startIntervalTimer() {
+    intervalScanEnabled = true;
+    _intervalTimer?.cancel();
+    _intervalTimer = Timer.periodic(_intervalCooldown, (_) {
+      if (!_disposed &&
+          intervalScanEnabled &&
+          (status == SafePathStatus.ready || status == SafePathStatus.result)) {
+        unawaited(scanSurroundings(fromInterval: true));
+      }
+    });
+  }
+
   void setIntervalScan(bool enabled) {
     if (_disposed) return;
     intervalScanEnabled = enabled;
     _intervalTimer?.cancel();
     _intervalTimer = null;
     if (enabled && (status == SafePathStatus.ready || status == SafePathStatus.result)) {
-      _intervalTimer = Timer.periodic(_intervalCooldown, (_) {
-        if (!_disposed &&
-            intervalScanEnabled &&
-            (status == SafePathStatus.ready || status == SafePathStatus.result)) {
-          unawaited(scanSurroundings(fromInterval: true));
-        }
-      });
+      _startIntervalTimer();
     }
     notifyListeners();
   }
@@ -182,6 +281,12 @@ class SafePathController extends ChangeNotifier {
   void setHapticAlert(bool enabled) {
     if (_disposed) return;
     hapticAlertEnabled = enabled;
+    notifyListeners();
+  }
+
+  void setSoundAlert(bool enabled) {
+    if (_disposed) return;
+    soundAlertEnabled = enabled;
     notifyListeners();
   }
 
@@ -199,6 +304,8 @@ class SafePathController extends ChangeNotifier {
     _ownsCurrentImage = false;
     imagePath = null;
     latestResult = null;
+    latestObstacles = const [];
+    latestImageWidth = 0;
     errorMessage = null;
     errorCode = null;
     status = _isInitialized ? SafePathStatus.ready : SafePathStatus.idle;
@@ -210,29 +317,45 @@ class SafePathController extends ChangeNotifier {
     if (res == null) {
       return 'No depth scan captured yet. SafePath provides relative depth cues only.';
     }
-    return res.accessibleSummary();
+    final base = res.accessibleSummary();
+    final obstacles = obstacleSummaryText;
+    if (obstacles == null) return base;
+    return '$obstacles. $base';
   }
 
   void _maybeEmitAlerts(DepthEstimationResult result, {required bool fromInterval}) {
     final summary = result.zoneSummary;
-    if (!result.isUncertain && summary.dominantZone != DepthZone.clear) {
-      if (hapticAlertEnabled) {
-        final now = _clock();
-        if (_lastHapticAt == null || now.difference(_lastHapticAt!) >= _intervalCooldown) {
-          _lastHapticAt = now;
-          AppFeedback.medium();
-        }
-      }
-      if (!fromInterval) {
-        unawaited(
-          AppVoice.announce(
-            result.accessibleSummary(),
-            announceKey: 'safepath_${summary.dominantZone.name}',
-            cooldown: _intervalCooldown,
-          ),
-        );
-      }
+    if (result.isUncertain || summary.dominantZone == DepthZone.clear) {
+      return;
     }
+
+    final peak = math.max(
+      summary.leftP90,
+      math.max(summary.centerP90, summary.rightP90),
+    );
+    final urgency = peak >= strongAlertThreshold ? 'high' : 'medium';
+    final now = _clock();
+
+    if (hapticAlertEnabled &&
+        (_lastHapticAt == null || now.difference(_lastHapticAt!) >= _intervalCooldown)) {
+      _lastHapticAt = now;
+      unawaited(_alertService.vibrate(urgency));
+    }
+
+    if (soundAlertEnabled &&
+        (_lastSoundAt == null || now.difference(_lastSoundAt!) >= _intervalCooldown)) {
+      _lastSoundAt = now;
+      unawaited(_alertService.playTone(urgency));
+    }
+
+    final primaryObstacle = latestObstacles.isNotEmpty ? latestObstacles.first.label : 'depth';
+    unawaited(
+      AppVoice.announce(
+        voiceSummary(),
+        announceKey: 'safepath_${summary.dominantZone.name}_$primaryObstacle',
+        cooldown: voiceAlertCooldown,
+      ),
+    );
   }
 
   Future<T> _withTimeout<T>(Future<T> future, int generation) {
@@ -315,6 +438,17 @@ class SafePathController extends ChangeNotifier {
           await _capture.dispose();
         } catch (_) {}
       }(),
+      if (_obstacleDetector != null)
+        () async {
+          try {
+            await _obstacleDetector.dispose();
+          } catch (_) {}
+        }(),
+      () async {
+        try {
+          await _alertService.dispose();
+        } catch (_) {}
+      }(),
     ]);
   }
 
@@ -337,6 +471,8 @@ class SafePathController extends ChangeNotifier {
       _cancelActiveTimer();
       _isInitialized = false;
       _estimatorInitialized = false;
+      latestObstacles = const [];
+      latestImageWidth = 0;
       errorMessage = null;
       errorCode = null;
       status = SafePathStatus.idle;

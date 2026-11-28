@@ -121,6 +121,7 @@ void main() {
     expect(find.text('Model Registry & Transparency'), findsOneWidget);
     expect(find.textContaining('hagridv2-singlehand-mlp-v1'), findsWidgets);
     expect(find.textContaining('efficientdet-lite0-fp32-v1'), findsWidgets);
+    expect(find.textContaining('mobileclip-s2-open-vocab-v1'), findsWidgets);
     expect(find.textContaining('biosense-esc50-mlp-v1'), findsWidgets);
     expect(find.textContaining('biosense-efficientdet-tracker-v2'), findsWidgets);
     expect(find.textContaining('biosense-vad-dsp-v1'), findsWidgets);
@@ -128,16 +129,21 @@ void main() {
     expect(find.textContaining('pose-landmarker-lite-fp16-v1'), findsWidgets);
     expect(find.textContaining('isl-bimanual-mlp-v1'), findsWidgets);
     expect(find.textContaining('isl-temporal-seq-v1'), findsWidgets);
+    expect(find.textContaining('isl-proto-encoder-v1'), findsWidgets);
     expect(find.textContaining('asl-temporal-seq-v1'), findsWidgets);
+    expect(find.textContaining('asl-proto-encoder-v1'), findsWidgets);
     expect(find.text('BioSense Visual Living-Being Detector & Tracker'), findsOneWidget);
     expect(find.text('BioSense Voice Activity Detector (DSP)'), findsOneWidget);
     expect(find.text('BioSense YAMNet AudioSet Classifier'), findsOneWidget);
     expect(find.text('BioSense Human Posture (MediaPipe Pose Landmarker Lite)'), findsOneWidget);
+    expect(find.text('MobileCLIP-S2 (Open-Vocab)'), findsOneWidget);
+    expect(find.text('ISL Prototype Encoder (10K Ready)'), findsOneWidget);
     expect(find.text('ASL Communication Words'), findsOneWidget);
+    expect(find.text('ASL Prototype Encoder'), findsOneWidget);
     expect(find.text('SafePath Monocular Depth'), findsOneWidget);
     expect(find.text('Trained & Bundled'), findsNWidgets(2));
-    expect(find.text('Bundled / Experimental'), findsNWidgets(6));
-    expect(find.text('Trained & Experimental'), findsNWidgets(3));
+    expect(find.text('Bundled / Experimental'), findsNWidgets(7));
+    expect(find.text('Trained & Experimental'), findsNWidgets(5));
     expect(find.text('Pipeline Ready / Unavailable'), findsNothing);
     expect(find.textContaining('midas-v2-1-small-fp32'), findsWidgets);
     expect(find.textContaining('Device-unverified'), findsWidgets);
@@ -225,5 +231,26 @@ void main() {
 
     // Preview sheet is opened cleanly.
     expect(find.text('Local Diagnostic Export'), findsWidgets);
+  });
+
+  test('experimentReportsProvider loads bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 reports', () async {
+    SharedPreferences.setMockInitialValues({});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    final reports = await container.read(experimentReportsProvider.future);
+    final versions = reports.map((r) => r.version).toSet();
+    expect(versions, contains('isl-proto-encoder-v1'));
+    expect(versions, contains('asl-proto-encoder-v1'));
+
+    final islProto = reports.firstWhere((r) => r.version == 'isl-proto-encoder-v1');
+    expect(islProto.displayClassCount, 50);
+    expect(islProto.recallAt1, closeTo(0.398876, 1e-4));
+    expect(islProto.recallAt5, closeTo(0.730337, 1e-4));
+
+    final aslProto = reports.firstWhere((r) => r.version == 'asl-proto-encoder-v1');
+    expect(aslProto.displayClassCount, 36);
+    expect(aslProto.recallAt1, closeTo(0.153684, 1e-4));
+    expect(aslProto.recallAt5, closeTo(0.442105, 1e-4));
   });
 }

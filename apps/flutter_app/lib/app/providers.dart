@@ -7,13 +7,38 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/accessibility/caregiver_sos_service.dart';
+import '../core/accessibility/voice_command_router.dart';
+import '../core/accessibility/voice_feedback.dart';
 import '../core/events/app_event.dart';
 import '../core/inference/manifest_model.dart';
+import '../core/routing/app_router.dart';
 import '../core/theme/app_tokens.dart';
+import '../features/gesturemind/data/isl_prototype_service.dart';
 import '../features/sharedcontext/data/conversation_message.dart';
 import '../features/sharedcontext/data/conversation_store.dart';
+import '../features/sharedcontext/data/ice_medical_card.dart';
 import '../features/visualmemory/data/observation.dart';
 import '../features/visualmemory/data/observation_store.dart';
+
+/// Destination triggered by a deliberate shake (in-app or background).
+enum ShakeTarget {
+  safePathAndVoice('SafePath + Voice Mic'),
+  safePath('SafePath'),
+  voiceCommand('Voice Command'),
+  vision('Vision'),
+  gestureMind('GestureMind');
+
+  const ShakeTarget(this.label);
+  final String label;
+
+  static ShakeTarget fromStorage(String? raw) {
+    for (final value in ShakeTarget.values) {
+      if (value.name == raw) return value;
+    }
+    return ShakeTarget.safePathAndVoice;
+  }
+}
 
 /// User-controlled accessibility preferences, stored locally only.
 class AccessibilitySettings {
@@ -25,6 +50,12 @@ class AccessibilitySettings {
     this.hapticsEnabled = true,
     this.voiceFeedbackEnabled = false,
     this.backgroundShakeEnabled = false,
+    this.shakeTarget = ShakeTarget.safePathAndVoice,
+    this.ttsLanguage = 'en-IN',
+    this.simpleCareMode = false,
+    this.audioDuckingEnabled = true,
+    this.volumeTriggerEnabled = true,
+    this.sosMultiShakeEnabled = false,
   });
 
   final bool darkMode;
@@ -34,6 +65,12 @@ class AccessibilitySettings {
   final bool hapticsEnabled;
   final bool voiceFeedbackEnabled;
   final bool backgroundShakeEnabled;
+  final ShakeTarget shakeTarget;
+  final String ttsLanguage;
+  final bool simpleCareMode;
+  final bool audioDuckingEnabled;
+  final bool volumeTriggerEnabled;
+  final bool sosMultiShakeEnabled;
 
   AccessibilitySettings copyWith({
     bool? darkMode,
@@ -43,6 +80,12 @@ class AccessibilitySettings {
     bool? hapticsEnabled,
     bool? voiceFeedbackEnabled,
     bool? backgroundShakeEnabled,
+    ShakeTarget? shakeTarget,
+    String? ttsLanguage,
+    bool? simpleCareMode,
+    bool? audioDuckingEnabled,
+    bool? volumeTriggerEnabled,
+    bool? sosMultiShakeEnabled,
   }) {
     return AccessibilitySettings(
       darkMode: darkMode ?? this.darkMode,
@@ -52,6 +95,12 @@ class AccessibilitySettings {
       hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
       voiceFeedbackEnabled: voiceFeedbackEnabled ?? this.voiceFeedbackEnabled,
       backgroundShakeEnabled: backgroundShakeEnabled ?? this.backgroundShakeEnabled,
+      shakeTarget: shakeTarget ?? this.shakeTarget,
+      ttsLanguage: ttsLanguage ?? this.ttsLanguage,
+      simpleCareMode: simpleCareMode ?? this.simpleCareMode,
+      audioDuckingEnabled: audioDuckingEnabled ?? this.audioDuckingEnabled,
+      volumeTriggerEnabled: volumeTriggerEnabled ?? this.volumeTriggerEnabled,
+      sosMultiShakeEnabled: sosMultiShakeEnabled ?? this.sosMultiShakeEnabled,
     );
   }
 }
@@ -316,6 +365,105 @@ final modelStatusProvider = FutureProvider<List<ModelInfo>>((ref) async {
     );
   }
 
+  // 10. MindPicture 2.0 (MobileCLIP-S2 Open-Vocabulary Vision Encoder).
+  const mobileClipModelPath = 'assets/models/mobileclip_s2_image.tflite';
+  const mobileClipIndexPath = 'assets/models/mindpicture_vocab_index_v1.json';
+  if (await _assetPresent(mobileClipModelPath, bundledKeys) &&
+      await _assetPresent(mobileClipIndexPath, bundledKeys)) {
+    var vocabCount = 900;
+    try {
+      final raw = await _loadTextAsset(mobileClipIndexPath);
+      final parsed = jsonDecode(raw);
+      if (parsed is Map && parsed['labels'] is List) {
+        vocabCount = (parsed['labels'] as List).length;
+      }
+    } catch (_) {
+      // Fall back to default label count if index JSON cannot be parsed here.
+    }
+    models.add(
+      ModelInfo(
+        name: 'MobileCLIP-S2 (Open-Vocab)',
+        version: 'mobileclip-s2-open-vocab-v1',
+        inputSize: 256,
+        labels: vocabCount,
+        accuracy: null,
+        macroF1: null,
+        datasetSource: 'Apple MobileCLIP-S2 (open-vocabulary image-text index)',
+        moduleLabel: 'MindPicture',
+        isExperimental: true,
+        assetNote: 'On-device 512-dim open-vocabulary + personal object matching',
+      ),
+    );
+  }
+
+  // 11. GestureMind (ISL Prototype Encoder, 10K Ready): 64-dim cosine retrieval.
+  const islProtoReportPath = 'assets/reports/isl-proto-encoder-v1.json';
+  if (await _assetPresent(IslPrototypeService.defaultIslProtoAssetPath, bundledKeys)) {
+    try {
+      final report = jsonDecode(await _loadTextAsset(islProtoReportPath)) as Map<String, dynamic>;
+      final test = report['test'] as Map<String, dynamic>? ?? const {};
+      final recall1 = (test['recall_at_1'] as num?)?.toDouble();
+      final recall5 = (test['recall_at_5'] as num?)?.toDouble();
+      final protoCount = (report['prototype_count'] as num?)?.toInt() ?? 50;
+      models.add(
+        ModelInfo(
+          name: 'ISL Prototype Encoder (10K Ready)',
+          version: report['model_version'] as String? ?? 'isl-proto-encoder-v1',
+          inputSize: IslPrototypeService.defaultInputSize,
+          labels: protoCount,
+          accuracy: (test['classification_accuracy'] as num?)?.toDouble() ?? recall1,
+          macroF1: null,
+          datasetSource: (report['encoder_dataset'] as String?) ??
+              'AI4Bharat INCLUDE-50 (CC BY 4.0)',
+          moduleLabel: 'GestureMind (ISL)',
+          isExperimental: true,
+          assetNote: recall1 != null && recall5 != null
+              ? '64-dim cosine encoder ($protoCount prototypes) · '
+                  '${(recall1 * 100).toStringAsFixed(2)}% Recall@1 / '
+                  '${(recall5 * 100).toStringAsFixed(2)}% Recall@5'
+              : '64-dim cosine prototype encoder ($protoCount prototypes)',
+        ),
+      );
+    } catch (_) {
+      // Omitted if report cannot be parsed.
+    }
+  }
+
+  // 12. GestureMind (ASL Prototype Encoder): 64-dim cosine retrieval.
+  const aslProtoReportPath = 'assets/reports/asl-proto-encoder-v1.json';
+  if (await _assetPresent(IslPrototypeService.defaultAslProtoAssetPath, bundledKeys)) {
+    try {
+      final report = jsonDecode(await _loadTextAsset(aslProtoReportPath)) as Map<String, dynamic>;
+      final test = report['test'] as Map<String, dynamic>? ?? const {};
+      final acc = (test['classification_accuracy'] as num?)?.toDouble();
+      final recall1 = (test['recall_at_1'] as num?)?.toDouble();
+      final recall5 = (test['recall_at_5'] as num?)?.toDouble();
+      final protoCount = (report['prototype_count'] as num?)?.toInt() ?? 36;
+      models.add(
+        ModelInfo(
+          name: 'ASL Prototype Encoder',
+          version: report['model_version'] as String? ?? 'asl-proto-encoder-v1',
+          inputSize: IslPrototypeService.defaultInputSize,
+          labels: protoCount,
+          accuracy: acc ?? recall1,
+          macroF1: null,
+          datasetSource: (report['encoder_dataset'] as String?) ??
+              'Microsoft ASL Citizen (MSRLA Non-Commercial Research)',
+          moduleLabel: 'GestureMind (ASL)',
+          isExperimental: true,
+          assetNote: acc != null && recall1 != null && recall5 != null
+              ? '64-dim cosine encoder ($protoCount prototypes) · '
+                  '${(acc * 100).toStringAsFixed(2)}% cls acc / '
+                  '${(recall1 * 100).toStringAsFixed(2)}% Recall@1 / '
+                  '${(recall5 * 100).toStringAsFixed(2)}% Recall@5'
+              : '64-dim cosine prototype encoder ($protoCount prototypes)',
+        ),
+      );
+    } catch (_) {
+      // Omitted if report cannot be parsed.
+    }
+  }
+
   return models;
 });
 
@@ -431,10 +579,21 @@ final settingsProvider =
 
 class SettingsNotifier extends AsyncNotifier<AccessibilitySettings> {
   static const String themeExplicitKey = 'theme_explicitly_set_v2';
+  static const String shakeTargetKey = 'shake_target_v1';
+  static const String ttsLanguageKey = 'tts_language_v1';
+  static const String simpleCareModeKey = 'simple_care_mode_v1';
+  static const String audioDuckingKey = 'audio_ducking_v1';
+  static const String volumeTriggerKey = 'volume_trigger_v1';
+  static const String sosMultiShakeKey = 'sos_multi_shake_v1';
 
   static AccessibilitySettings readFromPreferences(SharedPreferences prefs) {
     final themeExplicit = prefs.getBool(themeExplicitKey) ?? false;
     final darkMode = themeExplicit ? (prefs.getBool('dark_mode') ?? true) : true;
+    final rawLocale = prefs.getString(ttsLanguageKey);
+    final ttsLanguage =
+        rawLocale != null && AppVoice.supportedTtsLanguages.containsKey(rawLocale)
+            ? rawLocale
+            : 'en-IN';
     return AccessibilitySettings(
       darkMode: darkMode,
       highContrast: prefs.getBool('high_contrast') ?? false,
@@ -445,6 +604,12 @@ class SettingsNotifier extends AsyncNotifier<AccessibilitySettings> {
       hapticsEnabled: prefs.getBool('haptics_enabled') ?? true,
       voiceFeedbackEnabled: prefs.getBool('voice_feedback_enabled') ?? false,
       backgroundShakeEnabled: prefs.getBool('background_shake_enabled') ?? false,
+      shakeTarget: ShakeTarget.fromStorage(prefs.getString(shakeTargetKey)),
+      ttsLanguage: ttsLanguage,
+      simpleCareMode: prefs.getBool(simpleCareModeKey) ?? false,
+      audioDuckingEnabled: prefs.getBool(audioDuckingKey) ?? true,
+      volumeTriggerEnabled: prefs.getBool(volumeTriggerKey) ?? true,
+      sosMultiShakeEnabled: prefs.getBool(sosMultiShakeKey) ?? false,
     );
   }
 
@@ -475,8 +640,59 @@ class SettingsNotifier extends AsyncNotifier<AccessibilitySettings> {
     await prefs.setBool('haptics_enabled', next.hapticsEnabled);
     await prefs.setBool('voice_feedback_enabled', next.voiceFeedbackEnabled);
     await prefs.setBool('background_shake_enabled', next.backgroundShakeEnabled);
+    await prefs.setString(shakeTargetKey, next.shakeTarget.name);
+    await prefs.setString(ttsLanguageKey, next.ttsLanguage);
+    await prefs.setBool(simpleCareModeKey, next.simpleCareMode);
+    await prefs.setBool(audioDuckingKey, next.audioDuckingEnabled);
+    await prefs.setBool(volumeTriggerKey, next.volumeTriggerEnabled);
+    await prefs.setBool(sosMultiShakeKey, next.sosMultiShakeEnabled);
   }
 }
+
+/// Platform client for hardware volume-button hold and OS-mediated SOS dialer/SMS.
+final caregiverSosServiceProvider = Provider<CaregiverSosService>(
+  (ref) => CaregiverSosService(),
+);
+
+/// Speaks emergency alert details from [PreferencesIceCardStore] and opens
+/// the OS phone dialer for the saved emergency contact, or routes to
+/// [AppRoutes.sharedContext] when no emergency phone number is configured.
+Future<void> triggerCaregiverSos(WidgetRef ref, {double rate = 1.0}) async {
+  final prefs = await ref.read(sharedPreferencesProvider.future);
+  final profile = await PreferencesIceCardStore(prefs).load();
+  final contactName = profile.emergencyContactName.trim().isEmpty
+      ? 'caregiver'
+      : profile.emergencyContactName.trim();
+  unawaited(
+    AppVoice.speakNow(
+      'Emergency alert. Contacting $contactName. ${profile.sosDefaultMessage}',
+      rate: rate,
+    ),
+  );
+  final phone = profile.emergencyContactPhone.trim();
+  if (phone.isNotEmpty) {
+    final opened = await ref.read(caregiverSosServiceProvider).openDialer(phone);
+    if (opened) return;
+  }
+  final router = ref.read(routerProvider);
+  if (router.state.uri.path != AppRoutes.sharedContext) {
+    router.go(AppRoutes.sharedContext);
+  }
+}
+
+/// Global direct-microphone voice command controller routed via GoRouter.
+final voiceCommandProvider = ChangeNotifierProvider<VoiceCommandController>((ref) {
+  final controller = VoiceCommandController(
+    onCommandMatched: (match) {
+      final router = ref.read(routerProvider);
+      if (router.state.uri.path != match.route) {
+        router.go(match.route);
+      }
+    },
+  );
+  ref.onDispose(controller.dispose);
+  return controller;
+});
 
 /// Checks whether a dedicated ISL trained manifest is bundled in assets.
 final islModelBundledProvider = FutureProvider<bool>((ref) async {

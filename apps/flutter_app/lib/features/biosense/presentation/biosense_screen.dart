@@ -21,6 +21,7 @@ import '../../../../shared/widgets/status_pill.dart';
 import '../domain/audio_events.dart';
 import '../domain/biosense_entity.dart';
 import '../domain/multimodal_fusion.dart';
+import '../domain/sound_radar.dart';
 import '../domain/voice_activity_detector.dart';
 import 'biosense_controller.dart';
 import 'biosense_overlay_painter.dart';
@@ -441,6 +442,13 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_controller.activeRadarAlert != null) ...[
+                    _SoundRadarBanner(
+                      alert: _controller.activeRadarAlert!,
+                      onDismiss: _controller.dismissRadarAlert,
+                    ),
+                    const SizedBox(height: AppTokens.spaceL),
+                  ],
                   _headerSection(
                     theme,
                     tokens,
@@ -496,6 +504,8 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
                     _entityListCard(theme, tokens),
                   ],
                   if (showAudioPanels) ...[
+                    const SizedBox(height: AppTokens.spaceL),
+                    _soundRadarCard(theme, tokens),
                     const SizedBox(height: AppTokens.spaceL),
                     _audioAnalysisPanel(theme, tokens),
                   ],
@@ -643,6 +653,9 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
     }
     if (_controller.isCameraStreaming) {
       return ('Camera Active', StatusTone.success);
+    }
+    if (_controller.soundRadarEnabled) {
+      return ('Sound Radar Active', StatusTone.success);
     }
     if (_controller.isAudioRecording) {
       return ('Mic Recording', StatusTone.warning);
@@ -1019,7 +1032,8 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
             borderRadius: BorderRadius.circular(AppTokens.radiusControl),
             child: Container(
               color: tokens.raised,
-              constraints: const BoxConstraints(minHeight: 200, maxHeight: 320),
+              width: double.infinity,
+              constraints: const BoxConstraints(minHeight: 220, maxHeight: 420),
               child: AspectRatio(
                 aspectRatio:
                     imageSize.width > 0 && imageSize.height > 0
@@ -1041,7 +1055,7 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
                         ),
                       )
                     else if (cam is CameraController && cam.value.isInitialized)
-                      CameraPreview(cam)
+                      RepaintBoundary(child: CameraPreview(cam))
                     else
                       Center(
                         child: SingleChildScrollView(
@@ -1248,6 +1262,126 @@ class _BioSenseScreenState extends ConsumerState<BioSenseScreen> {
         ],
       ),
     );
+  }
+
+  Widget _soundRadarCard(ThemeData theme, AppColorTokens tokens) {
+    final active = _controller.soundRadarEnabled;
+    final history = _controller.radarAlertsHistory;
+    const monitoredLabels = [
+      'Doorbell',
+      'Knock',
+      'Fire/Smoke Alarm',
+      'Siren',
+      'Car Horn',
+      'Baby Cry',
+      'Dog Bark',
+      'Glass Break',
+      'Phone Ring',
+    ];
+
+    return AppCard(
+      accentColor: active ? tokens.warning : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: AppTokens.spaceS,
+            runSpacing: AppTokens.spaceS,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Deaf Sound Radar', style: theme.textTheme.titleLarge),
+              StatusPill(
+                label: active ? 'Monitoring' : 'Off',
+                tone: active ? StatusTone.success : StatusTone.neutral,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppTokens.spaceS),
+          Text(
+            'Live on-device environmental alert monitor using yamnet.tflite '
+            '(~1.0 s windows). Triggers flashing visual alerts and hardware vibration.',
+            style: theme.textTheme.bodyMedium?.copyWith(color: tokens.muted),
+          ),
+          const SizedBox(height: AppTokens.spaceM),
+          Wrap(
+            spacing: AppTokens.spaceXS,
+            runSpacing: AppTokens.spaceXS,
+            children: [
+              for (final item in monitoredLabels)
+                StatusPill(label: item, tone: StatusTone.neutral),
+            ],
+          ),
+          const SizedBox(height: AppTokens.spaceL),
+          Wrap(
+            spacing: AppTokens.spaceS,
+            runSpacing: AppTokens.spaceS,
+            children: [
+              PrimaryAction(
+                label: active ? 'Stop Sound Radar' : 'Start Sound Radar',
+                icon: active
+                    ? Icons.notifications_off_outlined
+                    : Icons.sensors,
+                onPressed: _controller.toggleSoundRadar,
+              ),
+              if (_controller.activeRadarAlert != null)
+                SecondaryAction(
+                  label: 'Dismiss active alert',
+                  icon: Icons.close,
+                  onPressed: _controller.dismissRadarAlert,
+                ),
+            ],
+          ),
+          const SizedBox(height: AppTokens.spaceL),
+          Text(
+            'Recent radar alerts (${history.length}/${BioSenseController.maxRadarHistoryEntries})',
+            style: theme.textTheme.titleSmall,
+          ),
+          const SizedBox(height: AppTokens.spaceS),
+          if (history.isEmpty)
+            Text(
+              'No critical sounds detected in this session.',
+              style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
+            )
+          else
+            for (final entry in history.take(6))
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppTokens.spaceXS),
+                child: Row(
+                  children: [
+                    Icon(
+                      entry.isHighUrgency
+                          ? Icons.warning_amber_rounded
+                          : Icons.notifications_active_outlined,
+                      size: 18,
+                      color: entry.isHighUrgency
+                          ? tokens.negative
+                          : tokens.warning,
+                    ),
+                    const SizedBox(width: AppTokens.spaceS),
+                    Expanded(
+                      child: Text(
+                        '${entry.headline} (${entry.matchedLabel})',
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
+                    Text(
+                      '${(entry.score * 100).round()}% · ${_formatAlertTime(entry.timestamp)}',
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: tokens.muted),
+                    ),
+                  ],
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  String _formatAlertTime(DateTime ts) {
+    final h = ts.hour.toString().padLeft(2, '0');
+    final m = ts.minute.toString().padLeft(2, '0');
+    final s = ts.second.toString().padLeft(2, '0');
+    return '$h:$m:$s';
   }
 
   Widget _audioAnalysisPanel(ThemeData theme, AppColorTokens tokens) {
@@ -1837,6 +1971,180 @@ class _SaveObservationSheetBodyState extends State<_SaveObservationSheetBody> {
           },
         ),
       ],
+    );
+  }
+}
+
+class _SoundRadarBanner extends StatefulWidget {
+  const _SoundRadarBanner({
+    required this.alert,
+    required this.onDismiss,
+  });
+
+  final SoundRadarAlert alert;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_SoundRadarBanner> createState() => _SoundRadarBannerState();
+}
+
+class _SoundRadarBannerState extends State<_SoundRadarBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseController;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 650),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    if (disableAnimations) {
+      _pulseController.stop();
+      _pulseController.value = 1.0;
+    } else if (!_pulseController.isAnimating) {
+      _pulseController.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  String _categoryHeadline(SoundRadarAlert alert) {
+    return switch (alert.category) {
+      SoundRadarCategory.smokeFireAlarm => 'FIRE / SMOKE ALARM DETECTED',
+      SoundRadarCategory.sirenEmergency => 'EMERGENCY SIREN DETECTED',
+      SoundRadarCategory.glassBreak => 'GLASS BREAK DETECTED',
+      SoundRadarCategory.carHorn => 'VEHICLE HORN / ALARM DETECTED',
+      SoundRadarCategory.babyCry => 'BABY / CHILD CRYING DETECTED',
+      SoundRadarCategory.doorbellKnock => 'DOORBELL / KNOCK DETECTED',
+      SoundRadarCategory.phoneRing => 'PHONE RINGING DETECTED',
+      SoundRadarCategory.dogBark => 'DOG BARKING DETECTED',
+    };
+  }
+
+  String _formatTimestamp(DateTime ts) {
+    final h = ts.hour.toString().padLeft(2, '0');
+    final m = ts.minute.toString().padLeft(2, '0');
+    final s = ts.second.toString().padLeft(2, '0');
+    return '$h:$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = AppTokens.of(dark: theme.brightness == Brightness.dark);
+    final alert = widget.alert;
+    final accent = alert.isHighUrgency ? tokens.negative : tokens.warning;
+    final headline = _categoryHeadline(alert);
+    final scoreText = '${(alert.score * 100).round()}%';
+    final timeText = _formatTimestamp(alert.timestamp);
+
+    return Semantics(
+      liveRegion: true,
+      label:
+          '$headline. ${alert.matchedLabel} at $scoreText confidence, detected at $timeText. ${alert.description}',
+      child: AnimatedBuilder(
+        animation: _pulseController,
+        builder: (context, child) {
+          final pulse = _pulseController.value;
+          final fillAlpha = 0.14 + (0.14 * pulse);
+          final borderAlpha = 0.65 + (0.35 * pulse);
+          return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AppTokens.spaceL),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: fillAlpha),
+              borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+              border: Border.all(
+                color: accent.withValues(alpha: borderAlpha),
+                width: 3,
+              ),
+            ),
+            child: child,
+          );
+        },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  alert.isHighUrgency
+                      ? Icons.warning_amber_rounded
+                      : Icons.notifications_active,
+                  size: 32,
+                  color: accent,
+                ),
+                const SizedBox(width: AppTokens.spaceM),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        headline,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: tokens.ink,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: AppTokens.spaceXS),
+                      Wrap(
+                        spacing: AppTokens.spaceS,
+                        runSpacing: AppTokens.spaceXS,
+                        children: [
+                          StatusPill(
+                            label: alert.matchedLabel,
+                            tone: alert.isHighUrgency
+                                ? StatusTone.error
+                                : StatusTone.warning,
+                          ),
+                          StatusPill(
+                            label: 'Score $scoreText',
+                            tone: StatusTone.info,
+                          ),
+                          StatusPill(
+                            label: timeText,
+                            tone: StatusTone.neutral,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppTokens.spaceS),
+            Text(
+              alert.description,
+              style: theme.textTheme.bodyMedium?.copyWith(color: tokens.ink),
+            ),
+            const SizedBox(height: AppTokens.spaceM),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                onPressed: widget.onDismiss,
+                style: FilledButton.styleFrom(
+                  backgroundColor: accent,
+                  foregroundColor: Colors.black,
+                ),
+                icon: const Icon(Icons.close),
+                label: const Text('Dismiss alert'),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

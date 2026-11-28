@@ -1,4 +1,5 @@
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:mediapipe_vision/mediapipe_vision.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -116,11 +117,59 @@ abstract class ImageCapture {
   Future<void> dispose();
 }
 
-class CameraImageCapture implements ImageCapture {
+/// Optional live camera streaming + front/back switching extension of
+/// [ImageCapture]. Kept separate so existing test doubles of [ImageCapture]
+/// stay 100% backwards compatible.
+abstract class LiveStreamImageCapture {
+  bool get isStreamingImages;
+  bool get canSwitchCamera;
+  bool get isFrontCamera;
+  CameraLensDirection get lensDirection;
+  int get sensorOrientation;
+  DeviceOrientation get deviceOrientation;
+  Future<void> startImageStream(void Function(CameraImage image) onAvailable);
+  Future<void> stopImageStream();
+  Future<void> switchCamera();
+}
+
+class CameraImageCapture implements ImageCapture, LiveStreamImageCapture {
   CameraController? _camera;
+  List<CameraDescription> _cameras = const [];
+  int _cameraIndex = 0;
+  bool _hasFrontCamera = false;
+  bool _hasBackCamera = false;
 
   @override
   Object? get previewController => _camera;
+
+  @override
+  bool get isStreamingImages => _camera?.value.isStreamingImages ?? false;
+
+  @override
+  bool get canSwitchCamera =>
+      _cameras.length > 1 && (_hasFrontCamera && _hasBackCamera || _cameras.length > 1);
+
+  @override
+  bool get isFrontCamera => lensDirection == CameraLensDirection.front;
+
+  @override
+  CameraLensDirection get lensDirection =>
+      _camera?.description.lensDirection ??
+      (_cameras.isNotEmpty ? _cameras[_cameraIndex].lensDirection : CameraLensDirection.back);
+
+  @override
+  int get sensorOrientation =>
+      _camera?.description.sensorOrientation ??
+      (_cameras.isNotEmpty ? _cameras[_cameraIndex].sensorOrientation : 0);
+
+  @override
+  DeviceOrientation get deviceOrientation =>
+      _camera?.value.deviceOrientation ?? DeviceOrientation.portraitUp;
+
+  ImageFormatGroup get _streamFormatGroup =>
+      defaultTargetPlatform == TargetPlatform.android
+          ? ImageFormatGroup.yuv420
+          : ImageFormatGroup.bgra8888;
 
   @override
   Future<void> initialize() async {
@@ -130,15 +179,23 @@ class CameraImageCapture implements ImageCapture {
     }
     final cameras = await availableCameras();
     if (cameras.isEmpty) throw StateError('No camera available');
-    final back = cameras.firstWhere(
+    _cameras = List<CameraDescription>.unmodifiable(cameras);
+    _hasFrontCamera = _cameras.any((c) => c.lensDirection == CameraLensDirection.front);
+    _hasBackCamera = _cameras.any((c) => c.lensDirection == CameraLensDirection.back);
+    final backIndex = _cameras.indexWhere(
       (camera) => camera.lensDirection == CameraLensDirection.back,
-      orElse: () => cameras.first,
     );
+    _cameraIndex = backIndex >= 0 ? backIndex : 0;
+    await _openSelectedCamera();
+  }
+
+  Future<void> _openSelectedCamera() async {
+    final description = _cameras[_cameraIndex];
     final controller = CameraController(
-      back,
+      description,
       ResolutionPreset.medium,
       enableAudio: false,
-      imageFormatGroup: ImageFormatGroup.jpeg,
+      imageFormatGroup: _streamFormatGroup,
     );
     try {
       await controller.initialize();
@@ -154,10 +211,52 @@ class CameraImageCapture implements ImageCapture {
   }
 
   @override
+  Future<void> startImageStream(void Function(CameraImage image) onAvailable) async {
+    final camera = _camera;
+    if (camera == null || !camera.value.isInitialized) {
+      throw StateError('Camera not initialized');
+    }
+    if (camera.value.isStreamingImages) {
+      await stopImageStream();
+    }
+    await camera.startImageStream(onAvailable);
+  }
+
+  @override
+  Future<void> stopImageStream() async {
+    final camera = _camera;
+    if (camera == null || !camera.value.isInitialized) return;
+    if (!camera.value.isStreamingImages) return;
+    try {
+      await camera.stopImageStream();
+    } catch (_) {
+      // Best-effort stream stop; camera may already be stopping.
+    }
+  }
+
+  @override
+  Future<void> switchCamera() async {
+    if (!canSwitchCamera) return;
+    await stopImageStream();
+    final old = _camera;
+    _camera = null;
+    try {
+      await old?.dispose();
+    } catch (_) {
+      // Best-effort disposal before opening next lens.
+    }
+    _cameraIndex = (_cameraIndex + 1) % _cameras.length;
+    await _openSelectedCamera();
+  }
+
+  @override
   Future<String> capture() async {
     final camera = _camera;
     if (camera == null || !camera.value.isInitialized) {
       throw StateError('Camera not initialized');
+    }
+    if (camera.value.isStreamingImages) {
+      await stopImageStream();
     }
     final file = await camera.takePicture();
     return file.path;
@@ -166,6 +265,13 @@ class CameraImageCapture implements ImageCapture {
   @override
   Future<void> dispose() async {
     final camera = _camera;
+    if (camera != null && camera.value.isInitialized && camera.value.isStreamingImages) {
+      try {
+        await camera.stopImageStream();
+      } catch (_) {
+        // Best-effort stream stop during disposal.
+      }
+    }
     _camera = null;
     await camera?.dispose();
   }

@@ -1,0 +1,46 @@
+{
+  "experiment_id": "asl-citizen-prototype-encoder",
+  "dataset": {
+    "format": "jsonl",
+    "path": "datasets/processed/asl_citizen_temporal.jsonl",
+    "source": "Microsoft ASL Citizen (MSRLA Non-Commercial Research Only) curated 36-class communication subset converted to 30x93 = 2790-dim temporal bimanual landmarks via scripts/prepare_asl_citizen.py.",
+    "schema": "isl-bimanual-temporal-30x93-v1",
+    "feature_dim": 2790,
+    "signer_column": "signer_id",
+    "video_column": "video_id",
+    "label_column": "label",
+    "features_key": "landmarks",
+    "split_column": "official_split"
+  },
+  "split": { "train": 0.7, "val": 0.15, "test": 0.15, "seed": 42 },
+  "preprocessing": { "normalization": "standard" },
+  "model": {
+    "input_size": 2790,
+    "hidden_units": [256],
+    "embedding_dim": 64,
+    "activation": "relu",
+    "cosine_scale": 16.0,
+    "format_version": "isl-proto-10k-v1",
+    "model_version": "asl-proto-encoder-v1",
+    "source_tag": "asl-citizen-train-centroid"
+  },
+  "evaluation": {
+    "top_k": [1, 5],
+    "confidence_threshold": 0.5,
+    "negative_labels": ["no_sign", "unknown"]
+  },
+  "training": {
+    "epochs": 80,
+    "batch_size": 32,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "cosine_scale": 16.0,
+    "optimizer": "adam",
+    "seed": 42,
+    "early_stopping_patience": 10
+  },
+  "output": {
+    "model_path": "models/manifests/asl-proto-encoder-v1.json",
+    "report_path": "research/evaluation/asl-proto-encoder-v1.json"
+  }
+}

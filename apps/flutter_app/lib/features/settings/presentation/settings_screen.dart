@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../app/providers.dart';
+import '../../../../core/accessibility/voice_feedback.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/sensors/background_shake_service.dart';
 import '../../../../core/theme/app_tokens.dart';
@@ -121,6 +122,12 @@ class _SettingsView extends StatelessWidget {
       prefs.remove('haptics_enabled'),
       prefs.remove('voice_feedback_enabled'),
       prefs.remove('background_shake_enabled'),
+      prefs.remove(SettingsNotifier.shakeTargetKey),
+      prefs.remove(SettingsNotifier.ttsLanguageKey),
+      prefs.remove(SettingsNotifier.simpleCareModeKey),
+      prefs.remove(SettingsNotifier.audioDuckingKey),
+      prefs.remove(SettingsNotifier.volumeTriggerKey),
+      prefs.remove(SettingsNotifier.sosMultiShakeKey),
     ]);
     ref.invalidate(settingsProvider);
   }
@@ -245,11 +252,113 @@ class _SettingsView extends StatelessWidget {
                       value: current.voiceFeedbackEnabled,
                       onChanged: (value) => _update(current.copyWith(voiceFeedbackEnabled: value)),
                     ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppTokens.spaceL,
+                        vertical: AppTokens.spaceM,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Voice output language',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: AppTokens.spaceS),
+                          Wrap(
+                            spacing: AppTokens.spaceS,
+                            runSpacing: AppTokens.spaceS,
+                            children: [
+                              for (final entry
+                                  in AppVoice.supportedTtsLanguages.entries)
+                                ChoiceChip(
+                                  label: Text(entry.value),
+                                  selected: current.ttsLanguage == entry.key,
+                                  onSelected: (selected) {
+                                    if (selected) {
+                                      AppVoice.setLanguage(entry.key);
+                                      _update(
+                                        current.copyWith(ttsLanguage: entry.key),
+                                      );
+                                    }
+                                  },
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    AccessibleToggle(
+                      title: 'Screen-reader audio ducking',
+                      subtitle:
+                          'Pause background voice alerts while TalkBack or microphone is active.',
+                      value: current.audioDuckingEnabled,
+                      onChanged: (value) =>
+                          _update(current.copyWith(audioDuckingEnabled: value)),
+                    ),
+                    AccessibleToggle(
+                      title: 'Simple / Care Mode',
+                      subtitle:
+                          'Large 4-button layout for elderly & cognitive accessibility; hides Research Lab.',
+                      value: current.simpleCareMode,
+                      onChanged: (value) =>
+                          _update(current.copyWith(simpleCareMode: value)),
+                    ),
+                    AccessibleToggle(
+                      title: 'Volume-button hold triggers Voice Mic',
+                      subtitle:
+                          'Hold Volume Up or Volume Down to start voice commands hands-free.',
+                      value: current.volumeTriggerEnabled,
+                      onChanged: (value) =>
+                          _update(current.copyWith(volumeTriggerEnabled: value)),
+                    ),
                     AccessibleToggle(
                       title: 'Background shake to open',
-                      subtitle: 'Shake the phone to open GestureMind, even from the lock screen.',
+                      subtitle:
+                          'Shake the phone to open SafePath, Voice Command, or GestureMind, even from the lock screen.',
                       value: current.backgroundShakeEnabled,
                       onChanged: (value) => _toggleBackgroundShake(context, value),
+                    ),
+                    AccessibleToggle(
+                      title: 'Triple-shake Caregiver SOS',
+                      subtitle:
+                          '3 rapid shakes open emergency dialer for your ICE contact.',
+                      value: current.sosMultiShakeEnabled,
+                      onChanged: (value) =>
+                          _update(current.copyWith(sosMultiShakeEnabled: value)),
+                    ),
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppTokens.spaceL,
+                        vertical: AppTokens.spaceM,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Shake target',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: AppTokens.spaceS),
+                          Wrap(
+                            spacing: AppTokens.spaceS,
+                            runSpacing: AppTokens.spaceS,
+                            children: [
+                              for (final target in ShakeTarget.values)
+                                ChoiceChip(
+                                  label: Text(target.label),
+                                  selected: current.shakeTarget == target,
+                                  onSelected: (selected) {
+                                    if (selected) {
+                                      _update(current.copyWith(shakeTarget: target));
+                                    }
+                                  },
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),

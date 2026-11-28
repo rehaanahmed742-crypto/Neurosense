@@ -15,4 +15,8 @@ abstract final class AppFeedback {
   static void medium() {
     if (enabled) HapticFeedback.mediumImpact();
   }
+
+  static void heavy() {
+    if (enabled) HapticFeedback.heavyImpact();
+  }
 }

@@ -15,6 +15,7 @@ import '../../../core/inference/manifest_model.dart';
 import '../../../core/inference/mlp_engine.dart';
 import '../../gesturemind/presentation/preview_transform.dart';
 import '../../mindpicture/data/object_detection.dart';
+import '../../safepath/data/obstacle_alert_service.dart';
 import '../data/audio_capture.dart';
 import '../data/audio_features.dart';
 import '../data/biosense_pose_service.dart';
@@ -25,6 +26,7 @@ import '../domain/detection_filter.dart';
 import '../domain/multimodal_fusion.dart';
 import '../domain/multi_object_tracker.dart';
 import '../domain/pose_estimator.dart';
+import '../domain/sound_radar.dart';
 import '../domain/voice_activity_detector.dart';
 
 enum BioSenseAudioBackend {
@@ -131,6 +133,8 @@ class BioSenseController extends ChangeNotifier {
     DateTime Function()? clock,
     this.autoAnnounceEnabled = false,
     this.announcementCooldown = defaultAnnouncementCooldown,
+    ObstacleAlertService? alertService,
+    SoundRadarCooldownFilter? radarCooldownFilter,
   })  : _capture = capture,
         _permission = microphonePermission ?? _defaultPermission,
         _temporaryPath = temporaryPath ?? _defaultTemporaryPath,
@@ -155,7 +159,11 @@ class BioSenseController extends ChangeNotifier {
         _audioClassifier = audioClassifier,
         audioBackend = initialAudioBackend,
         _fusionEngine = fusionEngine,
-        _clock = clock ?? DateTime.now {
+        _clock = clock ?? DateTime.now,
+        _alertService = alertService ?? MethodChannelObstacleAlertService(),
+        _ownsAlertService = alertService == null,
+        _radarCooldownFilter =
+            radarCooldownFilter ?? SoundRadarCooldownFilter() {
     _lifecycleListener = AppLifecycleListener(onStateChange: _onLifecycle);
     _rebuildFusedState();
   }
@@ -164,7 +172,10 @@ class BioSenseController extends ChangeNotifier {
   static const Duration defaultMaxRecordingDuration = Duration(seconds: 15);
   static const Duration defaultMinDetectionInterval = Duration(milliseconds: 400);
   static const Duration defaultAnnouncementCooldown = Duration(seconds: 4);
+  static const Duration soundRadarWindowDuration = Duration(seconds: 1);
+  static const Duration soundRadarLoopGap = Duration(milliseconds: 200);
   static const int maxHistoryEntries = 10;
+  static const int maxRadarHistoryEntries = 20;
   static const List<String> defaultSupportedClasses = [
     'cat',
     'cow',
@@ -197,6 +208,9 @@ class BioSenseController extends ChangeNotifier {
   final AudioEventClassifier? _audioClassifier;
   final MultimodalFusionEngine _fusionEngine;
   final DateTime Function() _clock;
+  final ObstacleAlertService _alertService;
+  final bool _ownsAlertService;
+  final SoundRadarCooldownFilter _radarCooldownFilter;
 
   Future<MlpEngine>? _engineCache;
 
@@ -235,6 +249,15 @@ class BioSenseController extends ChangeNotifier {
   int _sessionGeneration = 0;
   int _audioGeneration = 0;
   int _visionGeneration = 0;
+  int _radarGeneration = 0;
+
+  // Deaf Sound Radar state & internals.
+  bool soundRadarEnabled = false;
+  SoundRadarAlert? activeRadarAlert;
+  List<SoundRadarAlert> radarAlertsHistory = const [];
+  Timer? _radarLoopTimer;
+  Timer? _radarWindowTimer;
+  bool _isRadarRecording = false;
 
   // Audio internals.
   String? _activeRecordingPath;
@@ -371,6 +394,13 @@ class BioSenseController extends ChangeNotifier {
     return MlpEngine(parseManifestString(source));
   }
 
+  void _cancelSoundRadarTimers() {
+    _radarLoopTimer?.cancel();
+    _radarLoopTimer = null;
+    _radarWindowTimer?.cancel();
+    _radarWindowTimer = null;
+  }
+
   /// Switches operating mode cleanly, releasing any active camera or audio
   /// sessions, invalidating in-flight async callbacks, and resetting tracking.
   Future<void> setMode(BioSenseOperatingMode next) async {
@@ -379,6 +409,9 @@ class BioSenseController extends ChangeNotifier {
     _sessionGeneration++;
     _audioGeneration++;
     _visionGeneration++;
+    _radarGeneration++;
+    _cancelSoundRadarTimers();
+    soundRadarEnabled = false;
     _audioExpiryTimer?.cancel();
     _audioExpiryTimer = null;
 
@@ -1153,6 +1186,9 @@ class BioSenseController extends ChangeNotifier {
     _sessionGeneration++;
     _audioGeneration++;
     _visionGeneration++;
+    _radarGeneration++;
+    _cancelSoundRadarTimers();
+    soundRadarEnabled = false;
     await _teardownAudioSession();
     await _teardownVisionSession();
     if (_disposed) return;
@@ -1160,6 +1196,320 @@ class BioSenseController extends ChangeNotifier {
     status = BioSenseStatus.idle;
     _rebuildFusedState();
     _safeNotifyListeners();
+  }
+
+  /// Evaluates [result] for critical Sound Radar triggers and emits haptic/visual
+  /// alerts if the category passes [SoundRadarCooldownFilter].
+  void _evaluateRadarResult(AudioClassificationResult result) {
+    if (_disposed) return;
+    final now = _clock();
+    final alerts = SoundRadarDetector.evaluate(result, now: now);
+    if (alerts.isEmpty) return;
+    final emitted = _radarCooldownFilter.filter(alerts, now: now);
+    if (emitted.isEmpty) return;
+    final top = emitted.first;
+    activeRadarAlert = top;
+    radarAlertsHistory = List.unmodifiable(
+      [...emitted, ...radarAlertsHistory].take(maxRadarHistoryEntries),
+    );
+    unawaited(_alertService.vibrate(top.isHighUrgency ? 'high' : 'medium'));
+  }
+
+  /// Clears the currently displayed Sound Radar banner while preserving session history.
+  void dismissRadarAlert() {
+    if (_disposed || activeRadarAlert == null) return;
+    activeRadarAlert = null;
+    _safeNotifyListeners();
+  }
+
+  @visibleForTesting
+  void processRadarClassificationForTest(AudioClassificationResult result) {
+    if (_disposed) return;
+    _evaluateRadarResult(result);
+    _safeNotifyListeners();
+  }
+
+  /// Starts continuous on-device Deaf Sound Radar monitoring using ~1.0 s
+  /// windows analyzed with [BioSenseAudioBackend.yamnet521].
+  Future<void> startSoundRadar() async {
+    if (_disposed || soundRadarEnabled) return;
+    audioBackend = BioSenseAudioBackend.yamnet521;
+    errorMessage = null;
+    errorCode = null;
+
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      if (mode == BioSenseOperatingMode.audioScan) {
+        status = BioSenseStatus.unsupported;
+      }
+      errorMessage =
+          'BioSense microphone inference is only verified on Android in this build.';
+      _safeNotifyListeners();
+      return;
+    }
+
+    final gen = ++_radarGeneration;
+    final sessionGen = _sessionGeneration;
+    try {
+      final granted = await _permission();
+      if (_disposed || gen != _radarGeneration || sessionGen != _sessionGeneration) {
+        return;
+      }
+      if (!granted) {
+        if (mode == BioSenseOperatingMode.audioScan) {
+          status = BioSenseStatus.error;
+        }
+        errorCode = 'permission';
+        errorMessage =
+            'Microphone permission was denied. Allow microphone access in system settings.';
+        _safeNotifyListeners();
+        return;
+      }
+
+      final recorderGranted = await _resolvedCapture.hasPermission();
+      if (_disposed || gen != _radarGeneration || sessionGen != _sessionGeneration) {
+        return;
+      }
+      if (!recorderGranted) {
+        if (mode == BioSenseOperatingMode.audioScan) {
+          status = BioSenseStatus.error;
+        }
+        errorCode = 'permission';
+        errorMessage = 'The audio recorder reports no microphone permission.';
+        _safeNotifyListeners();
+        return;
+      }
+
+      soundRadarEnabled = true;
+      _safeNotifyListeners();
+      unawaited(_runSoundRadarWindow(radarGen: gen, sessionGen: sessionGen));
+    } catch (error) {
+      soundRadarEnabled = false;
+      errorCode = 'recording';
+      errorMessage = 'Could not start Sound Radar: $error';
+      _safeNotifyListeners();
+    }
+  }
+
+  /// Stops Deaf Sound Radar monitoring and tears down any in-progress radar capture.
+  Future<void> stopSoundRadar() async {
+    if (_disposed) return;
+    _radarGeneration++;
+    _cancelSoundRadarTimers();
+    final wasEnabled = soundRadarEnabled;
+    soundRadarEnabled = false;
+    if (_isRadarRecording) {
+      _audioGeneration++;
+      await _teardownAudioSession();
+    }
+    if (wasEnabled && !_disposed) {
+      _safeNotifyListeners();
+    }
+  }
+
+  /// Toggles Deaf Sound Radar monitoring on or off.
+  Future<void> toggleSoundRadar() =>
+      soundRadarEnabled ? stopSoundRadar() : startSoundRadar();
+
+  void _scheduleNextRadarCycle({
+    required int radarGen,
+    required int sessionGen,
+  }) {
+    if (_disposed ||
+        !soundRadarEnabled ||
+        radarGen != _radarGeneration ||
+        sessionGen != _sessionGeneration ||
+        status == BioSenseStatus.paused) {
+      return;
+    }
+    _radarLoopTimer?.cancel();
+    _radarLoopTimer = Timer(soundRadarLoopGap, () {
+      if (_disposed ||
+          !soundRadarEnabled ||
+          radarGen != _radarGeneration ||
+          sessionGen != _sessionGeneration) {
+        return;
+      }
+      unawaited(_runSoundRadarWindow(radarGen: radarGen, sessionGen: sessionGen));
+    });
+  }
+
+  Future<void> _runSoundRadarWindow({
+    required int radarGen,
+    required int sessionGen,
+  }) async {
+    if (_disposed ||
+        !soundRadarEnabled ||
+        radarGen != _radarGeneration ||
+        sessionGen != _sessionGeneration ||
+        status == BioSenseStatus.paused) {
+      return;
+    }
+    if (_isAudioRecording || _isAudioAnalyzing) {
+      _scheduleNextRadarCycle(radarGen: radarGen, sessionGen: sessionGen);
+      return;
+    }
+
+    final gen = ++_audioGeneration;
+    try {
+      final directory = await _temporaryPath();
+      if (_disposed ||
+          !soundRadarEnabled ||
+          radarGen != _radarGeneration ||
+          gen != _audioGeneration ||
+          sessionGen != _sessionGeneration) {
+        return;
+      }
+      final recordingPath = '$directory/neurosense_biosense_radar.wav';
+      _activeRecordingPath = recordingPath;
+      await _resolvedCapture.startWav(
+        path: recordingPath,
+        sampleRate: 16000,
+        channels: 1,
+      );
+      if (_disposed ||
+          !soundRadarEnabled ||
+          radarGen != _radarGeneration ||
+          gen != _audioGeneration ||
+          sessionGen != _sessionGeneration) {
+        try {
+          final stoppedPath = await _capture?.stop();
+          _deleteFileBestEffort(stoppedPath);
+        } catch (_) {}
+        _deleteFileBestEffort(recordingPath);
+        _activeRecordingPath = null;
+        return;
+      }
+
+      _isAudioRecording = true;
+      _isRadarRecording = true;
+      _safeNotifyListeners();
+
+      _radarWindowTimer?.cancel();
+      _radarWindowTimer = Timer(soundRadarWindowDuration, () {
+        unawaited(
+          _completeSoundRadarWindow(
+            radarGen: radarGen,
+            audioGen: gen,
+            sessionGen: sessionGen,
+          ),
+        );
+      });
+    } catch (error) {
+      _isAudioRecording = false;
+      _isRadarRecording = false;
+      _deleteFileBestEffort(_activeRecordingPath);
+      _activeRecordingPath = null;
+      if (_disposed ||
+          !soundRadarEnabled ||
+          radarGen != _radarGeneration ||
+          sessionGen != _sessionGeneration) {
+        return;
+      }
+      soundRadarEnabled = false;
+      errorCode = 'recording';
+      errorMessage = 'Sound Radar error: $error';
+      _safeNotifyListeners();
+    }
+  }
+
+  Future<void> _completeSoundRadarWindow({
+    required int radarGen,
+    required int audioGen,
+    required int sessionGen,
+  }) async {
+    if (_disposed || !_isRadarRecording) return;
+    _isAudioRecording = false;
+    _isRadarRecording = false;
+    _isAudioAnalyzing = true;
+
+    String? path;
+    try {
+      path = await _resolvedCapture.stop();
+      if (_disposed ||
+          !soundRadarEnabled ||
+          radarGen != _radarGeneration ||
+          audioGen != _audioGeneration ||
+          sessionGen != _sessionGeneration) {
+        return;
+      }
+      if (path == null) {
+        _scheduleNextRadarCycle(radarGen: radarGen, sessionGen: sessionGen);
+        return;
+      }
+
+      final bytes = await File(path).readAsBytes();
+      if (_disposed ||
+          !soundRadarEnabled ||
+          radarGen != _radarGeneration ||
+          audioGen != _audioGeneration ||
+          sessionGen != _sessionGeneration) {
+        return;
+      }
+
+      final analysisTime = _clock();
+      final isoOutput = await compute(
+        _analyzeAudioIsolate,
+        _AudioIsolateRequest(
+          bytes: bytes,
+          vad: _voiceActivityDetector,
+          timestamp: analysisTime,
+        ),
+      );
+      if (_disposed ||
+          !soundRadarEnabled ||
+          radarGen != _radarGeneration ||
+          audioGen != _audioGeneration ||
+          sessionGen != _sessionGeneration) {
+        return;
+      }
+
+      final bundle = isoOutput.bundle;
+      audioDiagnostics = bundle.diagnostics;
+      voiceActivity = isoOutput.vadResult;
+
+      final classifiedTuple = await _classifyAudioBundle(
+        bundle: bundle,
+        gen: audioGen,
+        sessionGen: sessionGen,
+      );
+      if (classifiedTuple == null ||
+          _disposed ||
+          !soundRadarEnabled ||
+          radarGen != _radarGeneration ||
+          audioGen != _audioGeneration ||
+          sessionGen != _sessionGeneration) {
+        return;
+      }
+
+      final classified = classifiedTuple.$1;
+      audioResult = classified;
+      _evaluateRadarResult(classified);
+      _rebuildFusedState();
+      _scheduleAudioExpiryRefresh();
+      _safeNotifyListeners();
+      _scheduleNextRadarCycle(radarGen: radarGen, sessionGen: sessionGen);
+    } on AudioFeatureException {
+      if (!_disposed &&
+          soundRadarEnabled &&
+          radarGen == _radarGeneration &&
+          sessionGen == _sessionGeneration) {
+        _scheduleNextRadarCycle(radarGen: radarGen, sessionGen: sessionGen);
+      }
+    } catch (_) {
+      if (!_disposed &&
+          soundRadarEnabled &&
+          radarGen == _radarGeneration &&
+          sessionGen == _sessionGeneration) {
+        _scheduleNextRadarCycle(radarGen: radarGen, sessionGen: sessionGen);
+      }
+    } finally {
+      _isAudioAnalyzing = false;
+      _deleteFileBestEffort(path);
+      if (_activeRecordingPath != null && _activeRecordingPath != path) {
+        _deleteFileBestEffort(_activeRecordingPath);
+      }
+      _activeRecordingPath = null;
+    }
   }
 
   /// Starts a short microphone scan window in [BioSenseOperatingMode.multimodal].
@@ -1326,73 +1676,18 @@ class BioSenseController extends ChangeNotifier {
       audioDiagnostics = bundle.diagnostics;
       voiceActivity = isoOutput.vadResult;
 
-      AudioClassificationResult classified;
-      GesturePrediction legacyPrediction;
-
-      if (_audioClassifier != null) {
-        classified = await _audioClassifier.classify(
-          bundle.wav,
-          bundle.features,
-          bundle.diagnostics,
-        );
-        if (_disposed || gen != _audioGeneration || sessionGen != _sessionGeneration) {
-          return;
-        }
-        legacyPrediction = _predictionFromAudioResult(
-          classified,
-          fallbackLabels: _audioClassifier.supportedClasses,
-        );
-      } else if (_engine == null &&
-          _engineLoader == null &&
-          audioBackend == BioSenseAudioBackend.yamnet521 &&
-          !kIsWeb &&
-          defaultTargetPlatform == TargetPlatform.android) {
-        AudioClassificationResult? yamnetClassified;
-        try {
-          _yamnetClassifier ??= YamnetAudioEventClassifier(clock: _clock);
-          yamnetClassified = await _yamnetClassifier!.classify(
-            bundle.wav,
-            bundle.features,
-            bundle.diagnostics,
-          );
-        } on MissingPluginException {
-          yamnetClassified = null;
-        } on PlatformException {
-          yamnetClassified = null;
-        }
-        if (_disposed || gen != _audioGeneration || sessionGen != _sessionGeneration) {
-          return;
-        }
-        if (yamnetClassified != null) {
-          classified = yamnetClassified;
-          legacyPrediction = _predictionFromAudioResult(
-            classified,
-            fallbackLabels: _yamnetClassifier!.supportedClasses,
-            threshold: _yamnetClassifier!.confidenceThreshold,
-          );
-        } else {
-          final esc = await _classifyWithEsc50(
-            bundle: bundle,
-            gen: gen,
-            sessionGen: sessionGen,
-          );
-          if (esc == null) return;
-          classified = esc.$1;
-          legacyPrediction = esc.$2;
-        }
-      } else {
-        final esc = await _classifyWithEsc50(
-          bundle: bundle,
-          gen: gen,
-          sessionGen: sessionGen,
-        );
-        if (esc == null) return;
-        classified = esc.$1;
-        legacyPrediction = esc.$2;
-      }
+      final classifiedTuple = await _classifyAudioBundle(
+        bundle: bundle,
+        gen: gen,
+        sessionGen: sessionGen,
+      );
+      if (classifiedTuple == null) return;
+      final classified = classifiedTuple.$1;
+      final legacyPrediction = classifiedTuple.$2;
 
       audioResult = classified;
       prediction = legacyPrediction;
+      _evaluateRadarResult(classified);
 
       history = List.unmodifiable(
         [
@@ -1486,6 +1781,65 @@ class BioSenseController extends ChangeNotifier {
       unknown: classified.isUncertain,
       labels: labels,
       threshold: threshold,
+    );
+  }
+
+  Future<(AudioClassificationResult, GesturePrediction)?> _classifyAudioBundle({
+    required AudioFeaturesAndDiagnostics bundle,
+    required int gen,
+    required int sessionGen,
+  }) async {
+    if (_audioClassifier != null) {
+      final classified = await _audioClassifier.classify(
+        bundle.wav,
+        bundle.features,
+        bundle.diagnostics,
+      );
+      if (_disposed || gen != _audioGeneration || sessionGen != _sessionGeneration) {
+        return null;
+      }
+      final legacyPrediction = _predictionFromAudioResult(
+        classified,
+        fallbackLabels: _audioClassifier.supportedClasses,
+      );
+      return (classified, legacyPrediction);
+    }
+
+    if (_engine == null &&
+        _engineLoader == null &&
+        audioBackend == BioSenseAudioBackend.yamnet521 &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      AudioClassificationResult? yamnetClassified;
+      try {
+        _yamnetClassifier ??= YamnetAudioEventClassifier(clock: _clock);
+        yamnetClassified = await _yamnetClassifier!.classify(
+          bundle.wav,
+          bundle.features,
+          bundle.diagnostics,
+        );
+      } on MissingPluginException {
+        yamnetClassified = null;
+      } on PlatformException {
+        yamnetClassified = null;
+      }
+      if (_disposed || gen != _audioGeneration || sessionGen != _sessionGeneration) {
+        return null;
+      }
+      if (yamnetClassified != null) {
+        final legacyPrediction = _predictionFromAudioResult(
+          yamnetClassified,
+          fallbackLabels: _yamnetClassifier!.supportedClasses,
+          threshold: _yamnetClassifier!.confidenceThreshold,
+        );
+        return (yamnetClassified, legacyPrediction);
+      }
+    }
+
+    return _classifyWithEsc50(
+      bundle: bundle,
+      gen: gen,
+      sessionGen: sessionGen,
     );
   }
 
@@ -1593,8 +1947,10 @@ class BioSenseController extends ChangeNotifier {
 
   Future<void> _teardownAudioSession() async {
     _stopAudioTimers();
+    _cancelSoundRadarTimers();
     final wasRecording = _isAudioRecording;
     _isAudioRecording = false;
+    _isRadarRecording = false;
     _isAudioAnalyzing = false;
     final activePath = _activeRecordingPath;
     _activeRecordingPath = null;
@@ -1642,6 +1998,10 @@ class BioSenseController extends ChangeNotifier {
     _sessionGeneration++;
     _audioGeneration++;
     _visionGeneration++;
+    _radarGeneration++;
+    _cancelSoundRadarTimers();
+    final wasRadarActive = soundRadarEnabled;
+    soundRadarEnabled = false;
     _audioExpiryTimer?.cancel();
     _audioExpiryTimer = null;
 
@@ -1659,11 +2019,11 @@ class BioSenseController extends ChangeNotifier {
     if (_disposed) return;
     recordingDuration = Duration.zero;
     if (mode == BioSenseOperatingMode.audioScan) {
-      if (wasAudioActive) {
+      if (wasAudioActive || wasRadarActive) {
         status = BioSenseStatus.idle;
         _safeNotifyListeners();
       }
-    } else if (wasVisionActive || wasAudioActive) {
+    } else if (wasVisionActive || wasAudioActive || wasRadarActive) {
       status = BioSenseStatus.paused;
       _safeNotifyListeners();
     }
@@ -1702,6 +2062,7 @@ class BioSenseController extends ChangeNotifier {
     prediction = null;
     featureCount = 0;
     audioResult = null;
+    activeRadarAlert = null;
     voiceActivity = null;
     audioDiagnostics = null;
     entities = const [];
@@ -1730,6 +2091,7 @@ class BioSenseController extends ChangeNotifier {
     featureCount = 0;
     recordingDuration = Duration.zero;
     audioResult = null;
+    activeRadarAlert = null;
     voiceActivity = null;
     audioDiagnostics = null;
     entities = const [];
@@ -1754,6 +2116,9 @@ class BioSenseController extends ChangeNotifier {
     _sessionGeneration++;
     _audioGeneration++;
     _visionGeneration++;
+    _radarGeneration++;
+    soundRadarEnabled = false;
+    _cancelSoundRadarTimers();
     _stopAudioTimers();
     _audioExpiryTimer?.cancel();
     _audioExpiryTimer = null;
@@ -1808,6 +2173,11 @@ class BioSenseController extends ChangeNotifier {
       if (_yamnetClassifier != null) {
         try {
           await _yamnetClassifier!.dispose();
+        } catch (_) {}
+      }
+      if (_ownsAlertService) {
+        try {
+          await _alertService.dispose();
         } catch (_) {}
       }
       if (capture != null) {

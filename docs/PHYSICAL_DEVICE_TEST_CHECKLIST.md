@@ -4,37 +4,31 @@
 
 ---
 
-## 1. Cold Launch, Theme & Shell Navigation
-- [ ] **Cold launch:** App opens in **Midnight Dark** (`#080D18`) on first launch without white splash flash (`LaunchTheme` / `NormalTheme` match).
-- [ ] **Theme toggle & persistence:** Switch Dark → Light → Dark in Settings; force-stop and relaunch app; verify selected theme persists across restart.
-- [ ] **SafeArea & transitions:** Top titles, cards, and bottom navigation bar clear status bar, cutout/notch, and gesture navigation insets across all 9 destinations without white flashes.
-- [ ] **Android Back behavior:** Pressing system Back on any non-Dashboard route returns to Dashboard before exiting.
+## 1. Priority P0 — GestureMind Camera Sizing, Alignment & Real-Time Responsiveness
+- [ ] **Camera preview width & height (Portrait):** Open GestureMind → tap `Start camera` → verify the live camera preview occupies full available screen width and ~55–70% of usable height without tiny bounding boxes.
+- [ ] **No distortion & both hands visible:** Verify the preview is not stretched; in `Contain (Full Hands)` mode (default), verify both hands fit cleanly inside the signing area without side cropping; toggle `Contain` / `Cover` via the top-right preview button.
+- [ ] **Full-screen preview mode:** Tap the full-screen icon on the preview → verify full-screen immersive view respects display cutouts/system bars → verify live prediction & `Exit full screen` / Android Back return cleanly.
+- [ ] **Front / rear camera switch:** Tap camera switch → verify preview mirrors on front camera, does not mirror on rear camera, and switches cleanly without frozen frames.
+- [ ] **UI responsiveness during recognition (Lag check):** Move hands continuously for 30–60 seconds → verify UI controls, scrolling, mode switching, and navigation remain responsive without freezing or growing lag/backlog.
+- [ ] **Settings & Live Diagnostics sheet:** Tap the Settings/Tune icon → verify confidence threshold chips, framing guide toggle, auto-TTS toggle, and live pipeline diagnostics (`Dispatched / Dropped`, `inference EMA ms`, `interval ms`) update cleanly.
+- [ ] **Landmark overlay alignment:** Enable `Show hand landmarks` in portrait and landscape, front and rear camera → verify 21-point skeletons track finger tips and wrists accurately without double-rotation or double-mirroring.
+- [ ] **No-hand clearing & TTS cooldown:** Remove hands from frame → verify prediction clears promptly; hold a static generic gesture → verify TTS obeys `1.5s` cooldown and `no_gesture` is never spoken.
+- [ ] **Camera resource release:** Navigate away from GestureMind or background the app → verify camera indicator turns off immediately (no camera leak).
 
-## 2. Permissions & Background Shake Service
-- [ ] **Camera & Microphone permission states:** Before granting, Dashboard displays `Not requested`; after granting/denying, Dashboard updates on resume (`AppLifecycleListener`).
-- [ ] **Denied permission flow:** Denying camera/mic renders `PermissionState` with working `Open system settings` action.
-- [ ] **Background shake service (Android 14+):** Enable `Background shake to open` in Settings → verify `POST_NOTIFICATIONS` prompt → verify persistent foreground notification appears → test shake both in-app and while backgrounded/locked (verify Android BAL behavior honestly).
+## 2. GestureMind ISL / ASL & Two-Way Communication
+- [ ] **Generic mode (`HaGRIDv2`):** Verify `palm`, `two_up`, `fist`, `ok`, `stop`, `like`, etc. classify upright in portrait.
+- [ ] **ISL A–Z / 0–9, Words (INCLUDE-50), and 10K Prototype:** Switch to ISL sub-modes → verify models load without freezing UI, Top-3 candidate chips appear in 10K Prototype mode, and unstable predictions are never auto-spoken.
+- [ ] **ISL Composer → Speech & SharedContext:** Confirm sign, append Quick Phrases, `Space`, `Backspace`, `Undo`, `Edit`, `Copy`, `Speak text`, `Stop speech`, and `Send to SharedContext` → verify `Confirmed ISL` provenance in SharedContext.
+- [ ] **Two-Way Bridge (`Reply by Voice`) & Reference/Learn tabs:** Capture live captions via mic, verify auto sign guides + fingerspelling fallback, and verify Learn practice progress persists across restart.
 
-## 3. GestureMind (Generic HaGRIDv2 + ISL Dual-Mode)
-- [ ] **Camera & MediaPipe startup:** `Start camera` initializes smoothly; switching front/back camera updates preview and releases old session cleanly.
-- [ ] **Generic mode (`HaGRIDv2`) upright classification:** Hold an upright open palm and `two_up` in portrait orientation → verify skeleton overlays align with hand joints and correct label (`palm`, `two_up`, `no_gesture`) is predicted (not `fist` or stuck `palm`).
-- [ ] **TTS cooldown & negative class:** Verify `no_gesture` is never spoken and repeated same-gesture TTS obeys cooldown.
-- [ ] **ISL Live mode honesty:** Switch to `ISL` → verify `ISL Recognition Model Unavailable` is shown honestly (never substitutes HaGRIDv2), while 1–2 hand MediaPipe landmarks still render if camera is running.
-- [ ] **ISL Composer → Speech & SharedContext:** Append tokens / space / backspace / undo / copy / speak text / stop speech / `Send to SharedContext` → verify message arrives in SharedContext with `Confirmed ISL` provenance.
-- [ ] **ISL Reference & Learn tabs:** Look up `Help` (Dictionary Lookup), look up a name like `Ria` (Fingerspelling fallback), mark a sign practiced in Learn tab, force-stop and relaunch app → verify practiced progress persists.
+## 3. MindPicture, SafePath & BioSense
+- [ ] **MindPicture 2.0:** Test live & captured object detection (`EfficientDet-Lite0`), open-vocab matching (`MobileCLIP-S2`), `Teach this item`, `Find my item`, `Read book / text` (ML Kit OCR), light/color readout, and `Save to VisualMemory`.
+- [ ] **SafePath 2.0:** Verify MiDaS v2.1 Small disparity heatmap, left/center/right cues, hardware vibration/tone toggles, and explicit non-metric disclaimer.
+- [ ] **BioSense 2.0 & Sound Radar:** Test `Live Vision` (person/animal counting + Pose posture), `Audio Scan` (`YAMNet` + `ESC-50` + VAD), `Multimodal` (`8s` audio TTL), `Snapshot`, and `Deaf Sound Radar` visual banner + vibration alerts; verify temp WAV cleanup.
 
-## 4. MindPicture & VisualMemory
-- [ ] **Capture, timeout & bounding boxes:** Point at a real object (`chair`, `bottle`, `person`) in portrait and landscape → verify `Capture and analyse` completes without spinning indefinitely, bounding boxes align accurately with detected objects, and deterministic 2D `sceneSummary()` speaks cleanly without distance claims.
-- [ ] **Empty & Retry:** Point at a blank wall → verify `0 detections` + `Clear` / `Try again`; verify saving a detected object to VisualMemory works.
-- [ ] **VisualMemory CRUD & restart persistence:** Add, edit (`100%` preserved), search, filter by category, sort, and delete observations; force-stop and relaunch app → verify observations persist.
-
-## 5. SharedContext & BioSense
-- [ ] **Text & Speech modes:** Switch to `Text` mode, type using Android soft keyboard, tap `Send`; switch to `Speech` mode, speak a phrase, stop speaking → verify `Listening` resets cleanly on silence auto-stop; edit/delete/copy a message; tap `Look up in ISL` → opens GestureMind Reference with query prefilled.
-- [ ] **Conversation persistence:** Force-stop and relaunch app → verify messages persist.
-- [ ] **BioSense recording & cleanup:** Record a 2–5s clip, verify timer increments, stops cleanly at `15s` max or manual stop, displays classification + `43.37%` experimental warning, acknowledges uncertainty, and deletes temporary `.wav` file on stop/backgrounding.
-
-## 6. SafePath, Research Lab & Accessibility
-- [ ] **SafePath honesty:** Verify SafePath clearly displays planned/experimental status and zero fabricated distance/obstacle alerts.
-- [ ] **Research Lab:** Verify all 3 bundled models + unbundled ISL/SafePath entries display accurately, Confusion Matrix labels are untruncated, and `Copy diagnostic JSON` excludes user observations/messages.
-- [ ] **Privacy deletion:** Test `Delete saved records` and `Delete local preferences` in Settings.
-- [ ] **TalkBack, 2.0× scale & High Contrast:** Enable TalkBack and `2.0×` text scaling in Settings; walk every screen checking focus order, button labels (`>= 48dp` targets), and zero text clipping/overflow.
+## 4. SharedContext, VisualMemory, Dashboard, Research Lab & Settings
+- [ ] **SharedContext & ICE Quick Card:** Test Speech vs Text composer, message edit/delete/copy, `Look up in ISL`, and 1-tap ICE / "I Cannot Speak" full-screen card.
+- [ ] **VisualMemory & Dashboard:** Verify saved observations appear in Dashboard `Recent activity`, survive app restart, and show >6h staleness warning.
+- [ ] **Research Lab:** Verify all 12 bundled model entries, untruncated metrics, and sanitized `Copy diagnostic JSON` export.
+- [ ] **Settings, Background Shake & Volume Hold:** Test Midnight Dark / Light / High Contrast, `0.8×–2.0×` text scaling, 8 TTS locales, `Simple / Care Mode`, `Volume-button hold` Voice Mic trigger, Caregiver SOS dialer/SMS intent, and `ShakeForegroundService` anti-false-trigger behavior (setting phone down should NOT trigger; deliberate 3-reversal shake should trigger).
+- [ ] **TalkBack & Accessibility:** Walk every screen with Android TalkBack enabled and `2.0×` text scaling checking focus order, `>= 48dp` touch targets, and zero clipping/overflow.

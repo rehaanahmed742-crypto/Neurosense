@@ -177,6 +177,16 @@ Two decisive facts:
    Reproduction R-01/R-02/R-03 now return a rejection instead of "Congratulations."
 6. Research Lab no longer advertises `medical` as a supported domain; manifest metadata corrected.
 
+**Rejected experiment (recorded to avoid repeating it):** a 100-sentence encoder-prototype cosine gate was
+built and calibrated. At threshold 0.625 it detected 3/3 synthetic no-sign probes but rejected 4/90 valid
+clips, and a hand-present OOD probe scored 0.671 — above the threshold. It therefore added false rejections
+without catching the reported failure mode and was **removed**. This is direct evidence that reliable OOD
+rejection requires verification data, not another heuristic.
+
+**Additional parity correction:** Dart's unknown-handedness sort now uses
+`(wrist_x, wrist_y, index)`, matching Python training exactly; previously equal-X hands at different heights
+could swap left/right slots and invert sign meaning. A regression test was added.
+
 **Limits of the correction:** the no-sign guard does not solve OOD input where real hands are present but
 the vocabulary is unsupported (the medical-video case). At the 0.6 confidence gate, 23/29 wrong in-set
 translations still score ≥0.70. A calibrated OOD detector with measured false-acceptance needs verified

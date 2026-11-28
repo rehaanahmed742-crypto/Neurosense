@@ -94,6 +94,7 @@ class _RotatedHand {
   final int originalIndex;
 
   double get wristX => points[0].dx;
+  double get wristY => points[0].dy;
 }
 
 /// Extracts `isl-bimanual-static-v1` (93-float) features from 0–2 hands.
@@ -180,9 +181,15 @@ class BimanualFeatureExtractor {
     }
 
     if (unassigned.isNotEmpty) {
+      // Match Python training parity exactly: (wrist_x, wrist_y, original_index).
+      // Without the wrist_y tie-break, equal-X hands at different heights can
+      // swap left/right slots and invert the sign's meaning.
       unassigned.sort((a, b) {
-        final cmp = a.wristX.compareTo(b.wristX);
-        return cmp != 0 ? cmp : a.originalIndex.compareTo(b.originalIndex);
+        final cmpX = a.wristX.compareTo(b.wristX);
+        if (cmpX != 0) return cmpX;
+        final cmpY = a.wristY.compareTo(b.wristY);
+        if (cmpY != 0) return cmpY;
+        return a.originalIndex.compareTo(b.originalIndex);
       });
       for (final hand in unassigned) {
         if (leftSlot == null) {

@@ -195,6 +195,18 @@ void main() {
       expect(rightPlusUnknown.rightPoints, equals(smallerX));
     });
 
+    test('ties in wrist x are broken by wrist y, matching Python training parity',
+        () {
+      final upper = makeHandPoints(offsetX: 0.4, offsetY: 0.2);
+      final lower = makeHandPoints(offsetX: 0.4, offsetY: 0.7);
+      final result = extractor.extract([
+        HandObservation(handedness: HandednessSlot.unknown, points: lower),
+        HandObservation(handedness: HandednessSlot.unknown, points: upper),
+      ])!;
+      expect(result.leftPoints, equals(upper));
+      expect(result.rightPoints, equals(lower));
+    });
+
     test('rotates coordinates without mirroring for 0, 90, 180, 270 degrees',
         () {
       final leftPts = makeHandPoints(offsetX: 0.2, offsetY: 0.35);

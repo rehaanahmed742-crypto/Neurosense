@@ -14,6 +14,7 @@
   - `/home` (`/dev/nvme0n1p6`): `55G` total, `41G` used, `11G` free (`80%` used)
   - `/run/media/irfan/0ADF-7DAE` (`/dev/sda1`): `60G` total, `45G` used, `16G` free (`75%` used)
 - **App Config:** `version: 0.1.0+1`, `applicationId = com.neurosense.neurosense_x`, `minSdk = 28`, `compileSdk = 37`
+- **Latest Release APK:** `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk` (`400 MiB` / `418.6 MB`, SHA-256 `5d96d2f1abfe60211c5e3a0449103a82cb4662d349e59bc843e3a777bec36084`, built incrementally in `435.1s` with all 14 model/index assets and 8 reports packaged)
 
 ---
 

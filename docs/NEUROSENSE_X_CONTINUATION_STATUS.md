@@ -3,6 +3,7 @@
 **Repository:** `/run/media/irfan/0ADF-7DAE/neurosense-x`  
 **Branch:** `main`  
 **Baseline Commit:** `8d99a0d` (*Add 10K+ ISL metric-learning prototype encoder and Dart Top-K retrieval service*)  
+**Latest Code Commits:** `2e01ea9`, `0687f63`  
 **Updated:** 2026-11-28
 
 ---
@@ -12,7 +13,8 @@
 - **Root (`/` - `/dev/nvme0n1p1`):** `70G` total, `60G` used, **`6.3G` free (`91%`)**
 - **Home (`/home` - `/dev/nvme0n1p6`):** `55G` total, `41G` used, **`11G` free (`80%`)**
 - **USB Workspace (`/run/media/irfan/0ADF-7DAE` - `/dev/sda1`):** `60G` total, `45G` used, **`16G` free (`75%`)**
-- **Existing Pre-Continuation APKs:** `apps/flutter_app/build/app/outputs/flutter-apk/app-debug.apk` (`544M`, Nov 28 11:49), `app-release.apk` (`400M`, Nov 28 11:55) — **awaiting explicit owner approval before rebuilding final APK after C-01..C-06 fixes**.
+- **Latest Release APK Built:** `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk` (`400 MiB` / `418.6 MB`, Nov 28 19:03, build duration `435.1s` Gradle / `7m19.4s` wall, SHA-256 `5d96d2f1abfe60211c5e3a0449103a82cb4662d349e59bc843e3a777bec36084`) — verified via `unzip -l` to bundle all 14 model/index assets and 8 evaluation reports.
+- **Note on Debug APK:** `app-debug.apk` (`544M`, Nov 28 11:49) predates `2e01ea9`/`0687f63`; use `app-release.apk` for physical-device testing.
 
 ## 2. Final Automated Verification Snapshot (2026-11-28)
 
@@ -47,6 +49,6 @@
 
 ## 4. Model Integrity & Pending Owner Gates
 
-- **Model SHA-256 Integrity:** Verified via `sha256sum` across all 14 files in `apps/flutter_app/assets/models/` and `apps/flutter_app/assets/mediapipe/`; all hashes match `docs/MODEL_REGISTRY.md`.
-- **Pending Owner Approval:** Final incremental Android APK build (`flutter build apk --release` / `--debug`) after these fixes.
+- **Model SHA-256 Integrity:** Verified via `sha256sum` across all 14 files in `apps/flutter_app/assets/models/` and `apps/flutter_app/assets/mediapipe/`; all hashes match `docs/MODEL_REGISTRY.md` and all 14 model/index files + 8 report JSONs are confirmed packaged inside `app-release.apk`.
+- **Final APK Build:** **Completed** (`apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk`, incremental `flutter build apk --release --no-pub`, `435.1s`).
 - **Pending Owner Physical-Device Testing (`docs/PHYSICAL_DEVICE_TEST_CHECKLIST.md`):** Real-device camera FPS, thermal behavior, MediaPipe CPU latency, real-hand landmark alignment, TalkBack navigation, background shake, volume-button hold, and hardware vibration/audio.

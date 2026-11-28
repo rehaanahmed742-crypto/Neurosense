@@ -16,9 +16,9 @@
 - **BioSense 2.0 & Deaf Sound Radar:** Bundled `yamnet.tflite` (521-class AudioSet via `YamnetAudioChannel.kt`), `pose_landmarker_lite.task`, and `SoundRadarDetector` monitoring Doorbell, Knock, Fire/Smoke Alarm, Siren, Car Horn, Dog Bark, Baby Cry, Glass Break, and Phone Ring with flashing visual alert banners and vibration alerts.
 - **SharedContext, Accessibility Controls & Simple Care Mode:** Added 1-tap full-screen ICE / "I Cannot Speak" Quick Card (`PreferencesIceCardStore`), 8-locale Multilingual TTS (`en-IN`, `hi-IN`, `ta-IN`, `te-IN`, `bn-IN`, `mr-IN`, `kn-IN`, `en-US`), Screen-Reader-First Audio Ducking, and Simple / Care Mode (large 4-button dashboard, hides Research Lab).
 - **GestureMind P0 Camera Layout & Real-Time Performance Upgrade (`C-01`..`C-06`):** Redesigned camera-first layout (full width, ~58–68% height in portrait, `Contain`/`Cover` fit toggle, full-screen preview, collapsible Settings & Diagnostics sheet, short landscape phone fallback), added bounded `LatestFrameScheduler` (`maxInFlight=1`, adaptive `45–220 ms` interval, stale rejection), fixed-point integer `yuv420ToRgb` (`VisionPixelFormat.rgb`) with buffer reuse + adaptive downsampling, `RepaintBoundary` + targeted `ValueNotifier` rendering, background `compute()` JSON parsing (>512 KB), and rapid ISL/ASL submode-switch load chaining.
+- **Incremental Release APK Build:** Built `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk` (`400 MiB` / `418.6 MB`, SHA-256 `5d96d2f1abfe60211c5e3a0449103a82cb4662d349e59bc843e3a777bec36084`) in `435.1s` (`7m19.4s` wall) with all 14 model/index assets and 8 evaluation reports verified inside the APK.
 
 ### Pending Owner Verification
-- **Final APK Build Approval:** Incremental Android APK rebuild after GestureMind `C-01`–`C-06` and MindPicture/SafePath/BioSense updates awaits explicit owner approval.
 - **Physical-Device Validation:** Hardware camera, microphone, vibration, volume-button hold, and TalkBack runtime behavior must be verified on an Android phone using `docs/PHYSICAL_DEVICE_TEST_CHECKLIST.md` (`adb` not attached during automated build).
 
 ---

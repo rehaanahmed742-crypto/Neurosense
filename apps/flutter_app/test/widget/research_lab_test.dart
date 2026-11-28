@@ -143,7 +143,7 @@ void main() {
     expect(find.text('SafePath Monocular Depth'), findsOneWidget);
     expect(find.text('Trained & Bundled'), findsNWidgets(2));
     expect(find.text('Bundled / Experimental'), findsNWidgets(7));
-    expect(find.text('Trained & Experimental'), findsNWidgets(5));
+    expect(find.text('Trained & Experimental'), findsNWidgets(6));
     expect(find.text('Pipeline Ready / Unavailable'), findsNothing);
     expect(find.textContaining('midas-v2-1-small-fp32'), findsWidgets);
     expect(find.textContaining('Device-unverified'), findsWidgets);
@@ -252,13 +252,19 @@ void main() {
     expect(aslProto.displayClassCount, 36);
     expect(aslProto.recallAt1, closeTo(0.153684, 1e-4));
     expect(aslProto.recallAt5, closeTo(0.442105, 1e-4));
+
+    final islContinuous = reports.firstWhere((r) => r.version == 'isl-continuous-translator-v1');
+    expect(islContinuous.secondaryMetricLabel, 'BLEU-4');
+    expect(islContinuous.accuracy, greaterThan(0.60));
+    expect(islContinuous.macroF1, greaterThan(0.65));
   });
 
-  test('neuroSenseModelRegistry honestly includes isl-continuous-translator-v1 as unavailable', () {
+  test('neuroSenseModelRegistry reflects trained and bundled isl-continuous-translator-v1 metrics', () {
     final continuous = neuroSenseModelRegistry.firstWhere(
       (m) => m.modelId == 'isl-continuous-translator-v1',
     );
-    expect(continuous.deploymentStatus, contains('Unavailable'));
+    expect(continuous.deploymentStatus, 'Trained & Experimental');
     expect(continuous.module, contains('Live ISL'));
+    expect(continuous.assetSummary, contains('67.78%'));
   });
 }

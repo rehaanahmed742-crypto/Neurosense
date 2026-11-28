@@ -14,6 +14,7 @@ import '../core/events/app_event.dart';
 import '../core/inference/manifest_model.dart';
 import '../core/routing/app_router.dart';
 import '../core/theme/app_tokens.dart';
+import '../features/gesturemind/data/continuous_translation_service.dart';
 import '../features/gesturemind/data/isl_prototype_service.dart';
 import '../features/sharedcontext/data/conversation_message.dart';
 import '../features/sharedcontext/data/conversation_store.dart';
@@ -457,6 +458,45 @@ final modelStatusProvider = FutureProvider<List<ModelInfo>>((ref) async {
                   '${(recall1 * 100).toStringAsFixed(2)}% Recall@1 / '
                   '${(recall5 * 100).toStringAsFixed(2)}% Recall@5'
               : '64-dim cosine prototype encoder ($protoCount prototypes)',
+        ),
+      );
+    } catch (_) {
+      // Omitted if report cannot be parsed.
+    }
+  }
+
+  // 13. GestureMind (Live Continuous ISL): 115 -> 142 canonical Seq2Seq + CTC.
+  const islContinuousReportPath = 'assets/reports/isl-continuous-translator-v1.json';
+  if (await _assetPresent(ContinuousIslTranslationService.defaultAssetPath, bundledKeys)) {
+    try {
+      final report = jsonDecode(await _loadTextAsset(islContinuousReportPath)) as Map<String, dynamic>;
+      final metrics = report['metrics'] as Map<String, dynamic>? ?? const {};
+      final exactAcc = (metrics['test_hands_only_exact_acc'] as num?)?.toDouble() ??
+          (report['accuracy'] as num?)?.toDouble();
+      final bleu4 = (metrics['test_hands_only_bleu4'] as num?)?.toDouble() ??
+          (report['macro_f1'] as num?)?.toDouble();
+      final enVocabSize = (metrics['en_vocab_size'] as num?)?.toInt() ?? 208;
+      final sizeBytes = (report['model_bytes'] as num?)?.toInt() ?? 0;
+      final sizeMiB = sizeBytes > 0
+          ? '${(sizeBytes / 1024 / 1024).toStringAsFixed(2)} MiB · '
+          : '';
+      models.add(
+        ModelInfo(
+          name: 'ISL Continuous Sentence Translator',
+          version: report['model_version'] as String? ?? 'isl-continuous-translator-v1',
+          inputSize: 115,
+          labels: enVocabSize,
+          accuracy: exactAcc,
+          macroF1: bleu4,
+          datasetSource: (report['dataset_source'] as String?) ??
+              'ISL-CSLTR continuous sentences (CC BY 4.0) + INCLUDE-50 CTC',
+          moduleLabel: 'GestureMind (Live ISL)',
+          isExperimental: true,
+          assetNote: exactAcc != null && bleu4 != null
+              ? '${sizeMiB}142-dim canonical Conv1d+BiGRU+Bahdanau Seq2Seq+CTC · '
+                  '${(exactAcc * 100).toStringAsFixed(2)}% exact / '
+                  '${bleu4.toStringAsFixed(4)} BLEU-4'
+              : '${sizeMiB}142-dim canonical Seq2Seq + CTC continuous translator',
         ),
       );
     } catch (_) {

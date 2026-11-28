@@ -89,14 +89,14 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   late IslTaskMode _lastIslTaskMode;
   late AslTaskMode _lastAslTaskMode;
   late String _lastComposedText;
-  late int _lastBridgeCount;
+  late int _lastBridgeHash;
   late bool _lastHearingListening;
   late String _lastHearingTranscript;
   late String? _lastHearingError;
   CameraController? _lastCamera;
   late IslModelAvailability _lastSignAvailability;
   late bool _lastAutoSpeak;
-  late int _lastTranscriptCount;
+  late int _lastTranscriptHash;
   late bool _lastShowRawTokens;
   late bool _lastAutoFinalize;
   late bool _lastAutoSpeakConfirmed;
@@ -166,20 +166,30 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     }
   }
 
+  int _computeBridgeHash() => Object.hashAll([
+        for (final t in _controller.bridgeTurns)
+          Object.hash(t.role, t.text, t.languageTag),
+      ]);
+
+  int _computeTranscriptHash() => Object.hashAll([
+        for (final e in _controller.conversationTranscript)
+          Object.hash(e.id, e.englishText, e.confirmed, e.edited),
+      ]);
+
   void _syncStructuralSnapshot() {
     _lastStatus = _controller.status;
     _lastMode = _controller.mode;
     _lastIslTaskMode = _controller.islTaskMode;
     _lastAslTaskMode = _controller.aslTaskMode;
     _lastComposedText = _controller.composedText;
-    _lastBridgeCount = _controller.bridgeTurns.length;
+    _lastBridgeHash = _computeBridgeHash();
     _lastHearingListening = _controller.isHearingMicListening;
     _lastHearingTranscript = _controller.hearingLiveTranscript;
     _lastHearingError = _controller.hearingMicError;
     _lastCamera = _controller.camera;
     _lastSignAvailability = _controller.islModelAvailability;
     _lastAutoSpeak = _controller.autoSpeakGeneric;
-    _lastTranscriptCount = _controller.conversationTranscript.length;
+    _lastTranscriptHash = _computeTranscriptHash();
     _lastShowRawTokens = _controller.showRawSignTokens;
     _lastAutoFinalize = _controller.autoFinalizeUtterances;
     _lastAutoSpeakConfirmed = _controller.autoSpeakConfirmedTranslation;
@@ -277,14 +287,14 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         _lastIslTaskMode != _controller.islTaskMode ||
         _lastAslTaskMode != _controller.aslTaskMode ||
         _lastComposedText != _controller.composedText ||
-        _lastBridgeCount != _controller.bridgeTurns.length ||
+        _lastBridgeHash != _computeBridgeHash() ||
         _lastHearingListening != _controller.isHearingMicListening ||
         _lastHearingTranscript != _controller.hearingLiveTranscript ||
         _lastHearingError != _controller.hearingMicError ||
         !identical(_lastCamera, _controller.camera) ||
         _lastSignAvailability != _controller.islModelAvailability ||
         _lastAutoSpeak != _controller.autoSpeakGeneric ||
-        _lastTranscriptCount != _controller.conversationTranscript.length ||
+        _lastTranscriptHash != _computeTranscriptHash() ||
         _lastShowRawTokens != _controller.showRawSignTokens ||
         _lastAutoFinalize != _controller.autoFinalizeUtterances ||
         _lastAutoSpeakConfirmed != _controller.autoSpeakConfirmedTranslation ||
@@ -2409,7 +2419,10 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
           StatusTone.warning,
         ),
       SubtitleStatus.partial => ('Live Draft', StatusTone.info),
-      SubtitleStatus.finalized => ('Finalized', StatusTone.success),
+      SubtitleStatus.finalized => (
+          'Draft — awaiting confirmation',
+          StatusTone.info,
+        ),
       SubtitleStatus.uncertain => ('Uncertain', StatusTone.warning),
       SubtitleStatus.userCorrected => ('User-Corrected', StatusTone.info),
       SubtitleStatus.confirmed => ('Confirmed', StatusTone.success),
@@ -3481,12 +3494,18 @@ class _CameraViewport extends StatelessWidget {
                                 color: Color(0xFF34D399),
                               ),
                               const SizedBox(width: 6),
-                              Text(
-                                _overlayStatusText(overlay),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
+                              ValueListenableBuilder<GesturePredictionState>(
+                                valueListenable: controller.predictionListenable,
+                                builder: (_, predState, __) => Text(
+                                  _overlayStatusText(
+                                    overlay,
+                                    predState.signingPhase,
+                                  ),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ],
@@ -3549,9 +3568,12 @@ class _CameraViewport extends StatelessWidget {
     );
   }
 
-  String _overlayStatusText(GestureOverlayState overlay) {
+  String _overlayStatusText(
+    GestureOverlayState overlay,
+    ContinuousSigningPhase phase,
+  ) {
     if (controller.isConversationMode) {
-      final phaseLabel = switch (controller.signingPhase) {
+      final phaseLabel = switch (phase) {
         ContinuousSigningPhase.signingStarted ||
         ContinuousSigningPhase.signingInProgress =>
           'Signing',

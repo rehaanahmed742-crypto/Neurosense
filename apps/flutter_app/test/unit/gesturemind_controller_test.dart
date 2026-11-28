@@ -14,6 +14,7 @@ import 'package:neurosense_x/core/inference/mlp_engine.dart';
 import 'package:neurosense_x/features/gesturemind/data/continuous_translation_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_prototype_service.dart';
+import 'package:neurosense_x/features/gesturemind/domain/continuous_sign_segmenter.dart';
 import 'package:neurosense_x/features/gesturemind/domain/multi_hand_landmarks.dart';
 import 'package:neurosense_x/features/gesturemind/domain/temporal_landmark_buffer.dart';
 import 'package:neurosense_x/features/gesturemind/presentation/gesturemind_controller.dart';
@@ -1091,10 +1092,12 @@ void main() {
     expect(controller.liveSubtitle.status, SubtitleStatus.partial);
     expect(controller.liveSubtitle.englishText, 'I need water.');
 
-    // Finalize manually, edit, confirm & test duplicate TTS cooldown.
+    // P0: a model-finalized draft is NOT a confirmed transcript entry and is
+    // never spoken automatically. Confirmation is an explicit signer action.
     controller.finishCurrentUtterance();
     expect(controller.liveSubtitle.status, SubtitleStatus.finalized);
-    expect(controller.conversationTranscript.length, 1);
+    expect(controller.conversationTranscript, isEmpty);
+    expect(spoken, isEmpty);
 
     controller.editCurrentSubtitle('Please bring me water.');
     expect(controller.liveSubtitle.status, SubtitleStatus.userCorrected);
@@ -1133,6 +1136,117 @@ void main() {
 
     controller.dispose();
   });
+
+  test('islConversation auto-finalizes on pause without observedTokens, keeps draft unconfirmed and unsspoken, and resets buffer cleanly between sentences', () async {
+    var now = DateTime(2026, 11, 28, 12, 5, 0);
+    final spoken = <String>[];
+    AppVoice.enabled = true;
+    AppVoice.audioDuckingEnabled = false;
+    AppVoice.clock = () => now;
+    AppVoice.stopOverride = () async {};
+    AppVoice.rateOverride = (_) async {};
+    AppVoice.speakerOverride = (msg) async => spoken.add(msg);
+
+    final recordingBackend = _SequenceCountingContinuousBackend();
+    final controller = GestureMindController(
+      continuousTranslationService: ContinuousIslTranslationService(
+        backend: recordingBackend,
+      ),
+      initialMode: GestureRecognitionMode.islConversation,
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => FakeCameraSession(frontCamera),
+      landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      clock: () => now,
+    );
+    controller.setAutoSpeakConfirmedTranslation(true);
+    await controller.start();
+
+    List<NormalizedLandmark> shiftedHand(double dx) => [
+          for (var i = 0; i < 21; i++)
+            NormalizedLandmark(
+              x: 0.3 + dx + i * 0.002,
+              y: 0.5 + i * 0.002,
+              z: 0.0,
+            ),
+        ];
+
+    // Utterance 1: 4 moving frames (continuous motion, zero explicit per-frame tokens!)
+    for (var i = 0; i < 4; i++) {
+      controller.processConversationInferenceForTest(
+        hands: [HandObservation.fromMediaPipe(shiftedHand(i * 0.06), 'Right')],
+        timestampMs: 100 + i * 60,
+      );
+    }
+    expect(controller.liveSubtitle.status, SubtitleStatus.partial);
+    expect(controller.temporalBufferedFrames, 4);
+
+    // Pause > 850 ms with no hands triggers automatic utterance finalization!
+    controller.processConversationInferenceForTest(
+      hands: const [],
+      timestampMs: 1400,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.signingPhase, ContinuousSigningPhase.finalizedUtterance);
+    expect(controller.liveSubtitle.status, SubtitleStatus.finalized);
+    // No automatic transcript entry and no automatic speech of an unverified draft.
+    expect(controller.conversationTranscript, isEmpty);
+    expect(spoken, isEmpty);
+    // Explicit signer confirmation is required before transcript/speech.
+    controller.confirmCurrentSubtitle();
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.conversationTranscript.length, 1);
+    expect(controller.conversationTranscript.first.confirmed, isTrue);
+    expect(spoken, ['I need water.']);
+    // Buffer resets automatically after commit so Sentence 1 cannot bleed into Sentence 2.
+    expect(controller.temporalBufferedFrames, 0);
+
+    // Verify editing transcript notifies listeners even though length stays 1.
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+    controller.editTranscriptEntry(
+      controller.conversationTranscript.first.id,
+      'Edited sentence one.',
+    );
+    expect(notifications, 1);
+    expect(controller.conversationTranscript.first.englishText, 'Edited sentence one.');
+
+    // Utterance 2 starts cleanly with empty prior buffer.
+    for (var i = 0; i < 4; i++) {
+      controller.processConversationInferenceForTest(
+        hands: [HandObservation.fromMediaPipe(shiftedHand(i * 0.06), 'Right')],
+        timestampMs: 2000 + i * 60,
+      );
+    }
+    expect(controller.temporalBufferedFrames, 4);
+
+    controller.dispose();
+  });
+}
+
+class _SequenceCountingContinuousBackend implements ContinuousTranslationBackend {
+  @override
+  String get modelVersion => 'test-continuous-seq-v1';
+
+  @override
+  List<String> get supportedDomains => const ['general'];
+
+  @override
+  ContinuousTranslationResult? translateSequence({
+    required List<List<double>> sequenceFrames,
+    required List<String> observedTokens,
+    required bool isPartial,
+    double threshold = 0.6,
+  }) {
+    return ContinuousTranslationResult(
+      englishText: 'I need water.',
+      signTokens: const ['i', 'need', 'water'],
+      confidence: 0.92,
+      isUncertain: false,
+      isPartial: isPartial,
+      modelVersion: modelVersion,
+    );
+  }
 }
 
 class _TestContinuousBackend implements ContinuousTranslationBackend {

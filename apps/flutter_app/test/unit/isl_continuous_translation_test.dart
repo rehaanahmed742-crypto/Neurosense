@@ -62,16 +62,15 @@ class _FakeVideoSource implements LocalVideoLandmarkSource {
   }
 }
 
-File _locateParityFixture() {
-  for (final candidate in const [
-    '../../tests/fixtures/isl_multimodal_parity.json',
-    'tests/fixtures/isl_multimodal_parity.json',
-  ]) {
-    final f = File(candidate);
+File _locateRepoFile(String relativeFromRepoRoot) {
+  for (final prefix in const ['../../', '']) {
+    final f = File('$prefix$relativeFromRepoRoot');
     if (f.existsSync()) return f;
   }
-  throw StateError('Could not locate tests/fixtures/isl_multimodal_parity.json');
+  throw StateError('Could not locate $relativeFromRepoRoot');
 }
+
+File _locateParityFixture() => _locateRepoFile('tests/fixtures/isl_multimodal_parity.json');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -261,5 +260,184 @@ void main() {
     expect(okRes.toVtt(), startsWith('WEBVTT'));
     expect(okRes.toVtt(), contains('00:00:01.000 --> 00:00:03.200'));
     expect(okRes.toPlainText(), 'Please call the doctor.\nPlease call the doctor.');
+  });
+
+  test('ContinuousSignSegmenter supports neural sequenceMode pause & manual finalization and spurious jitter reset', () {
+    final seg = ContinuousSignSegmenter(
+      pauseBoundaryMs: 500,
+      minActiveFramesForAutoFinalize: 4,
+    );
+
+    // Spurious 2-frame jitter without reaching minActiveFramesForAutoFinalize resets on pause.
+    seg.observeFrame(timestampMs: 100, hasHands: true, motionEnergy: 0.05, sequenceMode: true);
+    seg.observeFrame(timestampMs: 160, hasHands: true, motionEnergy: 0.05, sequenceMode: true);
+    final jitterEnd = seg.observeFrame(timestampMs: 800, hasHands: false, motionEnergy: 0.0, sequenceMode: true);
+    expect(jitterEnd.didFinalize, isFalse);
+    expect(jitterEnd.phase, ContinuousSigningPhase.idle);
+
+    // Sustained signing >= 4 active frames enters partialRecognition and auto-finalizes on pause!
+    for (var i = 0; i < 4; i++) {
+      final snap = seg.observeFrame(
+        timestampMs: 1000 + i * 60,
+        hasHands: true,
+        motionEnergy: 0.05,
+        sequenceMode: true,
+      );
+      if (i == 3) {
+        expect(snap.phase, ContinuousSigningPhase.partialRecognition);
+      }
+    }
+    final boundarySnap = seg.observeFrame(
+      timestampMs: 1500,
+      hasHands: false,
+      motionEnergy: 0.0,
+      sequenceMode: true,
+    );
+    expect(boundarySnap.phase, ContinuousSigningPhase.utteranceBoundary);
+    expect(boundarySnap.didFinalize, isFalse);
+
+    final finalSnap = seg.observeFrame(
+      timestampMs: 1750,
+      hasHands: false,
+      motionEnergy: 0.0,
+      sequenceMode: true,
+    );
+    expect(finalSnap.didFinalize, isTrue);
+    expect(finalSnap.phase, ContinuousSigningPhase.finalizedUtterance);
+
+    // Manual finishUtterance also finalizes active sequence when sequenceMode is active.
+    seg.observeFrame(timestampMs: 2000, hasHands: true, motionEnergy: 0.05, sequenceMode: true);
+    final manual = seg.finishUtterance(timestampMs: 2100, requireTokens: false);
+    expect(manual.didFinalize, isTrue);
+    expect(manual.phase, ContinuousSigningPhase.finalizedUtterance);
+  });
+
+  test('TranslationSanityGuard never un-flags uncertain fallback messages', () {
+    final guarded = TranslationSanityGuard.validate(
+      rawEnglish: TranslationSanityGuard.uncertainFallbackMessage,
+      sourceTokens: const ['hello'],
+      confidence: 0.95,
+      threshold: 0.6,
+      isPartial: false,
+      modelVersion: 'test-v1',
+    );
+    expect(guarded.isUncertain, isTrue);
+    expect(guarded.englishText, TranslationSanityGuard.uncertainFallbackMessage);
+  });
+
+  test('Bundled ContinuousNeuralTranslatorBackend matches Python parity fixture across holistic, hands-only, and >64 resample cases', () {
+    final manifestFile = _locateRepoFile(
+      'apps/flutter_app/assets/models/isl-continuous-translator-v1.json',
+    );
+    final fixtureFile = _locateRepoFile(
+      'tests/fixtures/isl_continuous_model_parity.json',
+    );
+    final manifest = jsonDecode(manifestFile.readAsStringSync()) as Map<String, dynamic>;
+    final backend = ContinuousNeuralTranslatorBackend.fromManifest(manifest);
+    final fixture = jsonDecode(fixtureFile.readAsStringSync()) as Map<String, dynamic>;
+    final cases = (fixture['cases'] as List<dynamic>).cast<Map<String, dynamic>>();
+    expect(cases, isNotEmpty);
+
+    final sw = Stopwatch()..start();
+    for (final c in cases) {
+      final frames = (c['frames'] as List<dynamic>)
+          .map(
+            (row) => (row as List<dynamic>)
+                .map((v) => (v as num).toDouble())
+                .toList(growable: false),
+          )
+          .toList(growable: false);
+      final expected = c['expected'] as Map<String, dynamic>;
+      final actual = backend.forwardDetailedForTest(frames);
+
+      expect(actual.english, expected['english'], reason: 'English mismatch on ${c['name']}');
+      expect(actual.decodedTokens, (expected['decoded_tokens'] as List<dynamic>).cast<String>(),
+          reason: 'Decoded tokens mismatch on ${c['name']}');
+      expect(actual.ctcTokens, (expected['ctc_tokens'] as List<dynamic>).cast<String>(),
+          reason: 'CTC tokens mismatch on ${c['name']}');
+      expect(actual.seqConfidence, closeTo((expected['seq_confidence'] as num).toDouble(), 5e-4),
+          reason: 'Seq confidence mismatch on ${c['name']}');
+      expect(actual.ctcConfidence, closeTo((expected['ctc_confidence'] as num).toDouble(), 5e-4),
+          reason: 'CTC confidence mismatch on ${c['name']}');
+
+      final expEnc = (expected['enc_mean_head'] as List<dynamic>).cast<num>();
+      for (var i = 0; i < expEnc.length; i++) {
+        expect(actual.encMeanHead[i], closeTo(expEnc[i].toDouble(), 2e-4),
+            reason: 'enc_mean_head[$i] mismatch on ${c['name']}');
+      }
+      final expLogits = (expected['first_step_logits_head'] as List<dynamic>).cast<num>();
+      for (var i = 0; i < expLogits.length; i++) {
+        expect(actual.firstStepLogitsHead[i], closeTo(expLogits[i].toDouble(), 1e-3),
+            reason: 'first_step_logits_head[$i] mismatch on ${c['name']}');
+      }
+    }
+    sw.stop();
+    expect(sw.elapsedMilliseconds, lessThan(2000));
+  });
+
+  test('P0: no-sign frames are rejected instead of producing a canned sentence', () async {
+    final manifestJson = _locateRepoFile(
+      'apps/flutter_app/assets/models/isl-continuous-translator-v1.json',
+    ).readAsStringSync();
+    final service = ContinuousIslTranslationService(
+      assetLoader: (_) async => manifestJson,
+    );
+    expect(await service.load(), IslModelAvailability.available);
+
+    // No hand evidence at feature indices 84/85: byte-for-byte empty input.
+    final noSign = List<List<double>>.generate(
+      64,
+      (_) => List<double>.filled(115, 0.0),
+      growable: false,
+    );
+    final result = await service.translate(
+      sequenceFrames: noSign,
+      observedTokens: const [],
+      isPartial: false,
+      threshold: 0.6,
+    );
+    expect(result, isNotNull);
+    expect(result!.isUncertain, isTrue);
+    expect(result.uncertaintyReason, 'no_sign_detected');
+    expect(result.englishText, TranslationSanityGuard.waitingForSigningMessage);
+    expect(result.englishText, isNot('Congratulations.'));
+    service.disposeWorker();
+  });
+
+  test('ContinuousIslTranslationService.translateAsync executes off-UI worker isolate cleanly', () async {
+    final manifestJson = _locateRepoFile(
+      'apps/flutter_app/assets/models/isl-continuous-translator-v1.json',
+    ).readAsStringSync();
+    final fixture = jsonDecode(
+      _locateRepoFile('tests/fixtures/isl_continuous_model_parity.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final firstCase = (fixture['cases'] as List<dynamic>).first as Map<String, dynamic>;
+    final frames = (firstCase['frames'] as List<dynamic>)
+        .map(
+          (row) => (row as List<dynamic>)
+              .map((v) => (v as num).toDouble())
+              .toList(growable: false),
+        )
+        .toList(growable: false);
+    final expected = firstCase['expected'] as Map<String, dynamic>;
+
+    final service = ContinuousIslTranslationService(
+      assetLoader: (_) async => manifestJson,
+    );
+    final avail = await service.load();
+    expect(avail, IslModelAvailability.available);
+    expect(service.usesNeuralBackend, isTrue);
+
+    final res = await service.translateAsync(
+      sequenceFrames: frames,
+      observedTokens: const [],
+      isPartial: false,
+      threshold: 0.5,
+    );
+    expect(res, isNotNull);
+    expect(res!.englishText, expected['english']);
+    expect(res.signTokens, (expected['ctc_tokens'] as List<dynamic>).cast<String>());
+
+    service.disposeWorker();
   });
 }

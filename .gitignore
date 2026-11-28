@@ -27,6 +27,7 @@ htmlcov/
 venv/
 .venv/
 .python_pkgs/
+.python312_torch/
 env/
 .python-version
 

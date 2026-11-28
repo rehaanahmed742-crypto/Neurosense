@@ -311,7 +311,7 @@ class GestureMindController extends ChangeNotifier {
         _speechRecognizer = speechRecognizer ?? PluginSpeechRecognizer(),
         _temporalBuffer = temporalBuffer ?? TemporalLandmarkBuffer(),
         _multimodalBuffer = TemporalLandmarkBuffer(
-          maxFrames: TemporalLandmarkBuffer.defaultMaxFrames,
+          maxFrames: 240,
           featureDim: MultimodalSignFeatureExtractor.featureDim,
         ),
         _signStabilizer = signStabilizer ?? TemporalSignStabilizer(),
@@ -337,6 +337,8 @@ class GestureMindController extends ChangeNotifier {
   static const int _maxBridgeTurns = 30;
   static const int _maxTranscriptEntries = 40;
   static const Duration _feedbackCooldown = Duration(milliseconds: 1500);
+  static const Duration _livePartialTranslateInterval =
+      Duration(milliseconds: 350);
 
   late final AppLifecycleListener _lifecycleListener;
 
@@ -483,11 +485,16 @@ class GestureMindController extends ChangeNotifier {
       <List<ConversationTranscriptEntry>>[];
   bool showRawSignTokens = false;
   bool autoFinalizeUtterances = true;
+  /// When enabled, speech happens only AFTER the signer explicitly confirms a
+  /// sentence. It never speaks an unverified model draft (P0 safety rule).
   bool autoSpeakConfirmedTranslation = false;
   bool experimentalSequenceAssist = false;
   List<double>? _lastBimanualForMotion;
   String? _lastSpokenSubtitleKey;
   DateTime? _lastSpokenSubtitleAt;
+  int _continuousGeneration = 0;
+  bool _inFlightContinuousTranslate = false;
+  DateTime? _lastPartialTranslateAt;
 
   final List<BridgeTurn> _bridgeTurns = <BridgeTurn>[];
   bool isHearingMicListening = false;
@@ -734,6 +741,9 @@ class GestureMindController extends ChangeNotifier {
     _multimodalBuffer.reset();
     _signStabilizer.reset();
     _continuousSegmenter.reset();
+    _continuousGeneration++;
+    _inFlightContinuousTranslate = false;
+    _lastPartialTranslateAt = null;
     _lastIslTimestamp = -1;
     _lastFeatures = null;
     _lastBimanualForMotion = null;
@@ -1113,14 +1123,22 @@ class GestureMindController extends ChangeNotifier {
   /// Manually finishes the active continuous utterance (accessible fallback).
   void finishCurrentUtterance() {
     if (_disposed) return;
+    final hasContinuousBackend = _continuousTranslationService.isAvailable;
     final finalized = _continuousSegmenter.finishUtterance(
       timestampMs: _lastIslTimestamp > 0 ? _lastIslTimestamp : 0,
+      requireTokens: !hasContinuousBackend,
     );
     signingPhase = finalized.phase;
+    _continuousGeneration++;
+    _lastPartialTranslateAt = null;
     if (finalized.didFinalize) {
       _commitFinalizedUtterance(finalized.finalizedTokens);
+    } else if (hasContinuousBackend && _multimodalBuffer.hasValidWindow) {
+      _commitFinalizedUtterance(const []);
     } else if (liveSubtitle.hasText &&
         liveSubtitle.status == SubtitleStatus.partial) {
+      _multimodalBuffer.reset();
+      _lastBimanualForMotion = null;
       liveSubtitle = LiveSubtitleState(
         status: SubtitleStatus.finalized,
         provenance: liveSubtitle.provenance,
@@ -1130,45 +1148,47 @@ class GestureMindController extends ChangeNotifier {
         utteranceId: liveSubtitle.utteranceId,
         modelVersion: liveSubtitle.modelVersion,
       );
+      // Draft only: an unverified model result must not enter the confirmed
+      // transcript and must not be spoken without explicit signer action.
+      if (liveSubtitle.provenance ==
+          TranslationProvenance.continuousModelTranslation) {
+        liveSubtitle = LiveSubtitleState(
+          status: liveSubtitle.status,
+          provenance: liveSubtitle.provenance,
+          englishText: liveSubtitle.englishText,
+          signTokens: liveSubtitle.signTokens,
+          confidence: liveSubtitle.confidence,
+          utteranceId: liveSubtitle.utteranceId,
+          modelVersion: liveSubtitle.modelVersion,
+          statusDetail: 'Unverified draft — confirm to add to the transcript.',
+        );
+      }
+    } else {
+      _multimodalBuffer.reset();
+      _lastBimanualForMotion = null;
     }
     _safeNotifyListeners();
   }
 
   void _commitFinalizedUtterance(List<String> tokens) {
+    final seqFrames = _multimodalBuffer.sequence().frames;
+    _multimodalBuffer.reset();
+    _lastBimanualForMotion = null;
+    _commitFinalizedUtteranceWithFramesSync(seqFrames, tokens);
+  }
+
+  void _commitFinalizedUtteranceWithFramesSync(
+    List<List<double>> seqFrames,
+    List<String> tokens,
+  ) {
     if (_continuousTranslationService.isAvailable) {
       final result = _continuousTranslationService.translate(
-        sequenceFrames: _multimodalBuffer.sequence().frames,
+        sequenceFrames: seqFrames,
         observedTokens: tokens,
         isPartial: false,
         threshold: confidenceThreshold,
       );
-      if (result != null) {
-        liveSubtitle = LiveSubtitleState(
-          status: result.isUncertain
-              ? SubtitleStatus.uncertain
-              : SubtitleStatus.finalized,
-          provenance: TranslationProvenance.continuousModelTranslation,
-          englishText: result.englishText,
-          signTokens: result.signTokens,
-          confidence: result.confidence,
-          utteranceId: _continuousSegmenter.utteranceId,
-          modelVersion: result.modelVersion,
-          statusDetail: result.uncertaintyReason,
-        );
-        if (!result.isUncertain) {
-          _appendTranscriptEntry(
-            englishText: result.englishText,
-            signTokens: result.signTokens,
-            provenance: TranslationProvenance.continuousModelTranslation,
-            confirmed: false,
-            modelVersion: result.modelVersion,
-          );
-          if (autoSpeakConfirmedTranslation) {
-            unawaited(_speakGuardedSubtitle(result.englishText));
-          }
-        }
-        return;
-      }
+      if (_applyFinalizedTranslationResult(result)) return;
     }
 
     if (experimentalSequenceAssist && tokens.isNotEmpty) {
@@ -1188,6 +1208,56 @@ class GestureMindController extends ChangeNotifier {
     }
 
     liveSubtitle = _idleOrUnavailableSubtitle();
+  }
+
+  void _commitFinalizedUtteranceAsync(
+    List<List<double>> seqFrames,
+    List<String> tokens, {
+    required int sessionGen,
+    required int continuousGen,
+  }) {
+    unawaited(
+      _continuousTranslationService
+          .translateAsync(
+            sequenceFrames: seqFrames,
+            observedTokens: tokens,
+            isPartial: false,
+            threshold: confidenceThreshold,
+          )
+          .then((result) {
+        if (_disposed ||
+            sessionGen != _generation ||
+            continuousGen != _continuousGeneration) {
+          return;
+        }
+        if (!_applyFinalizedTranslationResult(result)) {
+          liveSubtitle = _idleOrUnavailableSubtitle();
+        }
+        _safeNotifyListeners();
+      }),
+    );
+  }
+
+  bool _applyFinalizedTranslationResult(ContinuousTranslationResult? result) {
+    if (result == null) return false;
+    // A model-finalized sentence is a DRAFT, never a confirmed transcript
+    // entry and never speakable until the signer explicitly confirms it.
+    // This is deliberately independent of [autoSpeakConfirmedTranslation]:
+    // no automatic speech of unverified translations is permitted (P0).
+    liveSubtitle = LiveSubtitleState(
+      status:
+          result.isUncertain ? SubtitleStatus.uncertain : SubtitleStatus.finalized,
+      provenance: TranslationProvenance.continuousModelTranslation,
+      englishText: result.englishText,
+      signTokens: result.signTokens,
+      confidence: result.confidence,
+      utteranceId: _continuousSegmenter.utteranceId,
+      modelVersion: result.modelVersion,
+      statusDetail: result.isUncertain
+          ? result.uncertaintyReason
+          : 'Unverified draft — confirm to add to the transcript.',
+    );
+    return true;
   }
 
   /// Confirms the active subtitle into [conversationTranscript] and bridge thread.
@@ -1217,7 +1287,8 @@ class GestureMindController extends ChangeNotifier {
     );
     recordSignerTurn(sub.englishText);
     _safeNotifyListeners();
-    if (speak) {
+    // Speech is gated on explicit signer confirmation, never on model output.
+    if (speak || autoSpeakConfirmedTranslation) {
       unawaited(_speakGuardedSubtitle(sub.englishText, rate: rate));
     }
   }
@@ -1232,7 +1303,8 @@ class GestureMindController extends ChangeNotifier {
       provenance: TranslationProvenance.userCorrected,
       englishText: trimmed,
       signTokens: liveSubtitle.signTokens,
-      confidence: 1.0,
+      // Never fabricate confidence: a user edit is not a model measurement.
+      confidence: liveSubtitle.confidence,
       utteranceId: liveSubtitle.utteranceId,
       modelVersion: liveSubtitle.modelVersion,
     );
@@ -1297,7 +1369,10 @@ class GestureMindController extends ChangeNotifier {
   Future<bool> _speakGuardedSubtitle(String text, {double rate = 1.0}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty ||
-        trimmed == TranslationSanityGuard.uncertainFallbackMessage) {
+        trimmed == TranslationSanityGuard.uncertainFallbackMessage ||
+        trimmed == TranslationSanityGuard.waitingForSigningMessage ||
+        trimmed == TranslationSanityGuard.partialRecognitionMessage ||
+        trimmed == TranslationSanityGuard.unsupportedSigningMessage) {
       return false;
     }
     final now = _now();
@@ -1317,10 +1392,10 @@ class GestureMindController extends ChangeNotifier {
     if (liveSubtitle.isSpeakable) {
       return _speakGuardedSubtitle(liveSubtitle.englishText, rate: rate);
     }
+    // Only user-confirmed/edited entries may be spoken from history.
+    // An unverified continuous-model draft is never spoken implicitly.
     for (final entry in _conversationTranscript.reversed) {
-      if (entry.confirmed ||
-          entry.provenance == TranslationProvenance.continuousModelTranslation ||
-          entry.provenance == TranslationProvenance.userCorrected) {
+      if (entry.confirmed) {
         return _speakGuardedSubtitle(entry.englishText, rate: rate);
       }
     }
@@ -1330,6 +1405,7 @@ class GestureMindController extends ChangeNotifier {
   Future<bool> speakFullConversationTranscript({double rate = 1.0}) async {
     if (_disposed || _conversationTranscript.isEmpty) return false;
     final joined = _conversationTranscript
+        .where((e) => e.confirmed)
         .map((e) => e.englishText.trim())
         .where((e) => e.isNotEmpty)
         .join('. ');
@@ -1364,6 +1440,7 @@ class GestureMindController extends ChangeNotifier {
       hasHands: res.hasAnyHand,
       motionEnergy: res.motionEnergy,
       observedToken: observedTokens.isNotEmpty ? observedTokens.last : null,
+      allowAsyncWorker: false,
     );
     _safeNotifyListeners();
   }
@@ -1668,6 +1745,12 @@ class GestureMindController extends ChangeNotifier {
 
       _cameraStarted = true;
       status = GestureMindStatus.running;
+      if (isConversationMode &&
+          liveSubtitle.status != SubtitleStatus.finalized &&
+          liveSubtitle.status != SubtitleStatus.userCorrected &&
+          liveSubtitle.status != SubtitleStatus.confirmed) {
+        liveSubtitle = _idleOrUnavailableSubtitle();
+      }
       _safeNotifyListeners();
     } catch (error) {
       await _disposeInitArtifacts(createdCamera, createdLandmarker);
@@ -2066,6 +2149,7 @@ class GestureMindController extends ChangeNotifier {
         hasHands: hasHands,
         motionEnergy: motionEnergy,
         observedToken: experimentalToken,
+        allowAsyncWorker: true,
       );
       _notifyThrottled();
       return;
@@ -2076,6 +2160,7 @@ class GestureMindController extends ChangeNotifier {
       hasHands: hasHands,
       motionEnergy: motionEnergy,
       observedToken: null,
+      allowAsyncWorker: true,
     );
     _notifyThrottled();
   }
@@ -2085,23 +2170,40 @@ class GestureMindController extends ChangeNotifier {
     required bool hasHands,
     required double motionEnergy,
     String? observedToken,
+    bool allowAsyncWorker = false,
   }) {
+    final continuousAvailable = _continuousTranslationService.isAvailable;
     final seg = _continuousSegmenter.observeFrame(
       timestampMs: timestampMs,
       hasHands: hasHands,
       motionEnergy: motionEnergy,
       token: observedToken,
+      sequenceMode: continuousAvailable,
     );
     signingPhase = seg.phase;
 
     if (seg.didFinalize) {
       if (autoFinalizeUtterances) {
-        _commitFinalizedUtterance(seg.finalizedTokens);
+        final seqFrames = _multimodalBuffer.sequence().frames;
+        _multimodalBuffer.reset();
+        _lastBimanualForMotion = null;
+        _lastPartialTranslateAt = null;
+        final contGen = ++_continuousGeneration;
+        if (allowAsyncWorker && _continuousTranslationService.usesNeuralBackend) {
+          _commitFinalizedUtteranceAsync(
+            seqFrames,
+            seg.finalizedTokens,
+            sessionGen: _generation,
+            continuousGen: contGen,
+          );
+        } else {
+          _commitFinalizedUtteranceWithFramesSync(seqFrames, seg.finalizedTokens);
+        }
       }
       return;
     }
 
-    if (!_continuousTranslationService.isAvailable) {
+    if (!continuousAvailable) {
       if (experimentalSequenceAssist && seg.activeTokens.isNotEmpty) {
         final joined = seg.activeTokens.map(formatSignLabel).join(' · ');
         liveSubtitle = LiveSubtitleState(
@@ -2124,14 +2226,74 @@ class GestureMindController extends ChangeNotifier {
     }
 
     if (!hasHands && seg.phase == ContinuousSigningPhase.idle) {
+      _multimodalBuffer.reset();
+      _lastBimanualForMotion = null;
+      _lastPartialTranslateAt = null;
       if (liveSubtitle.status == SubtitleStatus.partial) {
         liveSubtitle = _idleOrUnavailableSubtitle();
       }
       return;
     }
 
+    final seq = _multimodalBuffer.sequence();
+    final minValidFrames =
+        _continuousTranslationService.usesNeuralBackend ? 4 : 1;
+    if (seq.validFrameCount < minValidFrames) {
+      return;
+    }
+
+    if (allowAsyncWorker && _continuousTranslationService.usesNeuralBackend) {
+      final now = _now();
+      if (_inFlightContinuousTranslate ||
+          (_lastPartialTranslateAt != null &&
+              now.difference(_lastPartialTranslateAt!) <
+                  _livePartialTranslateInterval)) {
+        return;
+      }
+      _inFlightContinuousTranslate = true;
+      _lastPartialTranslateAt = now;
+      final sessionGen = _generation;
+      final contGen = _continuousGeneration;
+      final utteranceId = seg.utteranceId;
+      unawaited(
+        _continuousTranslationService
+            .translateAsync(
+              sequenceFrames: seq.frames,
+              observedTokens: seg.activeTokens,
+              isPartial: true,
+              threshold: confidenceThreshold,
+            )
+            .then((res) {
+          if (_disposed ||
+              sessionGen != _generation ||
+              contGen != _continuousGeneration ||
+              signingPhase == ContinuousSigningPhase.finalizedUtterance) {
+            return;
+          }
+          if (res != null) {
+            liveSubtitle = LiveSubtitleState(
+              status: res.isUncertain
+                  ? SubtitleStatus.uncertain
+                  : SubtitleStatus.partial,
+              provenance: TranslationProvenance.continuousModelTranslation,
+              englishText: res.englishText,
+              signTokens: res.signTokens,
+              confidence: res.confidence,
+              utteranceId: utteranceId,
+              modelVersion: res.modelVersion,
+              statusDetail: res.uncertaintyReason,
+            );
+            _notifyThrottled();
+          }
+        }).whenComplete(() {
+          _inFlightContinuousTranslate = false;
+        }),
+      );
+      return;
+    }
+
     final res = _continuousTranslationService.translate(
-      sequenceFrames: _multimodalBuffer.sequence().frames,
+      sequenceFrames: seq.frames,
       observedTokens: seg.activeTokens,
       isPartial: true,
       threshold: confidenceThreshold,
@@ -2301,7 +2463,37 @@ class GestureMindController extends ChangeNotifier {
     confidenceThreshold = _thresholds[(index + 1) % _thresholds.length];
     final features = _lastFeatures;
     if (_isSignLanguageMode) {
-      if (_isPrototypeModeActive) {
+      if (isConversationMode) {
+        final seq = _multimodalBuffer.sequence();
+        if (_continuousTranslationService.isAvailable &&
+            seq.validFrameCount >= 4) {
+          final isPartial =
+              liveSubtitle.status == SubtitleStatus.partial ||
+              signingPhase != ContinuousSigningPhase.finalizedUtterance;
+          final res = _continuousTranslationService.translate(
+            sequenceFrames: seq.frames,
+            observedTokens: _continuousSegmenter.activeTokens,
+            isPartial: isPartial,
+            threshold: confidenceThreshold,
+          );
+          if (res != null) {
+            liveSubtitle = LiveSubtitleState(
+              status: res.isUncertain
+                  ? SubtitleStatus.uncertain
+                  : (isPartial
+                      ? SubtitleStatus.partial
+                      : SubtitleStatus.finalized),
+              provenance: TranslationProvenance.continuousModelTranslation,
+              englishText: res.englishText,
+              signTokens: res.signTokens,
+              confidence: res.confidence,
+              utteranceId: _continuousSegmenter.utteranceId,
+              modelVersion: res.modelVersion,
+              statusDetail: res.uncertaintyReason,
+            );
+          }
+        }
+      } else if (_isPrototypeModeActive) {
         final protoService = _activeProtoService;
         if (features != null &&
             protoService != null &&
@@ -2417,6 +2609,7 @@ class GestureMindController extends ChangeNotifier {
     _multimodalBuffer.cancel();
     _signStabilizer.reset();
     _continuousSegmenter.reset();
+    _continuousTranslationService.disposeWorker();
     _frameMetadata.clear();
     _lifecycleListener.dispose();
     overlayListenable.dispose();

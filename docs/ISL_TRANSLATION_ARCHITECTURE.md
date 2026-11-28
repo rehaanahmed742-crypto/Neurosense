@@ -51,4 +51,4 @@ Camera Frame (YUV420)
 ## 5. Mobile Deployment Format
 
 - **Target Runtime:** TFLite / LiteRT (`org.tensorflow:tensorflow-lite:2.16.1`, already linked in `build.gradle.kts`) for a quantized Temporal CNN + BiGRU CTC encoder and compact Seq2Seq decoder (`isl-continuous-translator-v1`), keeping `<= 25 MiB` footprint alongside existing bundled JSON/TFLite models.
-- **Current Bundle Status:** `isl-continuous-translator-v1` is **Unavailable** pending dataset download and training approval (`docs/ISL_TRANSLATION_DATASET_RESEARCH.md`).
+- **Current Bundle Status:** `isl-continuous-translator-v1` is **trained and bundled** but is a **closed-set 100-sentence ISL-CSLTR recogniser**, not unrestricted translation. It has no medical vocabulary and no measured OOD rejection; see `docs/ISL_TRANSLATION_CRITICAL_AUDIT.md`. The claim "Unavailable pending training" in earlier docs is obsolete.

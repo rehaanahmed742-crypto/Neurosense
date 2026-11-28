@@ -94,7 +94,9 @@ class ContinuousSegmentSnapshot {
 ///
 /// Prevents treating every frame as a new sign, preserves intentional repeated
 /// signs when separated by a blank/transition, tracks active vs pause
-/// boundaries using real timestamps, and supports manual [finishUtterance].
+/// boundaries using real timestamps, supports both token-driven experimental
+/// mode and end-to-end neural sequence mode (`sequenceMode: true`), and
+/// supports manual [finishUtterance].
 class ContinuousSignSegmenter {
   ContinuousSignSegmenter({
     this.motionOnsetThreshold = 0.018,
@@ -125,19 +127,21 @@ class ContinuousSignSegmenter {
   List<String> get activeTokens => List<String>.unmodifiable(_tokens);
   int get utteranceId => _utteranceCounter;
 
-  /// Observes one timestamped frame with [hasHands], [motionEnergy], and an
-  /// optional recognized [token] (pass `null` for blank / transition frames).
+  /// Observes one timestamped frame with [hasHands], [motionEnergy], an
+  /// optional recognized [token] (pass `null` for blank / transition frames),
+  /// and [sequenceMode] when an end-to-end neural translator handles decoding.
   ContinuousSegmentSnapshot observeFrame({
     required int timestampMs,
     required bool hasHands,
     required double motionEnergy,
     String? token,
     bool isUncertain = false,
+    bool sequenceMode = false,
   }) {
     final normalizedToken = _normalizeToken(token);
     final isMoving = hasHands && motionEnergy >= motionOnsetThreshold;
 
-    if (!hasHands && _tokens.isEmpty && _activeFrameCount == 0) {
+    if (!hasHands && _tokens.isEmpty && _activeFrameCount == 0 && _utteranceStartMs == null) {
       _phase = ContinuousSigningPhase.idle;
       return ContinuousSegmentSnapshot(
         phase: _phase,
@@ -161,7 +165,25 @@ class ContinuousSignSegmenter {
       final maxReached = totalDuration >= maxUtteranceMs;
       if ((pauseReached || maxReached) &&
           (_tokens.isNotEmpty || _activeFrameCount >= minActiveFramesForAutoFinalize)) {
-        return _finalizeInternal(timestampMs, motionEnergy);
+        return _finalizeInternal(
+          timestampMs,
+          motionEnergy,
+          requireTokens: !sequenceMode,
+        );
+      }
+      if (!hasHands && silenceDuration >= pauseBoundaryMs && _tokens.isEmpty) {
+        // Spurious short jitter without sustained signing resets cleanly to idle.
+        reset();
+        return ContinuousSegmentSnapshot(
+          phase: _phase,
+          activeTokens: const [],
+          finalizedTokens: const [],
+          utteranceId: _utteranceCounter,
+          motionEnergy: motionEnergy,
+          uncertainCount: 0,
+          startedAtMs: null,
+          lastUpdatedAtMs: timestampMs,
+        );
       }
     }
 
@@ -177,7 +199,7 @@ class ContinuousSignSegmenter {
         _phase = ContinuousSigningPhase.signingStarted;
       }
 
-      if (isMoving || normalizedToken != null) {
+      if (isMoving || normalizedToken != null || (sequenceMode && _activeFrameCount == 0)) {
         _lastActiveMs = timestampMs;
         _activeFrameCount++;
       } else {
@@ -192,9 +214,13 @@ class ContinuousSignSegmenter {
             _phase = ContinuousSigningPhase.uncertain;
           }
         } else if (_tokens.isEmpty) {
-          _phase = isMoving
-              ? ContinuousSigningPhase.signingInProgress
-              : ContinuousSigningPhase.signingStarted;
+          if (sequenceMode && _activeFrameCount >= minActiveFramesForAutoFinalize) {
+            _phase = ContinuousSigningPhase.partialRecognition;
+          } else {
+            _phase = isMoving
+                ? ContinuousSigningPhase.signingInProgress
+                : ContinuousSigningPhase.signingStarted;
+          }
         }
       } else {
         final canEmitRepeat = _lastCommittedToken == normalizedToken &&
@@ -213,7 +239,9 @@ class ContinuousSignSegmenter {
     } else if (_utteranceStartMs != null) {
       _sawBlankSinceLastToken = true;
       final silenceDuration = timestampMs - (_lastActiveMs ?? timestampMs);
-      if (_tokens.isNotEmpty && silenceDuration >= pauseBoundaryMs ~/ 2) {
+      if ((_tokens.isNotEmpty ||
+              (sequenceMode && _activeFrameCount >= minActiveFramesForAutoFinalize)) &&
+          silenceDuration >= pauseBoundaryMs ~/ 2) {
         _phase = ContinuousSigningPhase.utteranceBoundary;
       }
     }
@@ -231,7 +259,11 @@ class ContinuousSignSegmenter {
   }
 
   /// Manually finalizes the active utterance (used by "Finish sentence" button).
-  ContinuousSegmentSnapshot finishUtterance({int? timestampMs, double motionEnergy = 0.0}) {
+  ContinuousSegmentSnapshot finishUtterance({
+    int? timestampMs,
+    double motionEnergy = 0.0,
+    bool requireTokens = true,
+  }) {
     final ts = timestampMs ?? _lastActiveMs ?? 0;
     if (_tokens.isEmpty && _activeFrameCount == 0) {
       _phase = ContinuousSigningPhase.idle;
@@ -246,14 +278,24 @@ class ContinuousSignSegmenter {
         lastUpdatedAtMs: ts,
       );
     }
-    return _finalizeInternal(ts, motionEnergy);
+    return _finalizeInternal(
+      ts,
+      motionEnergy,
+      requireTokens: requireTokens,
+    );
   }
 
-  ContinuousSegmentSnapshot _finalizeInternal(int timestampMs, double motionEnergy) {
+  ContinuousSegmentSnapshot _finalizeInternal(
+    int timestampMs,
+    double motionEnergy, {
+    required bool requireTokens,
+  }) {
     final finalized = List<String>.unmodifiable(_tokens);
-    final phase = finalized.isEmpty
-        ? ContinuousSigningPhase.uncertain
-        : ContinuousSigningPhase.finalizedUtterance;
+    final hasSequence = !requireTokens && _activeFrameCount > 0;
+    final didFinalize = finalized.isNotEmpty || hasSequence;
+    final phase = didFinalize
+        ? ContinuousSigningPhase.finalizedUtterance
+        : ContinuousSigningPhase.uncertain;
     final currentId = _utteranceCounter;
     final started = _utteranceStartMs;
 
@@ -276,7 +318,7 @@ class ContinuousSignSegmenter {
       uncertainCount: 0,
       startedAtMs: started,
       lastUpdatedAtMs: timestampMs,
-      didFinalize: finalized.isNotEmpty,
+      didFinalize: didFinalize,
     );
   }
 

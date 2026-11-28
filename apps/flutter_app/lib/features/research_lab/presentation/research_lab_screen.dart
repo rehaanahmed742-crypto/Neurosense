@@ -431,17 +431,20 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
     name: 'ISL Continuous Sentence Recognition & English Translation',
     modelId: 'isl-continuous-translator-v1',
     module: 'GestureMind (Live ISL)',
-    deploymentStatus: 'Unavailable (Awaiting Dataset & Training Approval)',
-    tone: StatusTone.neutral,
-    deviceVerification: 'Not trained / not bundled',
+    deploymentStatus: 'Trained & Experimental',
+    tone: StatusTone.warning,
+    deviceVerification: 'Device-unverified',
     assetSummary:
-        'Expected isl-continuous-translator-v1.json + TFLite encoder (115-dim holistic pose+hands sequence) — not bundled yet',
+        'isl-continuous-translator-v1.json (2.13 MiB · 115-dim -> 142-dim canonical Conv1d+BiGRU+Bahdanau Seq2Seq+CTC, 208 EN / 229 CTC tokens · 68.89% holistic / 67.78% hands-only exact acc · 0.7302 / 0.7120 BLEU-4)',
     dataset:
-        'Candidate continuous corpora evaluated: ISLTranslate (31,222 pairs), iSign (118,228 pairs), ISL-CSLTR (700 videos) — pending approval & download',
-    license:
-        'Research evaluation only (CC BY 4.0 for ISL-CSLTR; CC BY-NC / CC BY-NC-SA 4.0 for ISLTranslate & iSign)',
+        'ISL-CSLTR continuous sentences (100 spoken sentences, 684 clean recordings; 509 train / 85 val / 90 test) + INCLUDE-50 train CTC stream',
+    license: 'CC BY 4.0',
     limitations:
-        'Not trained or deployed yet. Live ISL Conversation refuses to fabricate English sentences or substitute A–Z alphabet predictions while unbundled.',
+        'CLOSED SET: 100 memorised ISL-CSLTR sentences only — not unrestricted translation. '
+        '67.78% hands-only / 68.89% holistic exact accuracy is recall on held-out takes of those same '
+        'sentences, not unseen language. No doctor/surgeon/nurse/drug/hospital vocabulary. '
+        'OOD rejection is limited to no-sign detection; false-acceptance rate is unmeasured. '
+        'Output is an unverified draft until the signer confirms it; device-unverified.',
   ),
   ModelRegistryEntry(
     name: 'SafePath Monocular Depth',
@@ -596,6 +599,47 @@ final experimentReportsProvider = FutureProvider<List<ExperimentReport>>((ref) a
       // Missing prototype reports are surfaced honestly by the UI, never fabricated.
     }
   }
+  // Continuous ISL-to-English translator report (read report JSON cleanly
+  // without loading full float16 tensor weights on Research Lab screen open).
+  try {
+    await rootBundle.load('assets/models/isl-continuous-translator-v1.json');
+    final raw = jsonDecode(
+      await rootBundle.loadString('assets/reports/isl-continuous-translator-v1.json'),
+    ) as Map<String, dynamic>;
+    final metrics = raw['metrics'] as Map<String, dynamic>? ?? const {};
+    final split = raw['split'] as Map<String, dynamic>? ?? const {};
+    final bleu4 = (metrics['test_hands_only_bleu4'] as num?)?.toDouble() ??
+        (raw['macro_f1'] as num?)?.toDouble() ??
+        0.0;
+    final exactAcc = (metrics['test_hands_only_exact_acc'] as num?)?.toDouble() ??
+        (raw['accuracy'] as num?)?.toDouble() ??
+        0.0;
+    final enVocabSize = (metrics['en_vocab_size'] as num?)?.toInt() ?? 0;
+    reports.add(
+      ExperimentReport(
+        name: 'ISL Continuous Sentence Translator',
+        version: raw['model_version'] as String? ?? 'isl-continuous-translator-v1',
+        inputSize: 115,
+        experimentId:
+            raw['experiment_id'] as String? ?? 'isl-continuous-translator',
+        datasetSource:
+            raw['dataset_source'] as String? ?? 'ISL-CSLTR (CC BY 4.0)',
+        accuracy: exactAcc,
+        macroF1: bleu4,
+        secondaryMetricLabel: 'BLEU-4',
+        classCountOverride: enVocabSize > 0 ? enVocabSize : 100,
+        trainSamples: split['train_samples'] as int? ?? 0,
+        valSamples: split['val_samples'] as int? ?? 0,
+        testSamples: split['test_samples'] as int? ?? 0,
+        classes: const [],
+        confusionMatrix: const [],
+        trainedAt: raw['trained_at'] as String? ?? '',
+      ),
+    );
+  } catch (_) {
+    // Missing reports are surfaced honestly by the UI, never fabricated.
+  }
+
   return reports;
 });
 
@@ -745,8 +789,10 @@ class ResearchLabScreen extends ConsumerWidget {
               const StatusPill(label: 'Real committed experiments', tone: StatusTone.success),
               const SizedBox(height: AppTokens.spaceL),
               Text(
-                'Every figure below comes from a committed evaluation report and the '
-                'bundled model manifest. No metric is hardcoded.',
+                'Numeric metrics below are read from the committed evaluation report '
+                'and bundled model manifest. Registry summaries are descriptive text, '
+                'not measured results; where a capability is unverified, it is labelled '
+                'as such rather than claimed.',
                 style: theme.textTheme.bodyMedium,
               ),
               const SizedBox(height: AppTokens.spaceXL),

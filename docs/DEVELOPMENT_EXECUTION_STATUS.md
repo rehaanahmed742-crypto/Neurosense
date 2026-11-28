@@ -8,13 +8,20 @@
 
 ## 1. Current Checkpoint & Storage Snapshot
 
-- **Current Stage:** All 12 bundled local AI models/indices, **MindPicture 2.0**, **SafePath 2.0**, **GestureMind Live ISL Conversation Platform + Recorded Video Subtitle Architecture** (`SignCandidate` candidate/label sync, `115`-dim `isl-multimodal-holistic-v1` Python/Dart parity, `ContinuousSignSegmenter`, `TranslationSanityGuard`, camera-first `LIVE ENGLISH TRANSLATION` card, transcript undo/edit/speak, `RecordedVideoTranslationService` SRT/VTT/TXT export, two-way typed/voice replies, and Research Lab `isl-continuous-translator-v1` entry — with continuous sentence model honestly `Unavailable` awaiting dataset/training approval), **BioSense Deaf Sound Radar**, **SharedContext ICE / Cannot Speak Card**, **Multilingual TTS**, **Screen-Reader Audio Ducking**, **Simple / Care Mode**, **Volume-Button Hold Voice Mic**, and **Caregiver SOS** are **Implemented & Automated-Verified**; **Physical-Device Testing** and **Continuous ISL Dataset/Training + Updated Release APK** await owner approval.
+- **Current Stage:** P0 ISL translation-accuracy correction is **in progress**. The continuous model
+  `isl-continuous-translator-v1` is **trained and bundled** (not "Unavailable") but is a **closed set of 100
+  memorised ISL-CSLTR sentences** — not unrestricted translation, and not medical-capable. Root cause of the
+  reported unrelated sentences is confirmed and documented in
+  `docs/ISL_TRANSLATION_CRITICAL_AUDIT.md`. A no-sign rejection gate and confirmation/TTS gating have been
+  applied. All 12 other bundled models/indices and the rest of GestureMind, BioSense, SharedContext and
+  accessibility features are unchanged. **Physical-device testing, verified OOD data, retraining and the
+  final incremental APK build remain blocked/pending approval.**
 - **Storage Observed:**
-  - `/` (`/dev/nvme0n1p1`): `70G` total, `60G` used, `6.3G` free (`91%` used)
-  - `/home` (`/dev/nvme0n1p6`): `55G` total, `42G` used, `11G` free (`81%` used)
-  - `/run/media/irfan/0ADF-7DAE` (`/dev/sda1`): `60G` total, `45G` used, `15G` free (`75%` used)
+  - `/` (`/dev/nvme0n1p1`): `70G` total, `60G` used, `6.2G` free (`91%` used)
+  - `/home` (`/dev/nvme0n1p6`): `55G` total, `46G` used, `6.1G` free (`89%` used)
+  - `/run/media/irfan/0ADF-7DAE` (`/dev/sda1`): `60G` total, `48G` used, `12G` free (`81%` used)
 - **App Config:** `version: 0.1.0+1`, `applicationId = com.neurosense.neurosense_x`, `minSdk = 28`, `compileSdk = 37`
-- **Latest Release APK:** `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk` (`400 MiB` / `418.6 MB`, SHA-256 `5d96d2f1abfe60211c5e3a0449103a82cb4662d349e59bc843e3a777bec36084`, built incrementally in `435.1s` with all 14 model/index assets and 8 reports packaged)
+- **Latest Release APK on disk (21:35, pre-correction):** `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk`, `420,828,557` bytes, SHA-256 `46cff158…` (verified to contain the continuous model + report). The older `5d96d2f1…` / `418.6 MB` figure in prior docs is stale. **No APK has been rebuilt after the P0 safety corrections; final build requires explicit approval.**
 
 ---
 
@@ -38,7 +45,7 @@
 
 ---
 
-## 3. Verified Test & Parity Baseline (2026-11-28)
+## 3. Historical Test Baseline (2026-11-28 — prior claims, no retained log)
 
 | Suite | Result | Notes |
 |---|---|---|
@@ -49,3 +56,25 @@
 | JavaScript `node --test` | **3 / 3 passed** | `tests/javascript/*.test.js` |
 | Backend integration `unittest` | **8 / 8 passed** | FastAPI TestClient |
 | Android Kotlin compilation | **BUILD SUCCESSFUL** | `./gradlew compileDebugKotlin --no-daemon` |
+
+> These totals are carried forward from earlier sessions. No retained Flutter/Python run log exists in the
+> repository, and the Flutter/Dart toolchain is **not installed** in this session, so none of these totals was
+> re-verified after the P0 corrections. They are not presented as current results.
+
+---
+
+## 4. Current P0 checkpoint (this session)
+
+- **HEAD:** `9f2db76`; working tree has the pre-existing uncommitted work plus this session's corrections.
+  No history was rewritten and no user changes were discarded.
+- **Confirmed root cause:** closed-set 100-sentence ISL-CSLTR training, training-only 100-way sentence head,
+  forced beam-search decoding with uncalibrated confidence, no OOD abstention; all six reported outputs are
+  training labels or a one-token near-miss.
+- **Implemented:** model output is draft-only; transcript and TTS require explicit signer confirmation;
+  edits no longer fabricate confidence; no-sign frames are rejected; rejection messages are explicit;
+  `supported_domains` no longer claims medical support (manifest SHA `5145f86b…258fea`, weights unchanged);
+  Research Lab wording corrected; two regression tests added/updated.
+- **Verified this session:** Python reference reproduction (no-sign → "Congratulations." before guard);
+  manifest copies byte-identical; JSON parses; 0/90 held-out clips affected by the no-sign guard.
+- **Not verified:** Flutter analyze/test (toolchain absent), APK build, physical device, human ISL review.
+- **Next:** commit verified changes; request approval for final incremental APK build; owner device checklist.

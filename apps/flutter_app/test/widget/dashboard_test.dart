@@ -149,11 +149,12 @@ void main() {
       expect(find.text('MediaPipe Pose Landmarker Lite'), findsOneWidget);
       expect(find.text('ISL Prototype Encoder (10K Ready)'), findsOneWidget);
       expect(find.text('ASL Prototype Encoder'), findsOneWidget);
+      expect(find.text('ISL Continuous Sentence Translator'), findsOneWidget);
 
       // Live permissions reflected accurately.
       expect(find.text('Granted'), findsOneWidget);
       expect(find.text('Denied'), findsOneWidget);
-      expect(find.text('12 models local'), findsOneWidget);
+      expect(find.text('13 models local'), findsOneWidget);
 
       // All 7 modules shown.
       for (final name in [

@@ -65,3 +65,32 @@
 - GestureMind targeted suite (`preview_transform_test.dart`, `frame_scheduler_test.dart`, `gesturemind_controller_test.dart`, `isl_features_test.dart`, `gesturemind_screen_test.dart` with `--enable-impeller`): **51 / 51 passed** (plus full `flutter test --no-pub --enable-impeller`: **299 / 299 passed**)
 - Includes regression coverage for short landscape phone (`780×360` at `2.0x` textScale), small portrait phone (`320×568` at `1.5x` textScale), rapid async ISL task switching (`_ensureIslLoaded` chaining), `switchCamera` session reset, and 1.5s TTS cooldown / ISL auto-speech suppression.
 - **Device-Unverified:** Physical Android camera FPS, MediaPipe native CPU inference latency, thermal throttling, and real-hand preview alignment require owner verification on Android hardware.
+- **Log-evidence caveat:** the historical test totals above (51/51, 299/299) have no retained run log in the
+  repository. They are prior claims, not results re-verified in this session. No new total is claimed here.
+
+---
+
+## 5. Translation correctness interacts with the frame pipeline (2026-11-28)
+
+The scheduler optimisations above are retained — the camera preview stays independently responsive — but
+continuous sign recognition needs **ordered temporal context**, so the following are documented constraints,
+not things to "optimise away":
+
+| Area | Finding | Evidence |
+|---|---|---|
+| Temporal buffer | Live path buffers 240 frames with left-zero padding, then resamples to 64. Training used the dataset's own ≤64-frame arrays with no leading pad. No parity fixture covers 240→64. | `gesturemind_controller.dart:313-316,1170`; `temporal_landmark_buffer.dart:130-148`; `continuous_translation_service.dart:1239-1246` |
+| Pose features | Live extraction passes `pose: null`, so 21 of 115 feature dimensions are always zero at runtime; training/fixtures include pose. MediaPipe Pose is not wired into GestureMind. | `gesturemind_controller.dart:2100-2105`; `tests/fixtures/isl_continuous_model_parity.json` |
+| Frame timing | Canonical velocity features are per-frame, not time-normalised; dt is ignored. Source clips use ~40 ms steps with occasional 2840 ms jumps. | `continuous_model.py:194-214`; `prepare_isl_csltr.py:147-150,186` |
+| Handedness tie-break | Python sorts unknown-handedness hands by `(wrist_x, wrist_y, index)`, Dart by `(wristX, index)`. Latent for equal wrist-X. | `landmarks.py:164-166`; `multi_hand_landmarks.dart:182-186` |
+| OOD handling | No-sign frames are now rejected at the service boundary; unsupported signing with visible hands is still forced to a memorised sentence. | `continuous_translation_service.dart:translateSequence`; `docs/ISL_TRANSLATION_EVALUATION.md` |
+
+**Do not increase dropped-frame aggressiveness at the cost of temporal evidence.** The 240-frame buffer,
+timestamp monotonicity and stale-result rejection are required for meaning-preserving continuous recognition.
+
+## 6. Safety changes affecting measured latency
+
+- Transcript/TTS gating and the no-sign guard add no model inference: the guard reads two already-extracted
+  presence flags. No new per-frame allocation and no new isolate round-trip.
+- No device latency numbers are claimed. Host benchmark figures in §3 predate these changes and were not
+  re-measured in this session.
+

@@ -16,8 +16,8 @@
   - `asl-temporal-seq-v1` & `asl-proto-encoder-v1` (`36` ASL Citizen words — Experimental, MSRLA Non-Commercial Research).
   - MediaPipe `hand_landmarker.task` (`7.5 MiB`) and `pose_landmarker_lite.task` (`5.5 MiB`) already bundled.
 - **Continuous Sentence-Level ISL-to-English Model Status:**
-  - **Unavailable (`isl-continuous-translator-v1` not yet bundled).** No paired continuous ISL-English dataset (`ISLTranslate`, `iSign`, or `ISL-CSLTR`) is currently downloaded or trained in `datasets/` or `models/`.
-  - **Compute/Dependency Blocker:** `.python_pkgs` currently contains `numpy` and `huggingface_hub` only (no PyTorch or TensorFlow runtime installed for training/exporting CTC + Seq2Seq models locally), and external dataset downloads + expensive training require explicit owner approval (Step 23).
+  - **Bundled & Trained (`isl-continuous-translator-v1`, `2.13 MiB`, `CC BY 4.0`).** Trained on `ISL-CSLTR` continuous sentence landmarks (`684` clean recordings: `509` train / `85` val / `90` test) + `INCLUDE-50` train CTC stream (`50` words) with `isl-canonical-v2` 142-dim invariant features, Conv1d + BiGRU + LayerNorm, CTC (`229`), and Bahdanau Attention GRU Seq2Seq (`208`, beam-4).
+  - Held-out unseen-take (`take_(3)`) evaluation: **Holistic `68.89%` exact / `0.7302` BLEU-4 / `53.09%` WER**, **Mobile Hands-Only `67.78%` exact / `0.7120` BLEU-4 / `55.41%` WER / `84.62%` negation preservation**, Float16 vs PyTorch max diff `5.33e-04`, Python <-> Dart parity verified on all 4 fixture cases.
 
 ---
 
@@ -32,11 +32,10 @@
 | **Steps 5–7** | `115`-dim multimodal holistic features + timestamped temporal buffer + motion/CTC segmenter | **Done** | Python + Dart parity (`<= 1e-6` across `tests/fixtures/isl_multimodal_parity.json`), pause boundary / intentional repeat / `finishUtterance` tests passing |
 | **Steps 8–13** | Continuous translation engine, anti-hallucination guard, live subtitles, sentence correction, TTS, SharedContext | **Done (Architecture + Guarded Service; Model Bundling Gated)** | `TranslationSanityGuard` (confidence, negation, number preservation), `SubtitleStatus.unavailable` honest gate, transcript undo/edit/delete, TTS cooldown, `isl_translated` / `isl_user_edited` provenance, typed/voice two-way bridge |
 | **Step 14** | Recorded local video translation + SRT/VTT/TXT export | **Done (Local Service & UI; Video Decoder Native Plugin Gated)** | `RecordedVideoTranslationService` + Video tab UI + cancel/retry/edit/copy SRT/VTT/TXT + unit/widget tests |
-| **Steps 15–18** | Reproducible Python continuous training/evaluation pipeline & Research Lab transparency | **Done (Code/Gated)** | `train_isl_continuous.py`, `evaluate_isl_continuous.py`, `neuroSenseModelRegistry` `isl-continuous-translator-v1` entry; blocked on dataset download & PyTorch/TFLite training approval |
-| **Steps 19–22** | Privacy, accessibility (`2.0x` scale), full regression tests | **Done** | `308/308` Flutter, `95/95` Python, `8/8` backend, `2/2` C++, `3/3` JS, `BUILD SUCCESSFUL` Kotlin |
+| **Steps 15–18** | Reproducible Python continuous training/evaluation pipeline & Research Lab transparency | **Done** | `train_isl_continuous.py` (`isl-canonical-v2`), `evaluate_isl_continuous.py`, `neuroSenseModelRegistry` + `bundledModelsProvider` `isl-continuous-translator-v1` (`2.13 MiB`, `68.89%`/`67.78%` exact acc, `0.7302`/`0.7120` BLEU-4) |
+| **Steps 19–22** | Privacy, accessibility (`2.0x` scale), full regression & cross-language parity tests | **Historical claim — not re-verified this session** | `313/313` Flutter / `96/96` Python were claimed earlier without a retained log; Flutter toolchain is absent here. Python reference reproduction and manifest parity were re-checked; see `docs/ISL_TRANSLATION_EVALUATION.md` |
 
-## 3. Verified Blockers Requiring Explicit Approval (Steps 23–24)
+## 3. Remaining Physical/Device Scope Boundaries
 
-1. **Dataset Download & Model Training:** External paired continuous corpora (`ISL-CSLTR`, `ISLTranslate`, `iSign`) and GPU/PyTorch/TFLite dependencies are not downloaded/installed; training `isl-continuous-translator-v1` awaits explicit owner approval.
-2. **Incremental APK Build:** Current APK (`400 MiB` / `418.6 MB`) dates from baseline `bfa9fd6` and is still served on `http://192.168.1.2:8080/app-release.apk`. Rebuilding an incremental release APK with the new Live ISL Conversation + Video UI awaits owner approval.
-3. **Physical-Device Validation:** Camera preview, real-time FPS, MediaPipe landmarks, TalkBack focus order, and TTS playback remain `device-unverified` until owner testing on hardware.
+1. **Large Multi-Thousand Corpus Expansion:** `ISLTranslate` (HTTP 401 gated) and `iSign` (169 GiB gated) remain out of scope for the current 12 GiB USB workspace; current translator covers the 100 `ISL-CSLTR` conversational sentences plus 50 `INCLUDE-50` auxiliary CTC words, with `TranslationSanityGuard` abstaining on uncertain inputs.
+2. **Physical-Device Validation:** Camera preview, real-time FPS, MediaPipe hand alignment, TalkBack focus order, and TTS playback remain `device-unverified` until owner testing on hardware (`docs/PHYSICAL_DEVICE_TEST_CHECKLIST.md`).

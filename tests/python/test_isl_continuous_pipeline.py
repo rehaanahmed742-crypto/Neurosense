@@ -1,6 +1,7 @@
 import json
 import math
 import subprocess
+import numpy as np  # noqa: E402
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "engines" / "python"))
 
+from neurosense_isl.continuous_model import (  # noqa: E402
+    BOS_TOKEN,
+    CANONICAL_FEATURE_DIM,
+    CTC_BLANK,
+    EOS_TOKEN,
+    FEATURE_TRANSFORM_V2,
+    PAD_TOKEN,
+    UNK_TOKEN,
+    extract_canonical_features_v2,
+    forward_manifest,
+    no_sign_detected,
+    resample_sequence,
+    tokenize_english_sentence,
+)
 from neurosense_isl.continuous_pipeline import (  # noqa: E402
     ContinuousSignRecord,
     compute_bleu,
@@ -128,6 +143,40 @@ class IslContinuousPipelineTests(unittest.TestCase):
             self.assertFalse(report["leak_free"])
             self.assertEqual(report["signer_overlap"]["train_test"], ["s1"])
 
+    def test_canonical_features_v2_and_exact_resample(self) -> None:
+        import numpy as np
+
+        seq = np.zeros((10, MULTIMODAL_FEATURE_DIM), dtype=np.float32)
+        for t in range(10):
+            # Left hand scaled/shifted vs Right hand, testing zoom+shift invariance
+            seq[t, 0:42:2] = 0.25 + 0.01 * t + 0.002 * np.arange(21)
+            seq[t, 1:42:2] = 0.45 + 0.005 * t + 0.002 * np.arange(21)
+            seq[t, 84] = 1.0
+            seq[t, 89] = 0.06
+            seq[t, 91] = 0.03
+        canon = extract_canonical_features_v2(seq)
+        self.assertEqual(canon.shape, (10, CANONICAL_FEATURE_DIM))
+        self.assertTrue(np.all(np.isfinite(canon)))
+        self.assertEqual(canon[0, 118], 1.0)
+        self.assertEqual(canon[0, 119], 0.0)
+        self.assertEqual(FEATURE_TRANSFORM_V2, "isl-canonical-v2")
+
+        # Scaling and shifting the entire camera frame leaves local hand shapes invariant
+        scaled = seq.copy()
+        scaled[:, 0:42:2] = (seq[:, 0:42:2] - 0.5) * 0.7 + 0.55
+        scaled[:, 1:42:2] = (seq[:, 1:42:2] - 0.5) * 0.7 + 0.42
+        scaled[:, 89] *= 0.7
+        scaled[:, 91] *= 0.7
+        canon_scaled = extract_canonical_features_v2(scaled)
+        self.assertLess(np.max(np.abs(canon[:, :80] - canon_scaled[:, :80])), 1e-4)
+
+        # Deterministic exact integer resampling matches floor((i * (n - 1)) // (M - 1))
+        arr = np.arange(78 * 4, dtype=np.float32).reshape(78, 4)
+        res = resample_sequence(arr, max_frames=64)
+        self.assertEqual(res.shape, (64, 4))
+        expected_idx = [(i * 77) // 63 for i in range(64)]
+        np.testing.assert_array_equal(res, arr[expected_idx])
+
     def test_train_cli_exits_cleanly_without_dataset(self) -> None:
         proc = subprocess.run(
             [
@@ -142,6 +191,63 @@ class IslContinuousPipelineTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 2)
         self.assertIn("[no_dataset]", proc.stderr)
+
+
+class TestP0TranslationSafety(unittest.TestCase):
+    """Deterministic regression checks for the P0 closed-set hallucination defect."""
+
+    MANIFEST = ROOT / "models" / "manifests" / "isl-continuous-translator-v1.json"
+    DATASET = ROOT / "datasets" / "processed" / "isl_continuous_sentences.jsonl"
+
+    def _manifest(self) -> dict:
+        return json.loads(self.MANIFEST.read_text())
+
+    def test_label_and_tokenizer_mapping_is_complete(self) -> None:
+        m = self._manifest()
+        ctc, en = m["ctc_vocab"], m["en_vocab"]
+        self.assertEqual(len(ctc), 229)
+        self.assertEqual(len(en), 208)
+        self.assertEqual(ctc[0], CTC_BLANK)
+        self.assertEqual([en[i] for i in range(4)], [PAD_TOKEN, BOS_TOKEN, EOS_TOKEN, UNK_TOKEN])
+        self.assertEqual(len(set(ctc)), len(ctc))
+        self.assertEqual(len(set(en)), len(en))
+
+        app_copy = ROOT / "apps" / "flutter_app" / "assets" / "models" / "isl-continuous-translator-v1.json"
+        self.assertEqual(
+            app_copy.read_bytes(),
+            self.MANIFEST.read_bytes(),
+            "Python and Flutter manifest copies must be byte-identical",
+        )
+        self.assertNotIn("medical", m["supported_domains"])
+
+        rows = [json.loads(line) for line in self.DATASET.read_text().splitlines() if line.strip()]
+        for row in rows:
+            for token in tokenize_english_sentence(row["english"]):
+                self.assertIn(token, en, f"English token {token!r} absent from en_vocab")
+            for gloss in row["glosses"]:
+                self.assertIn(gloss, ctc, f"Gloss {gloss!r} absent from ctc_vocab")
+
+    def test_no_sign_input_is_rejected_and_baseline_hallucination_is_reproduced(self) -> None:
+        m = self._manifest()
+        zeros = np.zeros((64, 115), dtype=np.float32)
+        self.assertTrue(no_sign_detected(zeros))
+        rng = np.random.default_rng(42)
+        self.assertTrue(no_sign_detected(rng.uniform(-0.2, 0.2, size=(64, 115))))
+        self.assertTrue(no_sign_detected(rng.uniform(-0.2, 0.2, size=(8, 115))))
+
+        rows = [json.loads(line) for line in self.DATASET.read_text().splitlines() if line.strip()]
+        self.assertFalse(no_sign_detected(np.asarray(rows[0]["frames"], dtype=np.float32)))
+        for row in rows:
+            if row["split"] == "test":
+                self.assertFalse(no_sign_detected(np.asarray(row["frames"], dtype=np.float32)))
+
+        # Baseline defect, reproduced exactly: unsupported input still decodes to
+        # a canned training sentence with zero CTC evidence. The Dart service now
+        # rejects this at the boundary via no_sign_detected.
+        out = forward_manifest(m, zeros)
+        self.assertEqual(out["english"], "Congratulations.")
+        self.assertEqual(out["ctc_tokens"], [])
+        self.assertEqual(out["ctc_confidence"], 0.0)
 
 
 if __name__ == "__main__":

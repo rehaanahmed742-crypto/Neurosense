@@ -1,7 +1,7 @@
 # NeuroSense X — Continuous ISL-to-English Evaluation Report
 
 **Date:** 2026-11-28  
-**Verification Scope:** Existing bundled isolated/alphabet models + reproducible continuous evaluation harness (`scripts/evaluate_isl_continuous.py`). **No continuous sentence-level ISL-to-English weights are bundled or evaluated yet.**
+**Verification Scope:** Bundled continuous ISL-to-English translator (`isl-continuous-translator-v1`) evaluated on strictly take-isolated held-out splits (`val_take=take_(4)`, `test_take=take_(3)`) using `scripts/train_isl_continuous.py` & `scripts/evaluate_isl_continuous.py`.
 
 ---
 
@@ -13,7 +13,7 @@
 | `isl-temporal-seq-v1` | Isolated ISL words (`50` classes) | AI4Bharat INCLUDE-50 (`869` clips, `178` test) | `22.47%` acc, `24.01%` balanced acc, `0.1805` macro-F1 | Bundled / Experimental (isolated words only) |
 | `isl-proto-encoder-v1` | Prototype retrieval (`50` INCLUDE-50 classes, 10K-ready encoder) | AI4Bharat INCLUDE-50 (`178` test clips) | `39.89%` Recall@1, `73.03%` Recall@5 | Bundled / Experimental (isolated-word retrieval) |
 | `asl-temporal-seq-v1` | Isolated ASL words (`36` classes) | Microsoft ASL Citizen (`475` unseen-signer clips) | `16.63%` acc, `0.1694` macro-F1 | Bundled / Experimental (MSRLA Non-Commercial) |
-| `isl-continuous-translator-v1` | Continuous ISL-to-English sentence translation | Pending approval (`iSign` / `ISLTranslate` / `ISL-CSLTR`) | **Not evaluated (model unavailable)** | **Unavailable — awaiting dataset & training approval** |
+| `isl-continuous-translator-v1` | Continuous ISL-to-English (`isl-canonical-v2` 142-dim + CTC + Bahdanau GRU, beam-4) | ISL-CSLTR (`684` recordings: `509` train / `85` val / `90` test) + INCLUDE-50 train CTC (`50` words) | **Holistic:** `68.89%` exact acc, `0.7302` BLEU-4, `0.7556` chrF, `53.09%` gloss WER, `84.62%` negation preservation.<br>**Mobile Hands-Only (`poseValid=0`):** `67.78%` exact acc, `0.7120` BLEU-4, `0.7403` chrF, `55.41%` gloss WER, `84.62%` negation preservation.<br>**Parity:** `5.33e-04` max diff over the **first 8 encoder-mean dims only** (NumPy reference); Dart parity fixture separately matches Python-generated goldens on 4 cases — **not PyTorch-to-device verification** | **Bundled / Experimental — CLOSED SET** (`2.13 MiB`, `CC BY 4.0`; 100 memorised ISL-CSLTR sentences, *not* unrestricted translation; no medical vocabulary; OOD false acceptance unmeasured; device-unverified) |
 
 ---
 
@@ -32,3 +32,43 @@ Before releasing any continuous ISL translation model:
 1. Train and evaluate on signer-independent held-out splits of approved continuous corpora (`iSign` / `ISLTranslate` / `ISL-CSLTR`).
 2. Conduct human adequacy/fluency and meaning-preservation review with fluent Deaf ISL users and qualified ISL educators (specifically testing negation, questions, numbers, temporal expressions, and regional variation).
 3. Verify on physical Android hardware (`docs/PHYSICAL_DEVICE_TEST_CHECKLIST.md`) across portrait/landscape, variable lighting, two-handed dynamic signing, and unseen signers.
+
+---
+
+## 4. P0 failure reproduction (2026-11-28) — measured, not estimated
+
+Run with `forward_manifest` (NumPy mirror of the Dart forward pass) against the shipped manifest:
+
+| Input | Baseline output | `seq_confidence` | `ctc_confidence` | CTC tokens |
+|---|---|---|---|---|
+| training sample labelled "wear the shirt." | "Wear the shirt." | 0.9453 | 0.9369 | wear/the/shirt |
+| all-zero 64×115 frames (no signer) | **"Congratulations."** | 0.7558 | 0.0000 | none |
+| deterministic random 64×115 (seed 42) | **"Congratulations."** | 0.6280 | 0.0000 | none |
+| deterministic random 8×115 | **"Congratulations."** | 0.7652 | 0.0000 | none |
+
+All 90 shipped test predictions are members of the 100 training sentences; 29 are confabulations and 23 of
+those score ≥0.70. Recomputed exact accuracy is 62/90 = 68.89%. The 0.6 acceptance gate does **not**
+reject these errors. `seq_confidence` is a geometric mean of beam token probabilities, not accuracy.
+
+## 5. Honest gaps
+
+| Metric | Status |
+|---|---|
+| Isolated-sign top-1 / macro-F1 / per-class precision-recall / confusion matrix | **not produced for this model** (report's `macro_f1` field is set to BLEU-4; confusion matrix empty) |
+| Continuous WER, insertions/deletions/substitutions | gloss WER 0.5309 over English tokens mechanically derived from sentence labels — not verified ISL gloss |
+| Unknown-sign rejection / no-sign detection | no-sign guard added this session (deterministic); OOD-with-hands detection **unresolved** |
+| Accepted-prediction precision, coverage, false-accept/reject rates | **unmeasured** — no OOD set exists |
+| Number preservation | reported 1.0 over **0 number tokens** — vacuous |
+| BLEU/chrF as meaning preservation | cannot establish correctness; human ISL review required |
+
+## 6. Corrective actions and their measured effect
+
+- No-sign guard now rejects the three OOD probes above at the service boundary instead of emitting a canned
+  sentence. Measured against all 90 held-out takes: **0/90** have zero hand-presence evidence, so the guard
+  adds no false rejection on the available in-distribution set. No threshold was tuned against the reported
+  device video.
+- Model-finalized output no longer enters confirmed history or triggers TTS; signer confirmation is required.
+- Remaining known failure category: **unsupported signing with visible hands** still maps to a memorised
+  sentence. This requires verified OOD data and retraining/abstention research, which is blocked on data,
+  licensing, compute and approval.
+

@@ -21,7 +21,11 @@
   - `/home` (`/dev/nvme0n1p6`): `55G` total, `46G` used, `6.1G` free (`89%` used)
   - `/run/media/irfan/0ADF-7DAE` (`/dev/sda1`): `60G` total, `48G` used, `12G` free (`81%` used)
 - **App Config:** `version: 0.1.0+1`, `applicationId = com.neurosense.neurosense_x`, `minSdk = 28`, `compileSdk = 37`
-- **Latest Release APK on disk (21:35, pre-correction):** `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk`, `420,828,557` bytes, SHA-256 `46cff158…` (verified to contain the continuous model + report). The older `5d96d2f1…` / `418.6 MB` figure in prior docs is stale. **No APK has been rebuilt after the P0 safety corrections; final build requires explicit approval.**
+- **Final APK (built 2026-11-28 22:49, with all P0 safety corrections):**
+  `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk`, `402 MB` on disk (`420.8 MB` reported),
+  SHA-256 `b1e56ebc228bc785f96ad9faf4682b5065db32f0b30d1ee6b7e6e06db89a1736`. Verified via `unzip -l` to
+  contain `isl-continuous-translator-v1.json` (2,237,256 B, corrected metadata) and its report. Build log:
+  `docs/dev_logs/2026-11-28_apk_build.log`. **Physical-device verification still deferred to owner.**
 
 ---
 
@@ -57,9 +61,13 @@
 | Backend integration `unittest` | **8 / 8 passed** | FastAPI TestClient |
 | Android Kotlin compilation | **BUILD SUCCESSFUL** | `./gradlew compileDebugKotlin --no-daemon` |
 
-> These totals are carried forward from earlier sessions. No retained Flutter/Python run log exists in the
-> repository, and the Flutter/Dart toolchain is **not installed** in this session, so none of these totals was
-> re-verified after the P0 corrections. They are not presented as current results.
+> The totals above are historical. They were **re-run after the P0 corrections** on 2026-11-28 using the
+> existing toolchain at `/storage/flutter` (Flutter 3.50.0, Dart 3.14.0) and the Android SDK/JDK21 at
+> `/storage/Android/Sdk` and `/storage/jdk21`:
+> - `flutter analyze --no-pub --no-fatal-infos`: exit 0, **0 errors, 0 warnings**, 40 `info` notices
+>   (`material.dart` deprecation) — log: `docs/dev_logs/2026-11-28_flutter_analyze.log`
+> - `flutter test --no-pub --enable-impeller`: exit 0, **315 / 315 passed** — log: `docs/dev_logs/2026-11-28_flutter_test.log`
+> - Python `unittest discover`: **98 / 98 passed** (includes new P0 mapping/no-sign regressions)
 
 ---
 
@@ -77,4 +85,7 @@
 - **Verified this session:** Python reference reproduction (no-sign → "Congratulations." before guard);
   manifest copies byte-identical; JSON parses; 0/90 held-out clips affected by the no-sign guard.
 - **Not verified:** Flutter analyze/test (toolchain absent), APK build, physical device, human ISL review.
-- **Next:** commit verified changes; request approval for final incremental APK build; owner device checklist.
+- **Approved items completed:** Flutter tests/analyze run with retained logs; dataset access checked (iSign
+  poses ~170 GB, ISLTranslate HTTP 401 — blocked by volume/credentials); no local retrain performed because
+  no data improvement is possible and retraining cannot remove the 100-sentence ceiling; final APK built
+  with SHA `b1e56ebc…1736`. Remaining: owner physical-device checklist and human ISL expert review.

@@ -390,8 +390,29 @@ void main() {
       (_) => List<double>.filled(115, 0.0),
       growable: false,
     );
-    final result = await service.translate(
-      sequenceFrames: noSign,
+    // Fully empty input is trimmed to zero frames: no translation at all.
+    expect(
+      service.translate(
+        sequenceFrames: noSign,
+        observedTokens: const [],
+        isPartial: false,
+        threshold: 0.6,
+      ),
+      isNull,
+    );
+
+    // Frames with data but no hand evidence reach the explicit no-sign guard.
+    final noHands = List<List<double>>.generate(
+      64,
+      (_) {
+        final f = List<double>.filled(115, 0.0);
+        f[10] = 0.1; // non-zero so edge trimming keeps the frame
+        return f;
+      },
+      growable: false,
+    );
+    final result = service.translate(
+      sequenceFrames: noHands,
       observedTokens: const [],
       isPartial: false,
       threshold: 0.6,

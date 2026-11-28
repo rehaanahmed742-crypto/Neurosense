@@ -68,8 +68,9 @@ No real-world accuracy claim is made.
 - [x] Four parallel forensic streams completed and reconciled.
 - [x] All nine required documents created/updated (audit, status, dataset, benchmark, evaluation,
   performance, model card, execution status, device checklist).
-- [ ] Regression test execution — Flutter toolchain is **not installed** in this environment; Python
-  parity checks pass; no test result is claimed without a retained log.
+- [x] Regression test execution — **Flutter 315/315 pass**, `flutter analyze` 0 errors/0 warnings,
+  Python **98/98 pass**. Retained logs: `docs/dev_logs/2026-11-28_flutter_test.log`,
+  `docs/dev_logs/2026-11-28_flutter_analyze.log`.
 - [ ] Physical-device verification — deferred to project owner.
 - [ ] OOD rejection for hand-present unsupported signing — unresolved; no verified OOD data.
 

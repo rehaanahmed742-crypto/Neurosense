@@ -91,6 +91,14 @@ Documented in `docs/ISL_TRANSLATION_DATASET_RESEARCH.md` and `docs/ISL_DATASET_R
 No ASL dataset (e.g. ASL Citizen, WLASL) may be substituted for ISL. Storage available is 6–12 GB, so any
 large download or retraining **requires explicit approval** and is currently blocked.
 
+**Access check performed 2026-11-28 after owner approval:** HuggingFace metadata for
+`Exploration-Lab/iSign` is reachable (gated `auto`, no local token present), but its pose archives are
+`~48.3 GB × 3 + 25.3 GB` ≈ **170 GB** — far beyond the 12 GB USB / 6.1 GB home headroom.
+`Exploration-Lab/ISLTranslate` returns **HTTP 401** without credentials. Therefore neither dataset can be
+downloaded, and no open-vocabulary or medical ISL training is possible in this environment. This is a hard
+blocker on data volume and credentials, not on implementation. Local ISL-CSLTR retraining remains possible
+but cannot remove the 100-sentence closed-set ceiling.
+
 ---
 
 ## 6. Required remediation (blocked on approval/data)

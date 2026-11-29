@@ -193,6 +193,26 @@ class _MindPictureScreenState extends ConsumerState<MindPictureScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final status = _controller.status;
+
+    ref.listen<String?>(pendingVisionAssistModeProvider, (previous, next) {
+      if (next == null || next == previous) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await _controller.initialize();
+        final mode = next == 'readBookText'
+            ? VisionAssistMode.readBookText
+            : VisionAssistMode.everything;
+        _controller.setAssistMode(mode);
+        await AppVoice.speakNow(
+          mode == VisionAssistMode.readBookText
+              ? 'Book reader open. Point the camera at a page.'
+              : 'Vision open. Describing your surroundings.',
+        );
+        if (mounted) {
+          ref.read(pendingVisionAssistModeProvider.notifier).state = null;
+        }
+      });
+    });
+
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
         AppTokens.gutterMobile,

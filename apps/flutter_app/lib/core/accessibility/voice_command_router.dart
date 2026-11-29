@@ -77,19 +77,23 @@ VoiceCommandMatch? parseVoiceNavigationCommand(String transcript) {
     }
   }
   const readKeywords = [
+    'i want to read book',
+    'i want to read a book',
+    'i want to read the book',
     'read book',
     'read this book',
     'read the book',
+    'read book for me',
+    'book reader',
     'read what is written',
     'read everything',
   ];
   for (final kw in readKeywords) {
     if (_matchesKeyword(normalized, kw)) {
       return const VoiceCommandMatch(
-        destination: VoiceCommandDestination.safePath,
-        route: AppRoutes.safePath,
+        destination: VoiceCommandDestination.vision,
+        route: AppRoutes.mindPicture,
         spokenConfirmation: 'Opening book reader',
-        activateSafePath: true,
         action: SafePathAction.readBook,
       );
     }
@@ -97,16 +101,32 @@ VoiceCommandMatch? parseVoiceNavigationCommand(String transcript) {
   const surroundingsKeywords = [
     'surrounding things around me',
     'what is around me',
-    'describe surroundings',
+    'what is around',
     'describe everything around me',
     'surroundings',
   ];
   for (final kw in surroundingsKeywords) {
     if (_matchesKeyword(normalized, kw)) {
       return const VoiceCommandMatch(
+        destination: VoiceCommandDestination.vision,
+        route: AppRoutes.mindPicture,
+        spokenConfirmation: 'Vision opened — describing surroundings',
+        action: SafePathAction.describe,
+      );
+    }
+  }
+  const dangerKeywords = [
+    'danger ahead',
+    'check for danger',
+    'analyze surroundings',
+    'describe surroundings',
+  ];
+  for (final kw in dangerKeywords) {
+    if (_matchesKeyword(normalized, kw)) {
+      return const VoiceCommandMatch(
         destination: VoiceCommandDestination.safePath,
         route: AppRoutes.safePath,
-        spokenConfirmation: 'Analyzing surroundings',
+        spokenConfirmation: 'Checking surroundings',
         activateSafePath: true,
         action: SafePathAction.describe,
       );
@@ -306,7 +326,9 @@ class VoiceCommandController extends ChangeNotifier {
     isListening = true;
     notifyListeners();
     AppFeedback.medium();
-    unawaited(AppVoice.speakNow('Listening. Say Vision or SafePath.'));
+    unawaited(AppVoice.speakNow(
+      'Assistant awake. Say Vision, SafePath, GestureMind, or read book.',
+    ));
 
     _timeoutTimer?.cancel();
     _timeoutTimer = Timer(_listenTimeout, () {

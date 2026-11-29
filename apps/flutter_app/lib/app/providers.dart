@@ -37,7 +37,10 @@ enum ShakeTarget {
     for (final value in ShakeTarget.values) {
       if (value.name == raw) return value;
     }
-    return ShakeTarget.safePathAndVoice;
+    // Shake now only wakes the voice assistant; the spoken command decides
+    // which module opens. Migrate the old combined default accordingly.
+    if (raw == ShakeTarget.safePathAndVoice.name) return ShakeTarget.voiceCommand;
+    return ShakeTarget.voiceCommand;
   }
 }
 
@@ -51,7 +54,7 @@ class AccessibilitySettings {
     this.hapticsEnabled = true,
     this.voiceFeedbackEnabled = false,
     this.backgroundShakeEnabled = false,
-    this.shakeTarget = ShakeTarget.safePathAndVoice,
+    this.shakeTarget = ShakeTarget.voiceCommand,
     this.ttsLanguage = 'en-IN',
     this.simpleCareMode = false,
     this.audioDuckingEnabled = true,
@@ -725,7 +728,12 @@ final voiceCommandProvider = ChangeNotifierProvider<VoiceCommandController>((ref
   final controller = VoiceCommandController(
     onCommandMatched: (match) {
       final router = ref.read(routerProvider);
-      if (match.action != SafePathAction.none) {
+      if (match.destination == VoiceCommandDestination.vision &&
+          (match.action == SafePathAction.readBook ||
+              match.action == SafePathAction.describe)) {
+        ref.read(pendingVisionAssistModeProvider.notifier).state =
+            match.action == SafePathAction.readBook ? 'readBookText' : 'everything';
+      } else if (match.action != SafePathAction.none) {
         ref.read(pendingSafePathActionProvider.notifier).state = match.action.name;
       }
       if (router.state.uri.path != match.route) {
@@ -754,6 +762,9 @@ final pendingSignLanguageProvider = StateProvider<String?>((ref) => null);
 
 /// SafePath action requested by voice ("wake", "describe", "readBook", "scan").
 final pendingSafePathActionProvider = StateProvider<String?>((ref) => null);
+
+/// Vision assist mode requested by voice ("readBookText" / "everything").
+final pendingVisionAssistModeProvider = StateProvider<String?>((ref) => null);
 
 /// Bounded in-memory log of local typed events across modules (never uploaded).
 class AppEventLogNotifier extends Notifier<List<AppEvent>> {

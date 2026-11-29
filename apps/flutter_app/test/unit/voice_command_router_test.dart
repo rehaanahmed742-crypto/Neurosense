@@ -105,10 +105,18 @@ void main() {
     final surroundings = parseVoiceNavigationCommand('surrounding things around me');
     expect(surroundings, isNotNull);
     expect(surroundings!.action, SafePathAction.describe);
+    expect(surroundings.destination, VoiceCommandDestination.vision);
 
-    final book = parseVoiceNavigationCommand('read this book');
+    final book = parseVoiceNavigationCommand('i want to read book');
     expect(book, isNotNull);
     expect(book!.action, SafePathAction.readBook);
+    expect(book.destination, VoiceCommandDestination.vision);
+    expect(book.route, AppRoutes.mindPicture);
+
+    final book2 = parseVoiceNavigationCommand('read this book');
+    expect(book2, isNotNull);
+    expect(book2!.action, SafePathAction.readBook);
+    expect(book2.route, AppRoutes.mindPicture);
 
     expect(parseVoiceNavigationCommand('hello how are you today'), isNull);
     expect(parseVoiceNavigationCommand('   '), isNull);

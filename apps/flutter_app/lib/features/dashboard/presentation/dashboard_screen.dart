@@ -313,13 +313,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       await ref.read(settingsProvider.notifier).apply(
             current.copyWith(
               backgroundShakeEnabled: true,
-              shakeTarget: ShakeTarget.safePathAndVoice,
+              shakeTarget: ShakeTarget.voiceCommand,
             ),
           );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Background shake & voice enabled for SafePath.'),
+            content: Text('Shake enabled — say a module name to open it.'),
           ),
         );
       }

@@ -11,9 +11,11 @@ import '../unit/safepath_controller_test.dart' show FakeCapture, FakeDepthEstima
 
 void main() {
   testWidgets('MindPicture states honestly that it is experimental camera detection', (tester) async {
-    await tester.pumpWidget(MaterialApp(
-      theme: AppTheme.buildTheme(dark: true),
-      home: const Scaffold(body: MindPictureScreen()),
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        theme: AppTheme.buildTheme(dark: true),
+        home: const Scaffold(body: MindPictureScreen()),
+      ),
     ));
     await tester.pump();
     expect(find.text('MindPicture'), findsOneWidget);

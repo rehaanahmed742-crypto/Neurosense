@@ -62,7 +62,7 @@ void main() {
     await tester.ensureVisible(find.text('How it works'));
     await tester.tap(find.text('How it works'));
     await tester.pumpAndSettle();
-    expect(find.text('SafePath relative-depth behaviour'), findsOneWidget);
+    expect(find.text('SafePath depth behaviour'), findsOneWidget);
     expect(find.textContaining('MiDaS v2.1 Small'), findsWidgets);
     controller.dispose();
   });

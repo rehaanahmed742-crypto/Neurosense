@@ -366,6 +366,9 @@ class SafePathController extends ChangeNotifier {
 
   String get sceneMode => _sceneMode;
 
+  /// True when metric metre estimates are available (MiDaS fallback otherwise).
+  bool get metricDepthActive => (_activeMetricEstimator ?? _metricEstimator) != null;
+
   /// Switch between 'indoor' (Hypersim) and 'outdoor' (VKITTI) metric models.
   Future<void> setSceneMode(String mode) async {
     if (_disposed) return;

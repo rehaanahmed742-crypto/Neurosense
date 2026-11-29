@@ -113,8 +113,10 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
                 spacing: AppTokens.spaceS,
                 runSpacing: AppTokens.spaceS,
                 children: [
-                  const StatusPill(
-                    label: 'Experimental — relative depth only',
+                  StatusPill(
+                    label: _controller.metricDepthActive
+                        ? 'Experimental metric depth (metres)'
+                        : 'Experimental — relative depth only',
                     tone: StatusTone.warning,
                   ),
                   StatusPill(
@@ -138,8 +140,12 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
                   children: [
                     Text('Important limits', style: theme.textTheme.titleMedium),
                     const SizedBox(height: AppTokens.spaceS),
-                    const Text(
-                      '• Relative inverse disparity is NOT calibrated distance in meters or feet.',
+                    Text(
+                      _controller.metricDepthActive
+                          ? '• Metric metres are model estimates, not measured '
+                              'distance and not a safety guarantee.'
+                          : '• Relative inverse disparity is NOT calibrated '
+                              'distance in meters or feet.',
                     ),
                     const Text(
                       '• Known failure modes: low lighting, glass doors, mirrors, uniform walls, and drop-offs (stairs/curbs).',
@@ -233,15 +239,23 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
     );
   }
 
-  String _statusLabel(SafePathStatus status) => switch (status) {
-        SafePathStatus.idle => 'Paused',
-        SafePathStatus.initializing => 'Loading MiDaS…',
-        SafePathStatus.ready => 'MiDaS v2.1 Small ready',
-        SafePathStatus.scanning => 'Estimating relative depth…',
-        SafePathStatus.result => 'Relative depth scan ready',
-        SafePathStatus.error => 'Attention needed',
-        SafePathStatus.unsupported => 'Android camera required',
-      };
+  String _statusLabel(SafePathStatus status) {
+    final metric = _controller.metricDepthActive;
+    return switch (status) {
+      SafePathStatus.idle => 'Paused',
+      SafePathStatus.initializing =>
+        metric ? 'Loading metric depth…' : 'Loading MiDaS…',
+      SafePathStatus.ready => metric
+          ? 'Metric depth ready (${_controller.sceneMode})'
+          : 'MiDaS v2.1 Small ready',
+      SafePathStatus.scanning =>
+        metric ? 'Measuring distances…' : 'Estimating relative depth…',
+      SafePathStatus.result =>
+        metric ? 'Metric scan ready (metres)' : 'Relative depth scan ready',
+      SafePathStatus.error => 'Attention needed',
+      SafePathStatus.unsupported => 'Android camera required',
+    };
+  }
 
   Widget _safetyBanner(ThemeData theme) {
     return AppCard(
@@ -252,10 +266,16 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
           const SizedBox(width: AppTokens.spaceM),
           Expanded(
             child: Text(
-              'Supplementary relative-depth awareness only (MiDaS v2.1 Small). '
-              'Warns about possible stairs or drop-offs using relative cues, but '
-              'cannot measure meters or reliably see glass. Keep using your white '
-              'cane, guide dog, or established mobility aid.',
+              _controller.metricDepthActive
+                  ? 'Supplementary metric depth estimates (Depth Anything V2 '
+                      '${_controller.sceneMode == 'outdoor' ? 'VKITTI' : 'Hypersim'} Small). '
+                      'Metres are approximate and unvalidated; glass, mirrors, thin '
+                      'poles and drop-offs may be missed. Keep using your white cane, '
+                      'guide dog, or established mobility aid.'
+                  : 'Supplementary relative-depth awareness only (MiDaS v2.1 Small). '
+                      'Warns about possible stairs or drop-offs using relative cues, but '
+                      'cannot measure meters or reliably see glass. Keep using your white '
+                      'cane, guide dog, or established mobility aid.',
               style: theme.textTheme.bodyMedium,
             ),
           ),
@@ -269,14 +289,14 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
       return PermissionState(
         title: 'Camera permission needed',
         message: _controller.errorMessage ??
-            'SafePath needs camera access to run on-device relative depth scans.',
+            'SafePath needs camera access to run on-device depth scans.',
         onRequest: _controller.initialize,
         onOpenSettings: openAppSettings,
       );
     }
     if (status == SafePathStatus.error) {
       return ErrorState(
-        message: _controller.errorMessage ?? 'Relative depth scan failed.',
+        message: _controller.errorMessage ?? 'Depth scan failed.',
         onRetry: _controller.initialize,
       );
     }
@@ -285,11 +305,11 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('On-device MiDaS v2.1 Small', style: theme.textTheme.titleMedium),
+            Text('On-device depth estimation', style: theme.textTheme.titleMedium),
             const SizedBox(height: AppTokens.spaceS),
             Text(
               _controller.errorMessage ??
-                  'Live camera relative-depth estimation runs on Android hardware using the bundled MiDaS v2.1 Small TFLite model.',
+                  'Live camera depth estimation runs on Android hardware using a bundled TFLite model.',
               style: theme.textTheme.bodyMedium,
             ),
           ],
@@ -297,7 +317,11 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
       );
     }
     if (status == SafePathStatus.initializing) {
-      return const LoadingState(message: 'Loading camera and MiDaS v2.1 Small TFLite…');
+      return LoadingState(
+        message: _controller.metricDepthActive
+            ? 'Loading camera and metric depth model…'
+            : 'Loading camera and MiDaS v2.1 Small TFLite…',
+      );
     }
 
     final isScanning = status == SafePathStatus.scanning;
@@ -347,7 +371,38 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
         const SizedBox(height: AppTokens.spaceM),
         AppCard(
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceS),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Scene model', style: theme.textTheme.titleSmall),
+                    const SizedBox(height: AppTokens.spaceXS),
+                    Wrap(
+                      spacing: AppTokens.spaceS,
+                      children: [
+                        FilterChip(
+                          label: const Text('Indoor · Hypersim'),
+                          selected: _controller.sceneMode == 'indoor',
+                          onSelected: (_) => unawaited(
+                            _controller.setSceneMode('indoor'),
+                          ),
+                        ),
+                        FilterChip(
+                          label: const Text('Outdoor · VKITTI'),
+                          selected: _controller.sceneMode == 'outdoor',
+                          onSelected: (_) => unawaited(
+                            _controller.setSceneMode('outdoor'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Continuous scan (~2.2 s)'),
@@ -417,15 +472,19 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
                 child: RepaintBoundary(child: CameraPreview(cam)),
               )
             else
-              const SizedBox(
+              SizedBox(
                 height: 220,
                 child: Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.sensors, size: 42),
-                      SizedBox(height: AppTokens.spaceS),
-                      Text('Camera preview ready for relative depth scan'),
+                      const Icon(Icons.sensors, size: 42),
+                      const SizedBox(height: AppTokens.spaceS),
+                      Text(
+                        _controller.metricDepthActive
+                            ? 'Camera preview ready for metric depth scan'
+                            : 'Camera preview ready for relative depth scan',
+                      ),
                     ],
                   ),
                 ),
@@ -443,9 +502,11 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
                     color: Colors.black.withValues(alpha: 0.72),
                     borderRadius: BorderRadius.circular(AppTokens.radiusControl),
                   ),
-                  child: const Text(
-                    'Running MiDaS v2.1 Small…',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                  child: Text(
+                    _controller.metricDepthActive
+                        ? 'Measuring metric depth (${_controller.sceneMode})…'
+                        : 'Running MiDaS v2.1 Small…',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
@@ -457,6 +518,7 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
 
   Widget _zoneCard(ThemeData theme, DepthEstimationResult result) {
     final summary = result.zoneSummary;
+    final metric = result.metricSummary;
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -470,13 +532,25 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
                 ),
               ),
               StatusPill(
-                label: result.isUncertain ? 'Uncertain cue' : 'Relative cue',
+                label: result.isUncertain
+                    ? 'Uncertain cue'
+                    : (metric != null ? 'Metric cue' : 'Relative cue'),
                 tone: result.isUncertain ? StatusTone.warning : StatusTone.info,
               ),
             ],
           ),
           const SizedBox(height: AppTokens.spaceS),
           Text(_controller.voiceSummary(), style: theme.textTheme.bodyMedium),
+          if (metric != null) ...[
+            const SizedBox(height: AppTokens.spaceS),
+            Text(
+              'Estimated distance — left ${metric.leftMeters.toStringAsFixed(2)} m · '
+              'center ${metric.centerMeters.toStringAsFixed(2)} m · '
+              'right ${metric.rightMeters.toStringAsFixed(2)} m · '
+              'nearest ${metric.nearestMeters.toStringAsFixed(2)} m',
+              style: theme.textTheme.bodyMedium,
+            ),
+          ],
           if (_controller.latestObstacles.isNotEmpty) ...[
             const SizedBox(height: AppTokens.spaceM),
             Text(
@@ -523,19 +597,20 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
   Future<void> _showDetailsSheet(BuildContext context) {
     return showAppSheet<void>(
       context: context,
-      title: 'SafePath relative-depth behaviour',
+      title: 'SafePath depth behaviour',
       children: [
         Text(
-          'SafePath runs MiDaS v2.1 Small (256×256 TFLite, MIT license) locally on '
-          'your device to compare relative inverse disparity across left, center, '
-          'and right image regions.',
+          'SafePath prefers Depth Anything V2 Small metric TFLite locally on your '
+          'device: Hypersim for indoor scenes and VKITTI for outdoor scenes. It '
+          'produces approximate metre estimates for left, center, and right '
+          'regions. MiDaS v2.1 Small remains as a relative-depth fallback.',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
         const SizedBox(height: AppTokens.spaceM),
         Text(
-          'It never estimates calibrated meters, cannot detect glass, downward '
-          'stairs, or curbs reliably, and remains strictly supplementary to '
-          'established mobility aids.',
+          'Metres are model estimates, not measured distance. It cannot reliably '
+          'detect glass, mirrors, thin poles, downward stairs, or curbs, and '
+          'remains strictly supplementary to established mobility aids.',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
       ],

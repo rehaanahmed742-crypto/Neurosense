@@ -263,4 +263,56 @@ void main() {
 
     controller.dispose();
   });
+
+  test('drop-off cue emits strong vibration, tone and spoken Stairs alert', () async {
+    final dir = await Directory.systemTemp.createTemp('safepath_drop_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final capture = FakeCapture()
+      ..onCapture = () async {
+        final f = File('${dir.path}/drop.jpg');
+        await f.writeAsBytes([1, 2, 3]);
+        return f.path;
+      };
+    const width = 12;
+    const height = 12;
+    final grid = List<double>.filled(width * height, 50.0);
+    for (var y = 4; y < 8; y++) {
+      for (var x = 3; x < 10; x++) {
+        grid[y * width + x] = 450.0;
+      }
+    }
+    final estimator = FakeDepthEstimator()
+      ..onEstimate = (_) async => DepthEstimationResult(
+            width: width,
+            height: height,
+            disparityGrid: grid,
+            zoneSummary: summarizeDisparityGrid(grid, width: width, height: height),
+            meanLuma: 0.5,
+            inferenceMs: 30,
+            dropoff: analyzeDropoff(grid, width: width, height: height),
+          );
+    final alertService = FakeAlertService();
+    final spoken = <String>[];
+    AppVoice.enabled = true;
+    AppVoice.speakerOverride = (message) async => spoken.add(message);
+    final controller = SafePathController(
+      estimator: estimator,
+      capture: capture,
+      alertService: alertService,
+    );
+
+    await controller.initialize();
+    await controller.scanSurroundings();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(controller.latestResult!.dropoff.hasDropoff, isTrue);
+    // Two strong haptic pulses (immediate + delayed) and one high tone.
+    expect(alertService.vibrations, ['high', 'high']);
+    expect(alertService.tones, ['high']);
+    expect(spoken.join(' '), contains('Stairs'));
+    expect(spoken.join(' '), contains('Deep after'));
+    controller.dispose();
+  });
 }

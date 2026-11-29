@@ -97,6 +97,19 @@ void main() {
     expect(gesture!.destination, VoiceCommandDestination.gestureMind);
     expect(gesture.route, AppRoutes.gestureMind);
 
+    final wake = parseVoiceNavigationCommand('assistant wake up');
+    expect(wake, isNotNull);
+    expect(wake!.action, SafePathAction.wake);
+    expect(wake.route, AppRoutes.safePath);
+
+    final surroundings = parseVoiceNavigationCommand('surrounding things around me');
+    expect(surroundings, isNotNull);
+    expect(surroundings!.action, SafePathAction.describe);
+
+    final book = parseVoiceNavigationCommand('read this book');
+    expect(book, isNotNull);
+    expect(book!.action, SafePathAction.readBook);
+
     expect(parseVoiceNavigationCommand('hello how are you today'), isNull);
     expect(parseVoiceNavigationCommand('   '), isNull);
   });

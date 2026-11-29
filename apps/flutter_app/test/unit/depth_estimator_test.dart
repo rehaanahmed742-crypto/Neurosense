@@ -64,6 +64,36 @@ void main() {
     expect(darkResult.accessibleSummary().toLowerCase(), contains('dark'));
   });
 
+  test('analyzeDropoff warns about a relative step down without metric claims', () {
+    const width = 12;
+    const height = 12;
+    final grid = List<double>.filled(width * height, 50.0);
+    // Strong relatively-close surface in the middle band, much lower disparity
+    // in the lower band: consistent with a step/drop-off ahead.
+    for (var y = 4; y < 8; y++) {
+      for (var x = 3; x < 10; x++) {
+        grid[y * width + x] = 450.0;
+      }
+    }
+    final dropoff = analyzeDropoff(grid, width: width, height: height);
+    expect(dropoff.hasDropoff, isTrue);
+    expect(dropoff.severity, greaterThan(0.3));
+
+    final result = DepthEstimationResult(
+      width: width,
+      height: height,
+      disparityGrid: grid,
+      zoneSummary: summarizeDisparityGrid(grid, width: width, height: height),
+      meanLuma: 0.5,
+      inferenceMs: 30,
+      dropoff: dropoff,
+    );
+    final voice = result.accessibleSummary().toLowerCase();
+    expect(voice, contains('stairs'));
+    expect(voice, contains('deep after'));
+    expect(voice, contains('not measured in meters'));
+  });
+
   test('summarizeDisparityGrid rejects invalid grid dimensions', () {
     expect(
       () => summarizeDisparityGrid([1.0, 2.0], width: 3, height: 3),

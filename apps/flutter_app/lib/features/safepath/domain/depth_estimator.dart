@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+
 /// Coarse relative prominence zone across the horizontal field of view.
 ///
 /// Values reflect **relative inverse depth disparity** within a single image,
@@ -42,6 +44,93 @@ class DepthZoneSummary {
       };
 }
 
+/// Relative vertical discontinuity cue for stairs / drop-offs.
+///
+/// MiDaS returns *relative inverse disparity*, not metric depth. A sudden
+/// drop in disparity toward the bottom of the frame is consistent with a step
+/// down or drop-off, but is never a guarantee — always confirm with a cane.
+@immutable
+class DropoffAnalysis {
+  const DropoffAnalysis({
+    required this.hasDropoff,
+    required this.severity,
+    required this.upperMean,
+    required this.lowerMean,
+  });
+
+  const DropoffAnalysis.none()
+      : hasDropoff = false,
+        severity = 0.0,
+        upperMean = 0.0,
+        lowerMean = 0.0;
+
+  final bool hasDropoff;
+
+  /// `[0, 1]` strength of the vertical disparity discontinuity.
+  final double severity;
+
+  /// Normalized relative disparity of the upper vs lower central bands.
+  final double upperMean;
+  final double lowerMean;
+
+  String get label => hasDropoff
+      ? 'Stairs or drop-off cue ahead (relative, not measured metres)'
+      : 'No vertical drop-off cue';
+}
+
+/// Detects a relative disparity collapse in the lower central image band.
+DropoffAnalysis analyzeDropoff(
+  List<double> grid, {
+  required int width,
+  required int height,
+  double minDifference = 0.18,
+}) {
+  if (width <= 0 || height < 8 || grid.length != width * height) {
+    return const DropoffAnalysis.none();
+  }
+  var minVal = double.infinity;
+  var maxVal = double.negativeInfinity;
+  for (final raw in grid) {
+    final v = raw.isFinite ? raw : 0.0;
+    if (v < minVal) minVal = v;
+    if (v > maxVal) maxVal = v;
+  }
+  final range = maxVal - minVal;
+  if (range < 1e-6) return const DropoffAnalysis.none();
+
+  // Central 60% of the frame; upper band 40-60%, lower band 75-95%.
+  final xStart = (width * 0.2).floor();
+  final xEnd = math.max(xStart + 1, (width * 0.8).ceil());
+  final uStart = (height * 0.40).floor();
+  final uEnd = math.max(uStart + 1, (height * 0.60).ceil());
+  final lStart = (height * 0.75).floor();
+  final lEnd = math.max(lStart + 1, (height * 0.95).ceil());
+
+  double bandMean(int y0, int y1) {
+    var sum = 0.0;
+    var count = 0;
+    for (var y = y0; y < y1 && y < height; y++) {
+      for (var x = xStart; x < xEnd && x < width; x++) {
+        final raw = grid[y * width + x];
+        sum += raw.isFinite ? ((raw - minVal) / range).clamp(0.0, 1.0) : 0.0;
+        count++;
+      }
+    }
+    return count == 0 ? 0.0 : sum / count;
+  }
+
+  final upper = bandMean(uStart, uEnd);
+  final lower = bandMean(lStart, lEnd);
+  final difference = upper - lower;
+  final hasDropoff = difference >= minDifference && upper >= 0.40;
+  return DropoffAnalysis(
+    hasDropoff: hasDropoff,
+    severity: hasDropoff ? (difference / 0.5).clamp(0.0, 1.0) : 0.0,
+    upperMean: upper,
+    lowerMean: lower,
+  );
+}
+
 /// Output of a single monocular depth estimation pass.
 class DepthEstimationResult {
   const DepthEstimationResult({
@@ -51,6 +140,7 @@ class DepthEstimationResult {
     required this.zoneSummary,
     required this.meanLuma,
     required this.inferenceMs,
+    this.dropoff = const DropoffAnalysis.none(),
   });
 
   final int width;
@@ -61,6 +151,9 @@ class DepthEstimationResult {
   /// Normalized scene luminance `[0, 1]` for low-light caution flagging.
   final double meanLuma;
   final int inferenceMs;
+
+  /// Relative stairs/drop-off cue from the vertical disparity gradient.
+  final DropoffAnalysis dropoff;
 
   bool get isLowLight => meanLuma < 0.08;
   bool get isUncertain => isLowLight || zoneSummary.lowContrast;
@@ -74,6 +167,10 @@ class DepthEstimationResult {
     if (zoneSummary.lowContrast) {
       return 'Low depth contrast across the frame; surfaces appear uniform or ambiguous. '
           'Relative depth only — verify with your mobility aid.';
+    }
+    if (dropoff.hasDropoff) {
+      return 'Stairs or drop-off ahead. Deep after. Relative depth cue only, '
+          'not measured in meters — confirm with your mobility aid.';
     }
     final zoneText = switch (zoneSummary.dominantZone) {
       DepthZone.left => 'Stronger close-range surface prominence on the left side of the frame.',

@@ -725,6 +725,9 @@ final voiceCommandProvider = ChangeNotifierProvider<VoiceCommandController>((ref
   final controller = VoiceCommandController(
     onCommandMatched: (match) {
       final router = ref.read(routerProvider);
+      if (match.action != SafePathAction.none) {
+        ref.read(pendingSafePathActionProvider.notifier).state = match.action.name;
+      }
       if (router.state.uri.path != match.route) {
         router.go(match.route);
       }
@@ -748,6 +751,9 @@ final pendingIslLookupQueryProvider = StateProvider<String?>((ref) => null);
 
 /// Cross-module sign language target ('isl' | 'asl') for Reference handoffs.
 final pendingSignLanguageProvider = StateProvider<String?>((ref) => null);
+
+/// SafePath action requested by voice ("wake", "describe", "readBook", "scan").
+final pendingSafePathActionProvider = StateProvider<String?>((ref) => null);
 
 /// Bounded in-memory log of local typed events across modules (never uploaded).
 class AppEventLogNotifier extends Notifier<List<AppEvent>> {

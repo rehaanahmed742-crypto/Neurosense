@@ -20,6 +20,9 @@ enum VoiceCommandDestination {
   settings,
 }
 
+/// Action to run after navigation, e.g. from "read this book".
+enum SafePathAction { none, wake, scan, describe, readBook }
+
 /// Matched navigation command parsed from a live speech transcript.
 class VoiceCommandMatch {
   const VoiceCommandMatch({
@@ -27,12 +30,14 @@ class VoiceCommandMatch {
     required this.route,
     required this.spokenConfirmation,
     this.activateSafePath = false,
+    this.action = SafePathAction.none,
   });
 
   final VoiceCommandDestination destination;
   final String route;
   final String spokenConfirmation;
   final bool activateSafePath;
+  final SafePathAction action;
 }
 
 bool _matchesKeyword(String normalized, String keyword) {
@@ -51,6 +56,62 @@ VoiceCommandMatch? parseVoiceNavigationCommand(String transcript) {
       .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ');
   if (normalized.isEmpty) return null;
+
+  // Wake / action phrases. They deliberately come first so that a spoken
+  // command after a shake wakes the assistant instead of just navigating.
+  const wakeKeywords = [
+    'wake up',
+    'assistant wake up',
+    'hey assistant',
+    'ok assistant',
+  ];
+  for (final kw in wakeKeywords) {
+    if (_matchesKeyword(normalized, kw)) {
+      return const VoiceCommandMatch(
+        destination: VoiceCommandDestination.safePath,
+        route: AppRoutes.safePath,
+        spokenConfirmation: 'Assistant awake. Say a command.',
+        activateSafePath: true,
+        action: SafePathAction.wake,
+      );
+    }
+  }
+  const readKeywords = [
+    'read book',
+    'read this book',
+    'read the book',
+    'read what is written',
+    'read everything',
+  ];
+  for (final kw in readKeywords) {
+    if (_matchesKeyword(normalized, kw)) {
+      return const VoiceCommandMatch(
+        destination: VoiceCommandDestination.safePath,
+        route: AppRoutes.safePath,
+        spokenConfirmation: 'Opening book reader',
+        activateSafePath: true,
+        action: SafePathAction.readBook,
+      );
+    }
+  }
+  const surroundingsKeywords = [
+    'surrounding things around me',
+    'what is around me',
+    'describe surroundings',
+    'describe everything around me',
+    'surroundings',
+  ];
+  for (final kw in surroundingsKeywords) {
+    if (_matchesKeyword(normalized, kw)) {
+      return const VoiceCommandMatch(
+        destination: VoiceCommandDestination.safePath,
+        route: AppRoutes.safePath,
+        spokenConfirmation: 'Analyzing surroundings',
+        activateSafePath: true,
+        action: SafePathAction.describe,
+      );
+    }
+  }
 
   const safePathKeywords = [
     'safe path',

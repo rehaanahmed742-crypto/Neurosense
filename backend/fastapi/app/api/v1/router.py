@@ -7,7 +7,10 @@ auth provider before handling sensitive data.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import time
+from typing import Any
 from collections import defaultdict, deque
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
@@ -208,6 +211,10 @@ from app.gemini_integration.service import service as open_vocab_service  # noqa
 from app.gemini_integration.provider import VisionServiceError  # noqa: E402
 from app.openai_integration import isl_translation as cloud  # noqa: E402
 from app.openai_integration.openai_client import OpenAIServiceError  # noqa: E402
+from app.vision_integration.client import (  # noqa: E402
+    VisionError,
+    client as vision_client,
+)
 from app.schemas import (  # noqa: E402
     CloudAvailabilityOut,
     CloudFrameIn,
@@ -218,6 +225,10 @@ from app.schemas import (  # noqa: E402
     OpenVocabAvailabilityOut,
     OpenVocabTranslateIn,
     OpenVocabTranslationOut,
+    VisionDescribeIn,
+    VisionDescribeOut,
+    VisionReadIn,
+    VisionReadOut,
 )
 
 
@@ -378,3 +389,74 @@ async def translate_open_vocab(
     except VisionServiceError as exc:
         raise _open_vocab_error(exc)
     return OpenVocabTranslationOut(**payload)
+
+
+# ---- SafePath vision: scene description and document reading ----
+
+
+def _vision_error(exc: VisionError) -> HTTPException:
+    code = {
+        "missing_credentials": 503,
+        "invalid_credentials": 401,
+        "rate_limited": 429,
+        "model_not_found": 503,
+        "network_failure": 504,
+        "empty_image": 422,
+        "invalid_image": 422,
+        "invalid_response": 502,
+        "empty_response": 502,
+    }.get(exc.code, 502)
+    return HTTPException(status_code=code, detail=exc.code)
+
+
+def _vision_images(frames: list[dict[str, Any]]) -> list[tuple[bytes, str]]:
+    images: list[tuple[bytes, str]] = []
+    for frame in frames:
+        try:
+            data = base64.b64decode(frame.get("data") or "", validate=True)
+        except (binascii.Error, TypeError, ValueError) as exc:
+            raise VisionError("invalid_image") from exc
+        if not data:
+            raise VisionError("empty_image")
+        images.append((data, frame.get("mime") or "image/jpeg"))
+    return images
+
+
+@router.post(
+    "/vision/describe",
+    response_model=VisionDescribeOut,
+    tags=["safepath-vision"],
+    description="Describe visible surroundings and hazards for a blind user. Draft only.",
+)
+async def vision_describe(
+    data: VisionDescribeIn, user: str = Depends(rate_limited)
+) -> VisionDescribeOut:
+    if not settings.open_vocab_ready:
+        raise HTTPException(status_code=503, detail="open_vocab_not_configured")
+    try:
+        result = await vision_client.describe(
+            _vision_images([frame.model_dump() for frame in data.frames]), data.hint
+        )
+    except VisionError as exc:
+        raise _vision_error(exc)
+    return VisionDescribeOut(**result)
+
+
+@router.post(
+    "/vision/read",
+    response_model=VisionReadOut,
+    tags=["safepath-vision"],
+    description="Read every visible word from a document image. Draft only.",
+)
+async def vision_read(
+    data: VisionReadIn, user: str = Depends(rate_limited)
+) -> VisionReadOut:
+    if not settings.open_vocab_ready:
+        raise HTTPException(status_code=503, detail="open_vocab_not_configured")
+    try:
+        result = await vision_client.read(
+            _vision_images([data.image.model_dump()])
+        )
+    except VisionError as exc:
+        raise _vision_error(exc)
+    return VisionReadOut(**result)

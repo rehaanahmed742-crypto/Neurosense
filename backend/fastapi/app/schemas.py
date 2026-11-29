@@ -187,3 +187,29 @@ class OpenVocabAvailabilityOut(BaseModel):
     prompt_version: str
     min_confidence: float
     offline_model: str
+
+
+# ---- SafePath multimodal vision (scene description / document reading) ----
+
+class VisionImageIn(BaseModel):
+    data: str = Field(min_length=1, max_length=2_500_000)
+    mime: str = Field(default="image/jpeg", pattern="^image/(jpeg|png|webp)$")
+
+
+class VisionDescribeIn(BaseModel):
+    frames: list[VisionImageIn] = Field(min_length=1, max_length=4)
+    hint: str = Field(default="", max_length=200)
+
+
+class VisionDescribeOut(BaseModel):
+    description: str
+    hazards: list[str]
+    is_safe: bool
+
+
+class VisionReadIn(BaseModel):
+    image: VisionImageIn
+
+
+class VisionReadOut(BaseModel):
+    text: str

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,6 +62,30 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
     final theme = Theme.of(context);
     final status = _controller.status;
 
+    ref.listen<String?>(pendingSafePathActionProvider, (previous, next) {
+      if (next == null || next == previous) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await _controller.initialize();
+        switch (next) {
+          case 'wake':
+            await AppVoice.speakNow('Assistant awake. Say a command.');
+            break;
+          case 'describe':
+            await _controller.describeSurroundings(hint: 'what is around me');
+            break;
+          case 'readBook':
+            await _controller.readBookText();
+            break;
+          case 'scan':
+            await _controller.scanSurroundings();
+            break;
+        }
+        if (mounted) {
+          ref.read(pendingSafePathActionProvider.notifier).state = null;
+        }
+      });
+    });
+
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
         AppTokens.gutterMobile,
@@ -102,6 +128,8 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
               const SizedBox(height: AppTokens.spaceL),
               _safetyBanner(theme),
               const SizedBox(height: AppTokens.spaceL),
+              _visionCard(theme),
+              const SizedBox(height: AppTokens.spaceL),
               _workspaceContent(theme, status),
               const SizedBox(height: AppTokens.spaceXL),
               AppCard(
@@ -139,6 +167,72 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
     );
   }
 
+  Widget _visionCard(ThemeData theme) {
+    final description = _controller.lastSceneDescription;
+    final book = _controller.lastBookText;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Analyze surroundings & read books',
+              style: theme.textTheme.titleMedium),
+          const SizedBox(height: AppTokens.spaceS),
+          const Text(
+            'Say "open vision", "what is around me", or "read this book" after '
+            'shaking your phone. The assistant analyzes the camera view and '
+            'speaks the result. Results are drafts — keep using your mobility aid.',
+          ),
+          const SizedBox(height: AppTokens.spaceM),
+          Wrap(
+            spacing: AppTokens.spaceS,
+            runSpacing: AppTokens.spaceS,
+            children: [
+              SecondaryAction(
+                label: _controller.visionBusy
+                    ? 'Analyzing…'
+                    : 'Describe surroundings',
+                icon: Icons.visibility_outlined,
+                onPressed: _controller.visionBusy
+                    ? null
+                    : () => unawaited(
+                          _controller.describeSurroundings(
+                            hint: 'what is around me',
+                          ),
+                        ),
+              ),
+              SecondaryAction(
+                label: _controller.visionBusy ? 'Reading…' : 'Read book / text',
+                icon: Icons.menu_book_outlined,
+                onPressed: _controller.visionBusy
+                    ? null
+                    : () => unawaited(_controller.readBookText()),
+              ),
+              StatusPill(
+                label: _controller.visionStatus,
+                tone: _controller.visionStatus == 'danger'
+                    ? StatusTone.warning
+                    : StatusTone.info,
+              ),
+            ],
+          ),
+          if (description != null) ...[
+            const SizedBox(height: AppTokens.spaceS),
+            Text(description.description),
+            if (description.hazards.isNotEmpty)
+              Text(
+                'Hazards: ${description.hazards.take(3).join(', ')}',
+                style: theme.textTheme.bodySmall,
+              ),
+          ],
+          if (book != null && book.isNotEmpty) ...[
+            const SizedBox(height: AppTokens.spaceS),
+            Text(book, maxLines: 6, overflow: TextOverflow.ellipsis),
+          ],
+        ],
+      ),
+    );
+  }
+
   String _statusLabel(SafePathStatus status) => switch (status) {
         SafePathStatus.idle => 'Paused',
         SafePathStatus.initializing => 'Loading MiDaS…',
@@ -159,8 +253,9 @@ class _SafePathScreenState extends ConsumerState<SafePathScreen> {
           Expanded(
             child: Text(
               'Supplementary relative-depth awareness only (MiDaS v2.1 Small). '
-              'Cannot measure meters, stairs, drop-offs, or glass. Always rely on '
-              'your white cane, guide dog, or established mobility aid.',
+              'Warns about possible stairs or drop-offs using relative cues, but '
+              'cannot measure meters or reliably see glass. Keep using your white '
+              'cane, guide dog, or established mobility aid.',
               style: theme.textTheme.bodyMedium,
             ),
           ),

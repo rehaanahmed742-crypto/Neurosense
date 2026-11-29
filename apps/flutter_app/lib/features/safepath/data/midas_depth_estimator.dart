@@ -45,6 +45,7 @@ class MethodChannelDepthEstimator implements DepthEstimator {
     final meanLuma = ((raw['meanLuma'] as num?)?.toDouble() ?? 0.5).clamp(0.0, 1.0);
     final inferenceMs = (raw['inferenceMs'] as num?)?.toInt() ?? 0;
     final summary = summarizeDisparityGrid(grid, width: width, height: height);
+    final dropoff = analyzeDropoff(grid, width: width, height: height);
 
     return DepthEstimationResult(
       width: width,
@@ -53,6 +54,7 @@ class MethodChannelDepthEstimator implements DepthEstimator {
       zoneSummary: summary,
       meanLuma: meanLuma,
       inferenceMs: inferenceMs,
+      dropoff: dropoff,
     );
   }
 

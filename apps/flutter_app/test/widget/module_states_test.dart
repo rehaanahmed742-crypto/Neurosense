@@ -43,10 +43,11 @@ void main() {
     expect(find.text('SafePath'), findsOneWidget);
     expect(find.text('Experimental — relative depth only'), findsOneWidget);
     expect(
-      find.textContaining('Cannot measure meters, stairs, drop-offs, or glass'),
+      find.textContaining('Warns about possible stairs or drop-offs'),
       findsOneWidget,
     );
 
+    await tester.ensureVisible(find.text('Scan surroundings'));
     await tester.tap(find.text('Scan surroundings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));

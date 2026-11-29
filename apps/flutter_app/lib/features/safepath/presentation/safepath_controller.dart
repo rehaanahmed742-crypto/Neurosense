@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import '../../../core/accessibility/voice_feedback.dart';
 import '../../mindpicture/data/object_detection.dart';
 import '../data/midas_depth_estimator.dart';
+import '../data/vision_service.dart';
 import '../data/obstacle_alert_service.dart';
 import '../domain/depth_estimator.dart';
 
@@ -21,6 +23,7 @@ class SafePathController extends ChangeNotifier {
     ImageCapture? capture,
     ObstacleAlertService? alertService,
     ObjectDetectorService? obstacleDetector,
+    SafePathVisionService? visionService,
     bool? autoStartScan,
     Duration operationTimeout = const Duration(seconds: 15),
     Duration intervalCooldown = const Duration(milliseconds: 2200),
@@ -38,6 +41,7 @@ class SafePathController extends ChangeNotifier {
                     alertService != null)
                 ? null
                 : MediaPipeObjectDetectorService()),
+        _visionService = visionService ?? SafePathVisionService(),
         _autoStartScanOverride = autoStartScan,
         _operationTimeout = operationTimeout,
         _intervalCooldown = intervalCooldown,
@@ -56,6 +60,7 @@ class SafePathController extends ChangeNotifier {
   final ImageCapture _capture;
   final ObstacleAlertService _alertService;
   final ObjectDetectorService? _obstacleDetector;
+  SafePathVisionService _visionService;
   final bool _usesCustomDeps;
   final bool? _autoStartScanOverride;
   final Duration _operationTimeout;
@@ -74,6 +79,12 @@ class SafePathController extends ChangeNotifier {
   bool hapticAlertEnabled = true;
   bool soundAlertEnabled = true;
 
+  /// Computer-vision scene description / document reading (online, draft only).
+  SceneDescription? lastSceneDescription;
+  String? lastBookText;
+  bool visionBusy = false;
+  String visionStatus = 'idle';
+
   bool _disposed = false;
   bool _isInitialized = false;
   bool _estimatorInitialized = false;
@@ -83,6 +94,7 @@ class SafePathController extends ChangeNotifier {
   Timer? _intervalTimer;
   DateTime? _lastHapticAt;
   DateTime? _lastSoundAt;
+  DateTime? _lastDropoffVoiceAt;
 
   Object? get previewController => _capture.previewController;
   bool get hasResult => latestResult != null && status == SafePathStatus.result;
@@ -323,8 +335,105 @@ class SafePathController extends ChangeNotifier {
     return '$obstacles. $base';
   }
 
+  void setVisionConnection({required String baseUrl, required String token}) {
+    if (_disposed) return;
+    _visionService.dispose();
+    _visionService = SafePathVisionService(baseUrl: baseUrl, token: token);
+    notifyListeners();
+  }
+
+  Future<Uint8List> _currentFrameBytes() async {
+    if (imagePath == null) {
+      await scanSurroundings();
+    }
+    final path = imagePath;
+    if (path == null) throw StateError('No camera frame available yet.');
+    return File(path).readAsBytes();
+  }
+
+  /// "Describe everything around me" — calls the multimodal vision endpoint
+  /// and speaks a draft description; hazards trigger a strong haptic/tone and
+  /// an explicit "Danger ahead" warning.
+  Future<void> describeSurroundings({String hint = ''}) async {
+    if (_disposed || visionBusy) return;
+    visionBusy = true;
+    visionStatus = 'analyzing';
+    notifyListeners();
+    try {
+      final bytes = await _currentFrameBytes();
+      final description = await _visionService.describe([bytes], hint: hint);
+      lastSceneDescription = description;
+      if (!description.isSafe || description.hazards.isNotEmpty) {
+        visionStatus = 'danger';
+        if (hapticAlertEnabled) unawaited(_alertService.vibrate('high'));
+        if (soundAlertEnabled) unawaited(_alertService.playTone('high'));
+        final hazards = description.hazards.take(3).join(', ');
+        await AppVoice.speakNow(
+          hazards.isEmpty
+              ? 'Danger ahead. ${description.description}'
+              : 'Danger ahead: $hazards. ${description.description}',
+        );
+      } else {
+        visionStatus = 'ready';
+        await AppVoice.speakNow('Around you: ${description.description}');
+      }
+    } catch (_) {
+      visionStatus = 'error';
+      await AppVoice.speakNow('Vision description unavailable. Use your mobility aid.');
+    } finally {
+      visionBusy = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// "Read what is written in this book" — reads ALL visible text aloud.
+  Future<void> readBookText() async {
+    if (_disposed || visionBusy) return;
+    visionBusy = true;
+    visionStatus = 'reading';
+    notifyListeners();
+    try {
+      final bytes = await _currentFrameBytes();
+      final text = await _visionService.read(bytes);
+      lastBookText = text.trim();
+      visionStatus = 'ready';
+      if (lastBookText!.isEmpty) {
+        await AppVoice.speakNow('No readable text found in this image.');
+      } else {
+        await AppVoice.speakNow('Reading. $lastBookText');
+      }
+    } catch (_) {
+      visionStatus = 'error';
+      await AppVoice.speakNow('Book reading unavailable. Use your mobility aid.');
+    } finally {
+      visionBusy = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   void _maybeEmitAlerts(DepthEstimationResult result, {required bool fromInterval}) {
     final summary = result.zoneSummary;
+    final now = _clock();
+
+    // Stairs / drop-offs: strong haptic + tone + explicit spoken warning.
+    // MiDaS is relative only, so the wording never claims measured metres.
+    if (result.dropoff.hasDropoff && result.dropoff.severity >= 0.30) {
+      if (hapticAlertEnabled) {
+        // Two strong pulses back to back for a "huge" tactile warning.
+        unawaited(_alertService.vibrate('high'));
+        unawaited(_alertService.vibrate('high'));
+      }
+      if (soundAlertEnabled) {
+        unawaited(_alertService.playTone('high'));
+      }
+      if (_lastDropoffVoiceAt == null ||
+          now.difference(_lastDropoffVoiceAt!) >= voiceAlertCooldown) {
+        _lastDropoffVoiceAt = now;
+        unawaited(AppVoice.speakNow('Stairs. Deep after. Use your cane.'));
+      }
+      return;
+    }
+
     if (result.isUncertain || summary.dominantZone == DepthZone.clear) {
       return;
     }
@@ -334,7 +443,6 @@ class SafePathController extends ChangeNotifier {
       math.max(summary.centerP90, summary.rightP90),
     );
     final urgency = peak >= strongAlertThreshold ? 'high' : 'medium';
-    final now = _clock();
 
     if (hapticAlertEnabled &&
         (_lastHapticAt == null || now.difference(_lastHapticAt!) >= _intervalCooldown)) {
@@ -492,6 +600,7 @@ class SafePathController extends ChangeNotifier {
     _isInitialized = false;
     _estimatorInitialized = false;
     _lifecycleListener?.dispose();
+    _visionService.dispose();
     if (_ownsCurrentImage) {
       _deleteTempFile(imagePath);
     }

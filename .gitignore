@@ -101,6 +101,7 @@ apps/flutter_app/assets/mediapipe/
 apps/flutter_app/assets/models/object_detector.tflite
 apps/flutter_app/assets/models/midas_v2_1_small.tflite
 apps/flutter_app/assets/models/depth_anything_v2_metric_hypersim_small.tflite
+apps/flutter_app/assets/models/depth_anything_v2_metric_vkitti_small.tflite
 apps/flutter_app/assets/models/yamnet.tflite
 apps/flutter_app/assets/models/mobileclip_s2_image.tflite
 datasets/raw/

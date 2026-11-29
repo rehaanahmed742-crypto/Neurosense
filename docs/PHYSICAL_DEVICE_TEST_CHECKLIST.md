@@ -53,3 +53,16 @@
 - [ ] **Research Lab:** Verify all 12 bundled model entries, untruncated metrics, and sanitized `Copy diagnostic JSON` export.
 - [ ] **Settings, Background Shake & Volume Hold:** Test Midnight Dark / Light / High Contrast, `0.8×–2.0×` text scaling, 8 TTS locales, `Simple / Care Mode`, `Volume-button hold` Voice Mic trigger, Caregiver SOS dialer/SMS intent, and `ShakeForegroundService` anti-false-trigger behavior (setting phone down should NOT trigger; deliberate 3-reversal shake should trigger).
 - [ ] **TalkBack & Accessibility:** Walk every screen with Android TalkBack enabled and `2.0×` text scaling checking focus order, `>= 48dp` touch targets, and zero clipping/overflow.
+
+## 6. Experimental cloud engine (owner verification only, after credential setup)
+
+- [ ] Confirm the active engine pill reads `offline` on first launch and no online indicator is shown.
+- [ ] Start the local backend with `bash scripts/start_neurosense_backend.sh`; verify health at the printed URL.
+- [ ] In GestureMind settings, select `OpenAI Cloud`, enter the LAN backend address and development token,
+      and confirm no request occurs until the consent switch is enabled.
+- [ ] With consent ON, verify the persistent "Online · Experimental cloud AI" indicator appears.
+- [ ] Sign a short supported phrase; verify the subtitle is labelled as an unverified draft and is not
+      auto-confirmed or auto-spoken.
+- [ ] Disable consent or press "Stop cloud processing"; verify no further requests and no online indicator.
+- [ ] Verify no OpenAI key is visible anywhere in the app or diagnostic exports.
+- [ ] Record actual latency and interpretation quality against verified references; do not assume accuracy.

@@ -199,3 +199,119 @@ def get_experiments(
 ) -> list[ExperimentOut]:
     """Experiment records are created only by real training runs."""
     return services.list_experiments(db)
+
+
+# ---- Experimental cloud ISL interpretation (Phase 4) ----
+
+from fastapi import Header  # noqa: E402
+from app.openai_integration import isl_translation as cloud  # noqa: E402
+from app.openai_integration.openai_client import OpenAIServiceError  # noqa: E402
+from app.schemas import (  # noqa: E402
+    CloudAvailabilityOut,
+    CloudFrameIn,
+    CloudSessionOut,
+    CloudTranslateIn,
+    CloudTranslationOut,
+    CloudUsageOut,
+)
+
+
+def cloud_user(
+    x_user_id: str = Header(min_length=1, max_length=64),
+    x_neurosense_token: str = Header(default="", max_length=200),
+) -> str:
+    """Cloud endpoints require a shared token so anonymous users cannot spend credits."""
+    if (
+        not settings.neurosense_api_token
+        or x_neurosense_token != settings.neurosense_api_token
+    ):
+        raise HTTPException(status_code=401, detail="cloud_access_denied")
+    return x_user_id
+
+
+def _cloud_error(exc: OpenAIServiceError) -> HTTPException:
+    status = {
+        "session_not_found": 404,
+        "session_cancelled": 409,
+        "session_expired": 410,
+        "budget_not_authorized": 403,
+        "budget_exhausted": 403,
+        "rate_limited": 429,
+        "invalid_credentials": 401,
+        "consent_required": 403,
+    }.get(exc.code, 422)
+    return HTTPException(status_code=status, detail=exc.code)
+
+
+@router.get("/cloud/health", tags=["gesturemind-cloud"])
+def cloud_health() -> dict[str, str]:
+    """Public liveness only; never reveals credentials or usage."""
+    return {"status": "ok", "engine": "cloud", "experimental": "true"}
+
+
+@router.get(
+    "/cloud/availability", response_model=CloudAvailabilityOut, tags=["gesturemind-cloud"]
+)
+def cloud_availability(_user: str = Depends(cloud_user)) -> CloudAvailabilityOut:
+    data = cloud.service.availability()
+    return CloudAvailabilityOut(**data)
+
+
+@router.post(
+    "/cloud/sessions", response_model=CloudSessionOut,
+    status_code=status.HTTP_201_CREATED, tags=["gesturemind-cloud"],
+)
+def start_cloud_session(user: str = Depends(cloud_user)) -> CloudSessionOut:
+    session = cloud.service.sessions.start(user)
+    return CloudSessionOut(
+        session_id=session.id, user=session.user, created_at=session.created_at, sequence=0
+    )
+
+
+@router.post(
+    "/cloud/translate", response_model=CloudTranslationOut, tags=["gesturemind-cloud"],
+    description="Experimental visual interpretation of an ordered signing sequence. Never a guaranteed translation.",
+)
+async def translate_cloud(
+    data: CloudTranslateIn, user: str = Depends(cloud_user)
+) -> CloudTranslationOut:
+    if not data.consent:
+        raise _cloud_error(OpenAIServiceError("consent_required"))
+    try:
+        payload = await cloud.service.translate(
+            user,
+            data.session_id,
+            [frame.model_dump() for frame in data.frames],
+            data.sequence,
+            data.expected_sequence,
+        )
+    except OpenAIServiceError as exc:
+        cloud.service.usage.reject(exc.code)
+        raise _cloud_error(exc)
+    return CloudTranslationOut(**payload)
+
+
+@router.post("/cloud/sessions/{session_id}/cancel", tags=["gesturemind-cloud"])
+def cancel_cloud_session(session_id: str, user: str = Depends(cloud_user)) -> dict[str, bool]:
+    return {"cancelled": cloud.service.sessions.cancel(session_id, user)}
+
+
+@router.post("/cloud/sessions/{session_id}/confirm", tags=["gesturemind-cloud"])
+def confirm_cloud_session(
+    session_id: str, text: str, user: str = Depends(cloud_user)
+) -> dict[str, bool]:
+    try:
+        cloud.service.sessions.confirm(session_id, user, text)
+    except OpenAIServiceError as exc:
+        raise _cloud_error(exc)
+    return {"confirmed": True}
+
+
+@router.delete("/cloud/sessions/{session_id}", tags=["gesturemind-cloud"])
+def stop_cloud_session(session_id: str, user: str = Depends(cloud_user)) -> dict[str, bool]:
+    return {"stopped": cloud.service.sessions.stop(session_id, user)}
+
+
+@router.get("/cloud/usage", response_model=CloudUsageOut, tags=["gesturemind-cloud"])
+def cloud_usage(user: str = Depends(cloud_user)) -> CloudUsageOut:
+    return CloudUsageOut(**cloud.service.usage.snapshot())

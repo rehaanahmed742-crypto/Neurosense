@@ -89,3 +89,13 @@
   poses ~170 GB, ISLTranslate HTTP 401 — blocked by volume/credentials); no local retrain performed because
   no data improvement is possible and retraining cannot remove the 100-sentence ceiling; final APK built
   with SHA `3d989cf8…858479c`. Remaining: owner physical-device checklist and human ISL expert review.
+
+## 5. OpenAI integration checkpoint (2026-11-29)
+
+- Implemented: secure credential tooling, secret scan, FastAPI cloud endpoints with token auth, consent
+  gate, budget/rate/session controls, versioned prompt + strict schema, Flutter engine selection and
+  mocked-client tests. Cloud is **disabled by default**; offline v6 remains active.
+- Verification: Python **100/100**, backend integration **18/18**, Flutter **320/320**, analyzer
+  0 errors/warnings, `scripts/scan_secrets.py` clean. No APK rebuilt for this phase (approval pending).
+- Blocked: replacement credential entry (private), paid-API authorization, annotated ISL benchmark with
+  qualified reviewers, and physical-device verification.

@@ -94,3 +94,11 @@ timestamp monotonicity and stale-result rejection are required for meaning-prese
 - No device latency numbers are claimed. Host benchmark figures in §3 predate these changes and were not
   re-measured in this session.
 
+
+## 7. Experimental cloud path (2026-11-29)
+
+The optional OpenAI path adds downsampled (384 px) PNG capture at ≤220 ms intervals with a bounded 8-frame
+window. Encoding uses `decodeImageFromPixelsSync` off the landmarker's critical path; cloud interpretation
+runs asynchronously and never blocks camera rendering. No cloud latency, throughput or memory numbers are
+claimed — no real API request has been made. Local scheduler/benchmark figures in §3 predate this path and
+were not re-measured. See `GESTUREMIND_OPENAI_ARCHITECTURE.md`.

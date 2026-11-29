@@ -1,0 +1,325 @@
+00:00 +0: loading /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/preview_transform_test.dart
+00:00 +0: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/preview_transform_test.dart: rotation of 90 degrees swaps upright dimensions
+00:00 +1: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/preview_transform_test.dart: centre of the frame maps to the centre of the view
+00:00 +2: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/preview_transform_test.dart: mirror flips x but not y
+00:00 +3: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/preview_transform_test.dart: previewRect uses the same cover-fit as landmark mapping
+00:00 +4: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/preview_transform_test.dart: preview aspect ratio inverts in portrait
+00:00 +5: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/preview_transform_test.dart: rotateNormalizedPoint handles 0, 90, 180, 270 and mirroring consistently with PreviewTransform
+00:00 +6: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/preview_transform_test.dart: contain vs cover fit modes compute accurate rects and preserve aspect ratio
+00:00 +7: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/preview_transform_test.dart: uprightRotationDegrees covers portrait, landscape, front, and rear cameras on Android
+00:00 +8: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/preview_transform_test.dart: PreviewTransform value equality and framingGuideRect remain aligned
+00:00 +9: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mlp_engine_test.dart: manifest parsing loads the real trained HaGRIDv2 manifest
+00:00 +10: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mlp_engine_test.dart: manifest parsing rejects an unsupported format version
+00:00 +11: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mlp_engine_test.dart: manifest parsing rejects features of the wrong dimensionality
+00:00 +12: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mlp_engine_test.dart: manifest parsing rejects NaN features
+00:00 +13: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features matches the Python trainer on the synthetic parity fixture
+00:00 +14: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features matches the Python trainer on the synthetic parity fixture
+00:00 +15: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features matches the Python trainer on the synthetic parity fixture
+00:00 +16: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features matches the Python trainer on the synthetic parity fixture
+00:00 +17: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features matches the Python trainer on the synthetic parity fixture
+00:00 +18: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features matches the Python trainer on the synthetic parity fixture
+00:00 +19: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features matches the Python trainer on the synthetic parity fixture
+00:00 +20: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features matches the Python trainer on the synthetic parity fixture
+00:00 +21: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features rejects data that is not a WAV file
+00:00 +22: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features rejects truncated WAV data chunk without RangeError
+00:00 +23: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/audio_features_test.dart: Dart audio features rejects non-PCM WAV audio formats
+00:00 +24: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: permission denial produces an error state
+00:00 +25: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: recording and analysis complete and delete the clip
+00:00 +26: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: recording and analysis complete and delete the clip
+00:00 +27: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: recording and analysis complete and delete the clip
+00:00 +28: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: recording and analysis complete and delete the clip
+00:00 +29: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: recording and analysis complete and delete the clip
+00:00 +30: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: recording and analysis complete and delete the clip
+00:00 +31: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: reset returns to idle
+00:00 +32: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: dispose mid-recording deletes active temporary WAV file
+00:00 +33: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: stop throwing deletes active temporary WAV file and sets error state
+00:00 +34: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: stop returning null deletes active temporary WAV file and sets error state
+00:00 +35: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: start is guarded while analyzing
+00:00 +36: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: lifecycle paused mid-recording aborts and deletes temp WAV
+00:00 +37: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: history stores non-audio summaries bounded to maxHistoryEntries and survives reset
+00:00 +38: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: history stores non-audio summaries bounded to maxHistoryEntries and survives reset
+00:00 +39: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: history stores non-audio summaries bounded to maxHistoryEntries and survives reset
+00:00 +40: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: history stores non-audio summaries bounded to maxHistoryEntries and survives reset
+00:00 +41: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: history stores non-audio summaries bounded to maxHistoryEntries and survives reset
+00:00 +42: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: history stores non-audio summaries bounded to maxHistoryEntries and survives reset
+00:00 +43: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: history stores non-audio summaries bounded to maxHistoryEntries and survives reset
+00:00 +44: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/visualmemory_controller_test.dart: observations are stored newest-first, searched across fields, updated, deleted and cleared
+00:00 +45: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/visualmemory_controller_test.dart: observations are stored newest-first, searched across fields, updated, deleted and cleared
+00:00 +46: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/visualmemory_controller_test.dart: observations are stored newest-first, searched across fields, updated, deleted and cleared
+00:00 +47: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/visualmemory_controller_test.dart: observations are stored newest-first, searched across fields, updated, deleted and cleared
+00:01 +48: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/visualmemory_controller_test.dart: observations are stored newest-first, searched across fields, updated, deleted and cleared
+00:01 +49: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: BioSense 2.0 modes, tracking, throttling, fusion & voice mode switching releases previous sessions, deletes temp files, and resets tracker
+00:01 +50: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: BioSense 2.0 modes, tracking, throttling, fusion & voice mode switching releases previous sessions, deletes temp files, and resets tracker
+00:01 +51: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: BioSense 2.0 modes, tracking, throttling, fusion & voice mode switching releases previous sessions, deletes temp files, and resets tracker
+00:01 +52: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/sharedcontext_controller_test.dart: deleteMessage removes matching message and persists to store
+00:01 +53: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/visualmemory_controller_test.dart: PreferencesObservationStore persists observations across controller restarts
+00:01 +54: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: BioSense 2.0 modes, tracking, throttling, fusion & voice live vision throttles excess frames before pixel conversion, tracks, and pauses/resumes
+00:01 +55: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/visualmemory_controller_test.dart: save failure surfaces errorMessage and rolls back state
+00:01 +56: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: BioSense 2.0 modes, tracking, throttling, fusion & voice snapshot capture runs still-image detection and deletes temp file on clear and dispose
+00:01 +57: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: BioSense 2.0 modes, tracking, throttling, fusion & voice snapshot capture runs still-image detection and deletes temp file on clear and dispose
+00:01 +58: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/biosense_controller_test.dart: BioSense 2.0 modes, tracking, throttling, fusion & voice multimodal fusion combines live vision with audio scan and expires audio after 8s
+00:01 +59: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/shake_detector_test.dart: deliberate multi-reversal shake fires once and ignores single spikes
+00:01 +60: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/shake_detector_test.dart: deliberate multi-reversal shake fires once and ignores single spikes
+00:01 +61: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/shake_detector_test.dart: deliberate multi-reversal shake fires once and ignores single spikes
+00:01 +62: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/shake_detector_test.dart: raw accelerometer adapter filters gravity tilts and handles stream errors
+00:01 +63: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: captures an image and reports real detector output with honest position wording
+00:01 +64: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: detected object separates label from approximate position
+00:01 +65: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: updates imageWidth and imageHeight from detector for accurate horizontalPosition
+00:01 +66: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: rejects duplicate initialize and captureAndAnalyze calls while busy
+00:01 +67: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: disposes partial resources when capture initialization fails
+00:01 +68: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: handles TimeoutException on capture and retries capture without re-initializing
+00:01 +69: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: handles empty detections with hasCaptured true and honest voice wording
+00:01 +70: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: dispose mid-async ignores late completions and deletes temp files
+00:01 +71: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: releases camera resources when app lifecycle pauses
+00:01 +72: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: sceneSummary produces deterministic 2D natural-language summary without distance claims
+00:01 +73: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/mindpicture_controller_test.dart: analyzeImageFile updates dimensions, respects timeout/busy guard, and never deletes user file
+00:01 +74: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/theme_settings_test.dart: first-launch default is Midnight Dark (darkMode == true)
+00:01 +75: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/theme_settings_test.dart: legacy dark_mode=false without theme_explicitly_set_v2 opens in Midnight Dark
+00:01 +76: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/theme_settings_test.dart: explicit user toggle to Light persists across container rebuild and toggles back to Dark
+00:01 +77: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: cancelling mid-init via stop() releases camera and landmarker cleanly
+00:02 +78: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: cancelling mid-init via stop() releases camera and landmarker cleanly
+00:02 +79: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: cancelling mid-init via stop() releases camera and landmarker cleanly
+00:02 +80: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/multi_hand_landmarks_test.dart: BimanualFeatureExtractor extracts single left hand accurately
+00:02 +81: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: disposing mid-init does not notify listeners after dispose and frees resources
+00:02 +82: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: disposing mid-init does not notify listeners after dispose and frees resources
+00:02 +83: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/multi_hand_landmarks_test.dart: BimanualFeatureExtractor extracts two hands canonically regardless of input order
+00:02 +84: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: rotated sensor-space landmarks align upright by frame timestamp metadata
+00:02 +85: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: rotated sensor-space landmarks align upright by frame timestamp metadata
+00:02 +86: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: rotated sensor-space landmarks align upright by frame timestamp metadata
+00:02 +87: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: rotated sensor-space landmarks align upright by frame timestamp metadata
+00:02 +88: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: rotated sensor-space landmarks align upright by frame timestamp metadata
+00:02 +89: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: rotated sensor-space landmarks align upright by frame timestamp metadata
+00:02 +90: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: rotated sensor-space landmarks align upright by frame timestamp metadata
+00:02 +91: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/multi_hand_landmarks_test.dart: BimanualFeatureExtractor builds HandObservation cleanly from MediaPipe types
+00:02 +92: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/multi_hand_landmarks_test.dart: BimanualFeatureExtractor builds HandObservation cleanly from MediaPipe types
+00:02 +93: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: TTS deduplicates repeated labels within cooldown and suppresses no_gesture/unknown
+00:02 +94: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/multi_hand_landmarks_test.dart: BimanualFeatureExtractor matches shared isl_landmark_parity.json fixture if present
+00:02 +95: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/multi_hand_landmarks_test.dart: BimanualFeatureExtractor matches shared isl_landmark_parity.json fixture if present
+00:02 +96: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: engine load failure during start transitions to error state
+00:02 +97: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/multi_hand_landmarks_test.dart: TemporalLandmarkBuffer left-pads with zero frames and 0.0 mask when below maxFrames
+00:02 +98: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/multi_hand_landmarks_test.dart: TemporalLandmarkBuffer left-pads with zero frames and 0.0 mask when below maxFrames
+00:02 +99: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: ISL mode stays unavailable without model and never substitutes HaGRIDv2
+00:02 +100: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: ISL mode stays unavailable without model and never substitutes HaGRIDv2
+00:02 +101: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: ISL mode stays unavailable without model and never substitutes HaGRIDv2
+00:02 +102: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/multi_hand_landmarks_test.dart: TemporalLandmarkBuffer rejects wrong dimensions and non-finite feature values
+00:02 +103: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: ISL stabilization, candidate confirmation, and text composition undo/edit work
+00:02 +104: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: ISL stabilization, candidate confirmation, and text composition undo/edit work
+00:02 +105: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: ISL stabilization, candidate confirmation, and text composition undo/edit work
+00:02 +106: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/multi_hand_landmarks_test.dart: TemporalLandmarkBuffer cancellation clears buffer and rejects subsequent pushes
+00:02 +107: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: bounded scheduler drops busy frames, rejects stale results, and reuses cached engine across stop/start
+00:02 +108: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: preview fit mode, framing guide, and targeted ValueNotifiers update cleanly
+00:02 +109: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: rapid ISL task switching during async load still loads the final selected model
+00:02 +110: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: switchCamera resets session metrics, clears stale overlays, and updates mirror state
+00:02 +111: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: AppEvent toJson serializes all fields cleanly
+00:02 +112: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: generic TTS obeys 1.5s duplicate suppression and never auto-speaks in ISL mode
+00:02 +113: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: AppEventLogNotifier keeps newest-first and enforces max 50 cap
+00:02 +114: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: AppEventLogNotifier keeps newest-first and enforces max 50 cap
+00:02 +115: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/gesturemind_controller_test.dart: islConversation never falls back to A–Z and manages live subtitles, transcript undo/edit, TTS cooldown, and partner replies
+00:02 +116: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +117: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +118: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +119: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +120: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +121: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +122: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +123: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +124: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +125: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +126: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +127: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +128: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +129: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +130: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +131: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:02 +132: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/app_event_test.dart: saveConfirmedObservation persists observation and records AppEvent
+00:03 +133: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslInferenceService loads real bundled isl-temporal-seq-v1 and asl-temporal-seq-v1 assets cleanly
+00:03 +134: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslInferenceService loads real bundled isl-temporal-seq-v1 and asl-temporal-seq-v1 assets cleanly
+00:03 +135: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/safepath_controller_test.dart: initializes, scans surroundings, deletes previous temp file, and clears cleanly
+00:03 +136: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +137: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +138: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +139: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +140: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +141: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +142: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +143: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +144: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +145: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +146: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +147: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +148: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +149: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +150: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +151: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +152: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +153: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +154: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +155: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +156: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +157: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +158: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +159: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +160: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +161: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +162: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +163: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +164: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +165: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +166: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +167: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +168: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +169: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +170: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +171: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +172: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +173: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +174: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +175: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: IslPrototypeService loads real bundled isl-proto-encoder-v1 and asl-proto-encoder-v1 assets cleanly
+00:03 +176: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: GestureMindController supports prototype10k Top-3 retrieval, confirmSpecificCandidate, and Two-Way Voice Bridge
+00:04 +177: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: GestureMindController supports prototype10k Top-3 retrieval, confirmSpecificCandidate, and Two-Way Voice Bridge
+00:04 +178: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: GestureMindController supports prototype10k Top-3 retrieval, confirmSpecificCandidate, and Two-Way Voice Bridge
+00:04 +179: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: GestureMindController supports prototype10k Top-3 retrieval, confirmSpecificCandidate, and Two-Way Voice Bridge
+00:04 +180: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_features_test.dart: GestureMindController supports prototype10k Top-3 retrieval, confirmSpecificCandidate, and Two-Way Voice Bridge
+00:04 +181: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +182: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +183: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +184: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +185: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +186: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +187: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +188: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +189: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +190: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +191: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +192: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +193: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +194: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +195: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +196: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +197: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +198: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +199: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +200: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +201: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +202: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +203: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +204: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+00:04 +205: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_prototype_service_test.dart: 10,000-prototype Top-K cosine retrieval benchmark retrieves Top-1/Top-3 accurately, rejects sub-threshold unknown, and queries under 100 ms
+10,000x64 prototype cosine Top-3 query latency: 15.561 ms (warmup=8.692 ms)
+00:05 +206: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/ice_medical_card_test.dart: IceMedicalProfile defaultProfile provides the deaf/non-speaking prompt and roundtrips JSON
+00:05 +207: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/ice_medical_card_test.dart: IceCardStore PreferencesIceCardStore loads defaults, saves, persists under ice_medical_profile_v1, and clears
+00:05 +208: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/ice_medical_card_test.dart: IceCardStore PreferencesIceCardStore recovers gracefully from corrupted JSON
+00:05 +209: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/ice_medical_card_test.dart: IceCardStore InMemoryIceCardStore saves and resets cleanly
+00:05 +210: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/accessibility_features_test.dart: AppVoice locale and audio ducking setLanguage updates languageCode and calls languageOverride for supported locales
+00:05 +211: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/accessibility_features_test.dart: AppVoice locale and audio ducking audioDuckingEnabled suppresses announce when duckNonEssential or screen reader is active
+00:05 +212: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/accessibility_features_test.dart: AppVoice locale and audio ducking explicit speakNow still fires even when audio ducking suppresses announce
+00:05 +213: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/accessibility_features_test.dart: CaregiverSosService MethodChannels openDialer and openSms invoke MethodChannel safely and ignore blank numbers
+00:05 +214: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/frame_scheduler_test.dart: LatestFrameScheduler enforces maxInFlight=1 and drops busy frames without conversion
+00:05 +215: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/frame_scheduler_test.dart: LatestFrameScheduler enforces maxInFlight=1 and drops busy frames without conversion
+00:05 +216: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/frame_scheduler_test.dart: LatestFrameScheduler adapts dispatch interval based on EMA latency and throttles rapid frames
+00:05 +217: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/frame_scheduler_test.dart: LatestFrameScheduler rejects out-of-order/stale results and recovers after stallTimeout
+00:05 +218: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/frame_scheduler_test.dart: yuv420ToRgb converts YUV420 to 3-channel RGB matching RGBA color values and reuses buffer
+00:05 +219: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/frame_scheduler_test.dart: yuv420ToRgb downsamples oversized frames when maxDimension is exceeded
+00:05 +220: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/cloud_isl_service_test.dart: offline is the default engine and cloud never starts without consent
+00:05 +221: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/cloud_isl_service_test.dart: mocked cloud response is accepted only with trusted session metadata
+00:05 +222: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/cloud_isl_service_test.dart: stale response from another session is rejected
+00:05 +223: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/cloud_isl_service_test.dart: uncertain statuses never become confident translations
+00:05 +224: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: MultimodalSignFeatureExtractor 115-dim parity matches Python goldens
+00:05 +225: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: ContinuousSignSegmenter handles pauses, transitions, intentional repeats, and reset
+00:05 +226: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: TranslationSanityGuard enforces confidence, negation, and number preservation
+00:05 +227: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: ContinuousIslTranslationService honestly reports unavailable when no model is bundled
+00:05 +228: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: RecordedVideoTranslationService exports SRT/VTT/TXT and discloses unavailable continuous model
+00:05 +229: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: ContinuousSignSegmenter supports neural sequenceMode pause & manual finalization and spurious jitter reset
+00:05 +230: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: TranslationSanityGuard never un-flags uncertain fallback messages
+00:05 +231: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: Bundled ContinuousNeuralTranslatorBackend matches Python parity fixture across holistic, hands-only, and >64 resample cases
+00:06 +232: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: Bundled ContinuousNeuralTranslatorBackend matches Python parity fixture across holistic, hands-only, and >64 resample cases
+00:06 +233: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: Bundled ContinuousNeuralTranslatorBackend matches Python parity fixture across holistic, hands-only, and >64 resample cases
+00:06 +234: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/unit/isl_continuous_translation_test.dart: Bundled ContinuousNeuralTranslatorBackend matches Python parity fixture across holistic, hands-only, and >64 resample cases
+00:06 +235: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: secondary routes select More, not Dashboard, and protect SafeArea
+00:06 +236: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: secondary routes select More, not Dashboard, and protect SafeArea
+00:06 +237: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: secondary routes select More, not Dashboard, and protect SafeArea
+00:07 +238: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: secondary routes select More, not Dashboard, and protect SafeArea
+00:07 +239: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: secondary routes select More, not Dashboard, and protect SafeArea
+00:07 +240: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: secondary routes select More, not Dashboard, and protect SafeArea
+00:07 +241: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: NeuroSense X screen renders cleanly under Midnight theme
+00:07 +242: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: NeuroSense X screen renders cleanly under Midnight theme
+00:07 +243: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: NeuroSense X screen renders cleanly under Midnight theme
+00:07 +244: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: NeuroSense X screen renders cleanly under Midnight theme
+00:07 +245: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: NeuroSense X screen renders cleanly under Midnight theme
+00:07 +246: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: NeuroSense X screen renders cleanly under Midnight theme
+00:07 +247: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: NeuroSense X screen renders cleanly under Midnight theme
+00:07 +248: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: NeuroSense X screen renders cleanly under Midnight theme
+Shell: INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+00:07 +249: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: NeuroSense X screen renders cleanly under Midnight theme
+00:08 +250: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: NeuroSense X screen renders cleanly under Midnight theme
+00:08 +251: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: GoRouter navigates across primary bottom tabs and updates selection
+00:08 +252: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: GoRouter navigates across primary bottom tabs and updates selection
+00:08 +253: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: GoRouter navigates across primary bottom tabs and updates selection
+00:08 +254: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: GoRouter navigates across primary bottom tabs and updates selection
+00:08 +255: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: GoRouter navigates across primary bottom tabs and updates selection
+Shell: INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+00:09 +256: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: GoRouter navigates across primary bottom tabs and updates selection
+00:09 +257: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: GoRouter navigates across primary bottom tabs and updates selection
+00:09 +258: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: GoRouter navigates across primary bottom tabs and updates selection
+00:09 +259: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/app_shell_test.dart: GoRouter navigates across primary bottom tabs and updates selection
+00:09 +260: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/research_lab_test.dart: Research Lab displays only provider-supplied real metrics
+00:09 +261: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/research_lab_test.dart: Research Lab displays only provider-supplied real metrics
+00:09 +262: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/accessibility_test.dart: Settings exposes all accessibility controls and safety information
+00:10 +263: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/navigation_test.dart: BioSense screen renders cleanly under Midnight theme
+00:10 +264: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Dashboard shows real 3 bundled models, live permissions, 7 modules, and live recent activity
+00:10 +265: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Dashboard shows real 3 bundled models, live permissions, 7 modules, and live recent activity
+00:10 +266: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Dashboard shows real 3 bundled models, live permissions, 7 modules, and live recent activity
+00:10 +267: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Dashboard shows real 3 bundled models, live permissions, 7 modules, and live recent activity
+00:11 +268: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Dashboard shows real 3 bundled models, live permissions, 7 modules, and live recent activity
+00:11 +269: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Dashboard shows real 3 bundled models, live permissions, 7 modules, and live recent activity
+00:11 +270: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Dashboard shows real 3 bundled models, live permissions, 7 modules, and live recent activity
+00:11 +271: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Dashboard shows real 3 bundled models, live permissions, 7 modules, and live recent activity
+00:11 +272: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Dashboard shows real 3 bundled models, live permissions, 7 modules, and live recent activity
+00:11 +273: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Dashboard shows real 3 bundled models, live permissions, 7 modules, and live recent activity
+00:12 +274: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/mindpicture_screen_test.dart: renders CustomPaint bounding-box overlay in aspect-matched frame when detections exist
+00:12 +275: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/mindpicture_screen_test.dart: renders CustomPaint bounding-box overlay in aspect-matched frame when detections exist
+00:12 +276: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/research_lab_test.dart: Diagnostic export copies sanitized JSON and excludes user PII
+00:12 +277: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/research_lab_test.dart: Diagnostic export copies sanitized JSON and excludes user PII
+00:12 +278: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/research_lab_test.dart: Diagnostic export copies sanitized JSON and excludes user PII
+00:12 +279: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/research_lab_test.dart: Diagnostic export copies sanitized JSON and excludes user PII
+00:12 +280: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Full GoRouter shell Dashboard + Start Assistance sheet renders cleanly
+00:13 +281: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Full GoRouter shell Dashboard + Start Assistance sheet renders cleanly
+00:13 +282: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Full GoRouter shell Dashboard + Start Assistance sheet renders cleanly
+00:13 +283: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Full GoRouter shell Dashboard + Start Assistance sheet renders cleanly
+00:13 +284: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Full GoRouter shell Dashboard + Start Assistance sheet renders cleanly
+00:13 +285: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/dashboard_test.dart: Full GoRouter shell Dashboard + Start Assistance sheet renders cleanly
+00:13 +286: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/visualmemory_screen_test.dart: empty state shows a single Add observation button
+00:13 +287: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: permission denial renders PermissionState
+00:13 +288: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: permission denial renders PermissionState
+00:13 +289: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/mindpicture_screen_test.dart: live mode shows Switch camera, Auto-speak, Teach this item, live surroundings, and handles 2.0x text scale without overflow
+00:13 +290: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/mindpicture_screen_test.dart: live mode shows Switch camera, Auto-speak, Teach this item, live surroundings, and handles 2.0x text scale without overflow
+00:14 +291: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/mindpicture_screen_test.dart: live mode shows Switch camera, Auto-speak, Teach this item, live surroundings, and handles 2.0x text scale without overflow
+00:14 +292: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/mindpicture_screen_test.dart: live mode shows Switch camera, Auto-speak, Teach this item, live surroundings, and handles 2.0x text scale without overflow
+00:14 +293: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/visualmemory_screen_test.dart: typing in Object name immediately enables Save without touching slider and preserves 100%
+00:14 +294: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/visualmemory_screen_test.dart: typing in Object name immediately enables Save without touching slider and preserves 100%
+00:14 +295: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: displays all 10 supported ESC-50 classes and real 43.37% baseline limitations
+00:14 +296: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: displays all 10 supported ESC-50 classes and real 43.37% baseline limitations
+00:15 +297: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: displays all 10 supported ESC-50 classes and real 43.37% baseline limitations
+00:15 +298: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: displays all 10 supported ESC-50 classes and real 43.37% baseline limitations
+00:16 +299: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: displays all 10 supported ESC-50 classes and real 43.37% baseline limitations
+00:16 +300: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: displays all 10 supported ESC-50 classes and real 43.37% baseline limitations
+00:16 +301: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: ISL mode shows honest unavailable state, composer sends to SharedContext, and Reference/Learn tabs work
+00:16 +302: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: ISL mode shows honest unavailable state, composer sends to SharedContext, and Reference/Learn tabs work
+00:16 +303: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: ISL mode shows honest unavailable state, composer sends to SharedContext, and Reference/Learn tabs work
+00:17 +304: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: ISL mode shows honest unavailable state, composer sends to SharedContext, and Reference/Learn tabs work
+00:17 +305: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: ISL mode shows honest unavailable state, composer sends to SharedContext, and Reference/Learn tabs work
+00:17 +306: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: ISL mode shows honest unavailable state, composer sends to SharedContext, and Reference/Learn tabs work
+00:18 +307: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: 4-mode switching updates UI controls cleanly
+00:18 +308: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: 4-mode switching updates UI controls cleanly
+00:18 +309: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: ASL mode shows honest unavailable state, Quick Phrases, Confirm & Speak, SharedContext handoff, and ASL Reference/Learn
+00:19 +310: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: ASL mode shows honest unavailable state, Quick Phrases, Confirm & Speak, SharedContext handoff, and ASL Reference/Learn
+00:19 +311: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: environment summary Copy and Save observation preview sheet persist to VisualMemory
+00:19 +312: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: 10K Prototype Top-3 chips and Two-Way Hearing <-> Signer Bridge work cleanly at 360x780 2.0x textScale
+00:20 +313: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: opens Supported classes and Model info sheets
+00:20 +314: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: camera preview occupies full width and 55-70% height in portrait and supports full-screen + settings sheet
+00:20 +315: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: renders without layout overflow at 2.0x text scaling across modes
+00:20 +316: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: renders without layout overflow at 2.0x text scaling across modes
+00:20 +317: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/gesturemind_screen_test.dart: short landscape phone (780x360 at 2.0x scale) and small portrait phone (320x568) render without overflow
+00:21 +318: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: Deaf Sound Radar triggers urgent visual alert banner on Smoke alarm and dismisses cleanly
+00:21 +319: /run/media/irfan/0ADF-7DAE/neurosense-x/apps/flutter_app/test/widget/biosense_screen_test.dart: Deaf Sound Radar triggers urgent visual alert banner on Smoke alarm and dismisses cleanly
+00:21 +320: All tests passed!

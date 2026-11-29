@@ -1,0 +1,46 @@
+/run/media/irfan/0ADF-7DAE/neurosense-x/.python_pkgs/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+{"timestamp": "2026-11-29T04:09:09.793137+00:00", "level": "INFO", "logger": "app.main", "message": "application started"}
+{"timestamp": "2026-11-29T04:09:09.795177+00:00", "level": "INFO", "logger": "app.main", "message": "application started"}
+{"timestamp": "2026-11-29T04:09:09.837560+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/conversations \"HTTP/1.1 201 Created\""}
+{"timestamp": "2026-11-29T04:09:09.844076+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/conversations/1/messages \"HTTP/1.1 201 Created\""}
+{"timestamp": "2026-11-29T04:09:09.847860+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/conversations/1 \"HTTP/1.1 200 OK\""}
+{"timestamp": "2026-11-29T04:09:09.850357+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/conversations/1 \"HTTP/1.1 404 Not Found\""}
+.{"timestamp": "2026-11-29T04:09:09.853347+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/experiments \"HTTP/1.1 200 OK\""}
+.{"timestamp": "2026-11-29T04:09:09.855154+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/health \"HTTP/1.1 200 OK\""}
+.{"timestamp": "2026-11-29T04:09:09.856989+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/preferences \"HTTP/1.1 422 Unprocessable Entity\""}
+.{"timestamp": "2026-11-29T04:09:09.861700+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: PUT http://testserver/v1/preferences \"HTTP/1.1 200 OK\""}
+{"timestamp": "2026-11-29T04:09:09.864203+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/preferences \"HTTP/1.1 200 OK\""}
+{"timestamp": "2026-11-29T04:09:09.866916+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: DELETE http://testserver/v1/preferences/speech_rate \"HTTP/1.1 204 No Content\""}
+{"timestamp": "2026-11-29T04:09:09.869093+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/preferences \"HTTP/1.1 200 OK\""}
+.{"timestamp": "2026-11-29T04:09:09.871039+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/gestures/recognize \"HTTP/1.1 501 Not Implemented\""}
+.{"timestamp": "2026-11-29T04:09:09.873439+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/gestures/events \"HTTP/1.1 422 Unprocessable Entity\""}
+.{"timestamp": "2026-11-29T04:09:09.877819+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/memory/observations \"HTTP/1.1 201 Created\""}
+{"timestamp": "2026-11-29T04:09:09.881423+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/memory/observations?query=bottle \"HTTP/1.1 200 OK\""}
+{"timestamp": "2026-11-29T04:09:09.884147+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/memory/observations \"HTTP/1.1 200 OK\""}
+{"timestamp": "2026-11-29T04:09:09.887191+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: DELETE http://testserver/v1/memory/observations/1 \"HTTP/1.1 204 No Content\""}
+{"timestamp": "2026-11-29T04:09:09.889435+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: DELETE http://testserver/v1/memory/observations \"HTTP/1.1 200 OK\""}
+.{"timestamp": "2026-11-29T04:09:09.906142+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/cloud/availability \"HTTP/1.1 200 OK\""}
+.{"timestamp": "2026-11-29T04:09:09.908527+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/cloud/availability \"HTTP/1.1 401 Unauthorized\""}
+.{"timestamp": "2026-11-29T04:09:09.911043+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/sessions \"HTTP/1.1 201 Created\""}
+{"timestamp": "2026-11-29T04:09:09.913419+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/translate \"HTTP/1.1 403 Forbidden\""}
+.{"timestamp": "2026-11-29T04:09:09.915513+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/cloud/health \"HTTP/1.1 200 OK\""}
+.{"timestamp": "2026-11-29T04:09:09.918306+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/sessions \"HTTP/1.1 201 Created\""}
+{"timestamp": "2026-11-29T04:09:09.923533+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/translate \"HTTP/1.1 422 Unprocessable Entity\""}
+.{"timestamp": "2026-11-29T04:09:09.925850+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/sessions \"HTTP/1.1 201 Created\""}
+{"timestamp": "2026-11-29T04:09:09.927989+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/translate \"HTTP/1.1 422 Unprocessable Entity\""}
+.{"timestamp": "2026-11-29T04:09:09.930235+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/sessions \"HTTP/1.1 201 Created\""}
+{"timestamp": "2026-11-29T04:09:09.932303+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/translate \"HTTP/1.1 422 Unprocessable Entity\""}
+.{"timestamp": "2026-11-29T04:09:09.934480+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/sessions \"HTTP/1.1 201 Created\""}
+{"timestamp": "2026-11-29T04:09:09.936493+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/translate \"HTTP/1.1 200 OK\""}
+.{"timestamp": "2026-11-29T04:09:09.938481+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/sessions \"HTTP/1.1 201 Created\""}
+{"timestamp": "2026-11-29T04:09:09.940355+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/translate \"HTTP/1.1 200 OK\""}
+{"timestamp": "2026-11-29T04:09:09.942325+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: GET http://testserver/v1/cloud/usage \"HTTP/1.1 200 OK\""}
+{"timestamp": "2026-11-29T04:09:09.944337+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/sessions/85e7bbeee8b7457d86dbafc6b97c9c27/cancel \"HTTP/1.1 200 OK\""}
+.{"timestamp": "2026-11-29T04:09:09.946172+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/sessions \"HTTP/1.1 201 Created\""}
+{"timestamp": "2026-11-29T04:09:09.948014+00:00", "level": "INFO", "logger": "httpx", "message": "HTTP Request: POST http://testserver/v1/cloud/translate \"HTTP/1.1 403 Forbidden\""}
+.
+----------------------------------------------------------------------
+Ran 18 tests in 0.154s
+
+OK

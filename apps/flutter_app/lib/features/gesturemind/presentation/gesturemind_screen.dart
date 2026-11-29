@@ -22,6 +22,7 @@ import '../../../../shared/widgets/state_view.dart';
 import '../../../../shared/widgets/status_pill.dart';
 import '../data/asl_reference_catalog.dart';
 import '../data/continuous_translation_service.dart';
+import '../data/cloud_isl_service.dart';
 import '../data/isl_inference_service.dart';
 import '../data/isl_learning_store.dart';
 import '../data/isl_prototype_service.dart';
@@ -583,6 +584,80 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     setSheetState(() {});
                   },
                 ),
+                const Divider(height: 24),
+                Text('AI Engine (experimental)', style: theme.textTheme.titleSmall),
+                SegmentedButton<GestureIslEngine>(
+                  segments: const [
+                    ButtonSegment(
+                      value: GestureIslEngine.offline,
+                      label: Text('Offline'),
+                    ),
+                    ButtonSegment(
+                      value: GestureIslEngine.openaiCloud,
+                      label: Text('OpenAI Cloud'),
+                    ),
+                    ButtonSegment(
+                      value: GestureIslEngine.hybrid,
+                      label: Text('Hybrid'),
+                    ),
+                  ],
+                  selected: {_controller.islEngine},
+                  onSelectionChanged: (selection) {
+                    _controller.setIslEngine(selection.first);
+                    setSheetState(() {});
+                  },
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Cloud interpretation is disabled until you opt in. Signing frames '
+                  'are sent to your own local backend only after consent. '
+                  'No API key is stored in the app.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                if (_controller.islEngine != GestureIslEngine.offline) ...[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('I consent to online sign-frame processing'),
+                    subtitle: const Text(
+                      'Allows this session to send ordered signing frames to the configured backend.',
+                    ),
+                    value: _controller.cloudConsent,
+                    onChanged: (value) {
+                      _controller.setCloudConsent(value);
+                      setSheetState(() {});
+                    },
+                  ),
+                  TextField(
+                    decoration: const InputDecoration(
+                      labelText: 'Backend address',
+                      helperText: 'e.g. http://192.168.1.2:8001',
+                    ),
+                    onChanged: (value) => _controller.setCloudConnection(
+                      baseUrl: value,
+                      token: _controller.cloudToken,
+                    ),
+                  ),
+                  TextField(
+                    decoration: const InputDecoration(
+                      labelText: 'Backend access token',
+                      helperText: 'Local development token, not an OpenAI key.',
+                    ),
+                    obscureText: true,
+                    onChanged: (value) => _controller.setCloudConnection(
+                      baseUrl: _controller.cloudBaseUrl,
+                      token: value,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton.tonal(
+                    onPressed: () => _controller.finishCloudUtterance(),
+                    child: const Text('Interpret current signing window'),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: () => _controller.cancelCloudInterpretation(),
+                    child: const Text('Stop cloud processing'),
+                  ),
+                ],
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Experimental sign-sequence assist'),
@@ -2461,6 +2536,17 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     ),
                   ),
                   StatusPill(label: badgeLabel, tone: badgeTone),
+                  StatusPill(
+                    label: 'Engine: ${_controller.islEngine.name}',
+                    tone: _controller.islEngine == GestureIslEngine.offline
+                        ? StatusTone.neutral
+                        : StatusTone.info,
+                  ),
+                  if (_controller.cloudProcessingActive)
+                    const StatusPill(
+                      label: 'Online · Experimental cloud AI',
+                      tone: StatusTone.warning,
+                    ),
                 ],
               ),
               const SizedBox(height: 10),

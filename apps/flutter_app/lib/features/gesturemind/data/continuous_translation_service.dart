@@ -25,6 +25,7 @@ enum SubtitleStatus {
 enum TranslationProvenance {
   modelUnavailable,
   continuousModelTranslation,
+  cloudInterpretation,
   experimentalSignSequence,
   userCorrected,
   userConfirmed,

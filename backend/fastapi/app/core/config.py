@@ -1,4 +1,8 @@
-"""Configuration read only from environment variables / .env."""
+"""Configuration read only from environment variables / .env.
+
+Secrets are never committed. `OPENAI_API_KEY` is loaded from the process
+environment, which the start script populates from the 0600 credential file.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +17,28 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000,http://localhost:8080"
     rate_limit_per_minute: int = 60
 
+    # Paid cloud integration — disabled and zero-budget by default.
+    openai_api_key: str = ""
+    openai_model: str = "gpt-6.2-astra"
+    openai_prompt_version: str = "isl-visual-interpretation-v1"
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_timeout_seconds: float = 30.0
+    openai_max_retries: int = 1
+    openai_enabled: bool = False
+    openai_daily_budget_usd: float = 0.0
+    openai_input_usd_per_1m: float = 0.0
+    openai_output_usd_per_1m: float = 0.0
+    openai_session_request_limit: int = 20
+    openai_requests_per_minute: int = 6
+    openai_max_images_per_request: int = 8
+    openai_max_image_bytes: int = 1_500_000
+    openai_max_payload_bytes: int = 12_000_000
+    openai_max_output_tokens: int = 300
+    openai_session_duration_seconds: int = 900
+
+    # Shared token required for cloud endpoints; empty means disabled.
+    neurosense_api_token: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
@@ -20,6 +46,12 @@ class Settings(BaseSettings):
     @property
     def origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def cloud_ready(self) -> bool:
+        return bool(
+            self.openai_enabled and self.openai_api_key and self.neurosense_api_token
+        )
 
 
 settings = Settings()

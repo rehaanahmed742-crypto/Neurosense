@@ -96,3 +96,63 @@ class HealthOut(BaseModel):
     status: str
     environment: str
     version: str
+
+
+# ---- Experimental OpenAI cloud ISL interpretation ----
+
+class CloudSessionOut(BaseModel):
+    session_id: str
+    user: str
+    created_at: float
+    sequence: int
+
+
+class CloudFrameIn(BaseModel):
+    data: str = Field(min_length=1, max_length=2_500_000)
+    mime: str = Field(default="image/jpeg", pattern="^image/(jpeg|png|webp)$")
+    timestamp_ms: int = Field(ge=0)
+
+
+class CloudTranslateIn(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+    sequence: int = Field(ge=0)
+    expected_sequence: int = Field(ge=0)
+    frames: list[CloudFrameIn] = Field(min_length=1, max_length=8)
+    consent: bool = False
+
+
+class CloudTranslationOut(BaseModel):
+    status: str
+    english_translation: str
+    recognized_signs: list[str]
+    uncertain_segments: list[str]
+    needs_more_context: bool
+    clarification_message: str
+    session_id: str
+    request_id: str
+    sequence: int
+    source_timestamps_ms: list[int]
+    model: str
+    prompt_version: str
+    latency_ms: int
+    usage: dict[str, float | int]
+
+
+class CloudAvailabilityOut(BaseModel):
+    enabled: bool
+    configured: bool
+    authenticated: bool
+    ready: bool
+    model: str
+    prompt_version: str
+    daily_budget_usd: float
+    estimated_pricing_configured: bool
+
+
+class CloudUsageOut(BaseModel):
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    estimated_cost_usd: float
+    daily_budget_usd: float
+    rejections: dict[str, int]

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,7 @@ import '../../../core/inference/mlp_engine.dart';
 import '../../sharedcontext/data/speech_service.dart';
 import '../data/camera_frame_conversion.dart';
 import '../data/continuous_translation_service.dart';
+import '../data/cloud_isl_service.dart';
 import '../data/isl_inference_service.dart';
 import '../data/isl_prototype_service.dart';
 import '../domain/continuous_sign_segmenter.dart';
@@ -489,6 +491,19 @@ class GestureMindController extends ChangeNotifier {
   /// sentence. It never speaks an unverified model draft (P0 safety rule).
   bool autoSpeakConfirmedTranslation = false;
   bool experimentalSequenceAssist = false;
+  /// Optional experimental cloud engine. OFFLINE is the default and cloud
+  /// processing never occurs without explicit consent.
+  GestureIslEngine islEngine = GestureIslEngine.offline;
+  bool cloudConsent = false;
+  String cloudBaseUrl = 'http://127.0.0.1:8001';
+  String cloudToken = '';
+  String? cloudStatus;
+  CloudIslService? _cloudService;
+  final List<({int timestampMs, Uint8List bytes})> _cloudFrames =
+      <({int timestampMs, Uint8List bytes})>[];
+  int _lastCloudSampleMs = 0;
+  int _lastCloudRequestMs = 0;
+  bool _cloudInFlight = false;
   List<double>? _lastBimanualForMotion;
   String? _lastSpokenSubtitleKey;
   DateTime? _lastSpokenSubtitleAt;
@@ -1311,6 +1326,187 @@ class GestureMindController extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
+  /// Explicit engine selection. Cloud is never enabled implicitly.
+  void setIslEngine(GestureIslEngine engine) {
+    if (_disposed) return;
+    islEngine = engine;
+    if (engine == GestureIslEngine.offline) {
+      cancelCloudInterpretation();
+    } else {
+      cloudStatus = 'cloud_engine_selected_consent_required';
+    }
+    _safeNotifyListeners();
+  }
+
+  void setCloudConsent(bool value) {
+    if (_disposed) return;
+    cloudConsent = value;
+    if (!value) {
+      cancelCloudInterpretation();
+    } else {
+      cloudStatus = 'consent_granted';
+    }
+    _safeNotifyListeners();
+  }
+
+  void setCloudConnection({required String baseUrl, required String token}) {
+    if (_disposed) return;
+    cloudBaseUrl = baseUrl.trim().isEmpty ? cloudBaseUrl : baseUrl.trim();
+    // The token is a local development access token, never an OpenAI key.
+    cloudToken = token.trim();
+    _cloudService = null;
+    _safeNotifyListeners();
+  }
+
+  bool get cloudProcessingActive =>
+      islEngine != GestureIslEngine.offline && cloudConsent;
+
+  /// Captures at most one downsampled frame per interval for cloud processing.
+  /// Camera rendering is never blocked by this path.
+  Future<void> _captureCloudFrame(CameraImage image, int timestampMs) async {
+    if (!cloudProcessingActive || _cloudInFlight) return;
+    if (_cloudFrames.length >= 8) return;
+    if (timestampMs - _lastCloudSampleMs < 220) return;
+    _lastCloudSampleMs = timestampMs;
+    try {
+      late final Uint8List rgb;
+      late final int width;
+      late final int height;
+      if (image.format.group == ImageFormatGroup.yuv420 && image.planes.length == 3) {
+        final converted = yuv420ToRgb(
+          width: image.width,
+          height: image.height,
+          y: image.planes[0].bytes,
+          u: image.planes[1].bytes,
+          v: image.planes[2].bytes,
+          yRowStride: image.planes[0].bytesPerRow,
+          uvRowStride: image.planes[1].bytesPerRow,
+          vRowStride: image.planes[2].bytesPerRow,
+          yPixelStride: image.planes[0].bytesPerPixel ?? 1,
+          uvPixelStride: image.planes[1].bytesPerPixel ?? 1,
+          vPixelStride: image.planes[2].bytesPerPixel ?? 1,
+          maxDimension: 384,
+        );
+        rgb = converted.bytes;
+        width = converted.width;
+        height = converted.height;
+      } else if (image.format.group == ImageFormatGroup.bgra8888 &&
+          image.planes.isNotEmpty) {
+        rgb = image.planes.first.bytes;
+        width = image.width;
+        height = image.height;
+      } else {
+        return;
+      }
+      final rgba = Uint8List(width * height * 4);
+      final hasAlpha = rgb.length >= width * height * 4;
+      for (var p = 0; p < width * height; p++) {
+        if (hasAlpha) {
+          rgba[p * 4] = rgb[p * 4 + 2];
+          rgba[p * 4 + 1] = rgb[p * 4 + 1];
+          rgba[p * 4 + 2] = rgb[p * 4];
+          rgba[p * 4 + 3] = 255;
+        } else {
+          rgba[p * 4] = rgb[p * 3];
+          rgba[p * 4 + 1] = rgb[p * 3 + 1];
+          rgba[p * 4 + 2] = rgb[p * 3 + 2];
+          rgba[p * 4 + 3] = 255;
+        }
+      }
+      final decoded = ui.decodeImageFromPixelsSync(
+        rgba,
+        width,
+        height,
+        ui.PixelFormat.rgba8888,
+      );
+      final encoded = await decoded.toByteData(format: ui.ImageByteFormat.png);
+      decoded.dispose();
+      if (encoded == null) return;
+      _cloudFrames.add(
+        (timestampMs: timestampMs, bytes: encoded.buffer.asUint8List()),
+      );
+    } catch (_) {
+      // A frame that cannot be encoded is dropped; never invent a translation.
+    }
+  }
+
+  void _maybeAutoTranslateCloud(int timestampMs) {
+    if (!cloudProcessingActive || _cloudInFlight) return;
+    if (_cloudFrames.length < 4) return;
+    if (timestampMs - _lastCloudRequestMs < 2500) return;
+    unawaited(finishCloudUtterance());
+  }
+
+  /// Sends the ordered temporal window to the authenticated backend.
+  /// Results are drafts only and require signer confirmation.
+  Future<bool> finishCloudUtterance() async {
+    if (_disposed || !cloudProcessingActive || _cloudInFlight) return false;
+    if (_cloudFrames.isEmpty) return false;
+    final frames = List<({int timestampMs, Uint8List bytes})>.from(_cloudFrames);
+    _cloudFrames.clear();
+    _cloudInFlight = true;
+    _lastCloudRequestMs = _now().millisecondsSinceEpoch;
+    final generation = _generation;
+    try {
+      final service = _cloudService ??= CloudIslService(
+        baseUrl: cloudBaseUrl,
+        token: cloudToken,
+      );
+      final result = await service.translate(
+        frames: [for (final frame in frames) frame.bytes],
+        timestampsMs: [for (final frame in frames) frame.timestampMs],
+        consent: cloudConsent,
+      );
+      if (_disposed || generation != _generation) return false;
+      cloudStatus = result.status;
+      final status = switch (result.status) {
+        'translation_draft' => SubtitleStatus.finalized,
+        'partial' => SubtitleStatus.partial,
+        _ => SubtitleStatus.uncertain,
+      };
+      liveSubtitle = LiveSubtitleState(
+        status: status,
+        provenance: TranslationProvenance.cloudInterpretation,
+        englishText: status == SubtitleStatus.uncertain
+            ? TranslationSanityGuard.unsupportedSigningMessage
+            : result.englishTranslation,
+        signTokens: result.recognizedSigns,
+        confidence: 0.0,
+        utteranceId: _continuousSegmenter.utteranceId,
+        modelVersion: '${result.model}/${result.promptVersion}',
+        statusDetail: result.clarificationMessage.isNotEmpty
+            ? result.clarificationMessage
+            : 'Experimental cloud interpretation — review before confirming.',
+      );
+      return true;
+    } on CloudIslException catch (error) {
+      if (!_disposed) {
+        cloudStatus = error.code;
+        liveSubtitle = LiveSubtitleState(
+          status: SubtitleStatus.uncertain,
+          provenance: TranslationProvenance.cloudInterpretation,
+          englishText: TranslationSanityGuard.unsupportedSigningMessage,
+          confidence: 0.0,
+          modelVersion: cloudStatus,
+          statusDetail: 'Cloud interpretation unavailable: ${error.code}',
+        );
+      }
+      return false;
+    } finally {
+      _cloudInFlight = false;
+      if (!_disposed) _safeNotifyListeners();
+    }
+  }
+
+  void cancelCloudInterpretation() {
+    _cloudService?.cancel();
+    _cloudService = null;
+    _cloudFrames.clear();
+    _cloudInFlight = false;
+    cloudStatus = 'stopped';
+    _safeNotifyListeners();
+  }
+
   void repeatCurrentSigning() {
     if (_disposed) return;
     _continuousSegmenter.reset();
@@ -1822,6 +2018,8 @@ class GestureMindController extends ChangeNotifier {
       while (_frameMetadata.length > _maxFrameMetadataEntries) {
         _frameMetadata.remove(_frameMetadata.keys.first);
       }
+      unawaited(_captureCloudFrame(image, timestamp));
+      _maybeAutoTranslateCloud(timestamp);
       _scheduler.markDispatched(
         timestampMs: timestamp,
         now: now,

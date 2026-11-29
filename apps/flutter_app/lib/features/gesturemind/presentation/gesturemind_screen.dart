@@ -2571,6 +2571,112 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     };
   }
 
+  Widget _isharaWordCard(ThemeData theme) {
+    final words = _controller.isharaWords;
+    final status = switch (_controller.isharaStatus) {
+      'recognizing' => ('Recognizing…', StatusTone.info),
+      'ready' => ('Ready', StatusTone.success),
+      'error' => ('Unavailable', StatusTone.warning),
+      _ => ('Idle', StatusTone.neutral),
+    };
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Ishara ISL Words (On-Device)',
+                  style: theme.textTheme.titleMedium),
+              StatusPill(label: status.$1, tone: status.$2),
+              const StatusPill(label: '315 words · MIT model', tone: StatusTone.info),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'MediaPipe hand + pose landmarks are classified locally by the '
+            'Ishara ONNX Transformer. Isolated words only — never a full '
+            'sentence and never spoken without confirmation.',
+            style: theme.textTheme.bodySmall,
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('On-device word recognition'),
+            value: _controller.isharaEnabled,
+            onChanged: (value) {
+              setState(() => _controller.setIsharaEnabled(value));
+            },
+          ),
+          if (words.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                _controller.isharaEnabled
+                    ? 'Sign one clear word and hold it briefly.'
+                    : 'Disabled. Enable above to recognize isolated ISL words.',
+                style: theme.textTheme.bodySmall,
+              ),
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final word in words.take(5))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 130,
+                          child: Text(
+                            word.word,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                        ),
+                        Expanded(
+                          child: LinearProgressIndicator(
+                            value: word.confidence.clamp(0.0, 1.0),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${(word.confidence * 100).toStringAsFixed(0)}%',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SecondaryAction(
+                    label: 'Add top word to transcript',
+                    icon: Icons.add,
+                    onPressed: words.isNotEmpty && words.first.confidence >= 0.3
+                        ? () => _controller.addIsharaWordToTranscript(words.first)
+                        : null,
+                  ),
+                ),
+              ],
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SecondaryAction(
+              label: 'Recognize current window',
+              icon: Icons.auto_awesome,
+              onPressed: _controller.isharaBusy
+                  ? null
+                  : () => unawaited(_controller.recognizeIsharaWord()),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _conversationTranslationPanel(
     ThemeData theme,
     GesturePredictionState predState, {
@@ -2797,6 +2903,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        _isharaWordCard(theme),
         const SizedBox(height: 12),
         AppCard(
           child: Column(

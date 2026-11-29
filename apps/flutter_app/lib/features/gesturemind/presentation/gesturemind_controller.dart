@@ -17,6 +17,7 @@ import '../data/camera_frame_conversion.dart';
 import '../data/continuous_translation_service.dart';
 import '../data/cloud_isl_service.dart';
 import '../data/open_vocab_isl_service.dart';
+import '../data/ishara_word_service.dart';
 import '../data/isl_inference_service.dart';
 import '../data/isl_prototype_service.dart';
 import '../domain/continuous_sign_segmenter.dart';
@@ -324,6 +325,7 @@ class GestureMindController extends ChangeNotifier {
     MultimodalSignFeatureExtractor? multimodalExtractor,
     ContinuousSignSegmenter? continuousSegmenter,
     ContinuousIslTranslationService? continuousTranslationService,
+    IsharaWordService? isharaWordService,
     CloudIslService Function(String baseUrl, String token)? cloudServiceFactory,
     OpenVocabIslService Function(String baseUrl, String token)?
         openVocabServiceFactory,
@@ -373,6 +375,7 @@ class GestureMindController extends ChangeNotifier {
         _continuousSegmenter = continuousSegmenter ?? ContinuousSignSegmenter(),
         _continuousTranslationService =
             continuousTranslationService ?? ContinuousIslTranslationService(),
+        _isharaWordService = isharaWordService ?? IsharaWordService(),
         _cloudServiceFactory = cloudServiceFactory,
         _openVocabServiceFactory = openVocabServiceFactory,
         _cloudFrameEncoder = cloudFrameEncoder,
@@ -422,6 +425,7 @@ class GestureMindController extends ChangeNotifier {
   final MultimodalSignFeatureExtractor _multimodalExtractor;
   final ContinuousSignSegmenter _continuousSegmenter;
   final ContinuousIslTranslationService _continuousTranslationService;
+  final IsharaWordService _isharaWordService;
 
   late final StreamSubscription<SpeechEvent> _speechResultSub;
   late final StreamSubscription<String> _speechErrorSub;
@@ -577,6 +581,15 @@ class GestureMindController extends ChangeNotifier {
   String get trackingHealth =>
       'Hands: $handCount/2 | ${islEngine == GestureIslEngine.openVocab ? 'Pose: not needed' : poseHealth}';
   OpenVocabTranslation? lastOpenVocabResult;
+
+  /// On-device Ishara 315-word ISL recognizer state.
+  bool isharaEnabled = true;
+  bool isharaBusy = false;
+  String isharaStatus = 'idle';
+  List<IsharaWordPrediction> isharaWords = const [];
+  final List<IsharaFrame> _isharaFrames = <IsharaFrame>[];
+  Float32List? _latestPoseFrame;
+  DateTime? _lastIsharaPrediction;
 
   final Future<Uint8List?> Function(CameraImage image)? _cloudFrameEncoder;
   final int Function()? _cloudClockMs;
@@ -875,6 +888,10 @@ class GestureMindController extends ChangeNotifier {
     _multimodalBuffer.reset();
     _signStabilizer.reset();
     _continuousSegmenter.reset();
+    _isharaFrames.clear();
+    _lastIsharaPrediction = null;
+    isharaWords = const [];
+    isharaStatus = 'idle';
     _continuousGeneration++;
     _inFlightContinuousTranslate = false;
     _lastPartialTranslateAt = null;
@@ -2377,6 +2394,15 @@ class GestureMindController extends ChangeNotifier {
       return;
     }
     final landmarks = pose.first;
+    final poseFrame = Float32List(33 * 4);
+    for (var i = 0; i < landmarks.length && i < 33; i++) {
+      final point = landmarks[i];
+      poseFrame[i * 4] = point.x;
+      poseFrame[i * 4 + 1] = point.y;
+      poseFrame[i * 4 + 2] = point.z;
+      poseFrame[i * 4 + 3] = point.visibility ?? 0.0;
+    }
+    _latestPoseFrame = poseFrame;
     final visibility = [for (final point in landmarks) point.visibility ?? 0.0];
     // The 115-dim extractor requires nose + both shoulders to be visible.
     final usable = visibility[0] >= 0.25 &&
@@ -2508,12 +2534,107 @@ class GestureMindController extends ChangeNotifier {
     });
   }
 
+  /// Captures one synchronous landmark frame for the on-device Ishara model.
+  /// Hand slotting mirrors Ishara's browser port: MediaPipe "Left" is the
+  /// signer's right hand, so it goes in slot 1.
+  void _recordIsharaFrame(HandLandmarkerResult result) {
+    if (!isharaEnabled ||
+        _poseLandmarker == null ||
+        _latestPoseFrame == null ||
+        status != GestureMindStatus.running) {
+      return;
+    }
+    final pose = _latestPoseFrame!;
+    final left = Float32List(21 * 3);
+    final right = Float32List(21 * 3);
+    final mask = Float32List(2);
+    for (var i = 0; i < result.handLandmarks.length && i < 2; i++) {
+      final landmarks = result.handLandmarks[i];
+      if (landmarks.length < 21) continue;
+      final label = result.handedness[i].isEmpty
+          ? ''
+          : (result.handedness[i].first.categoryName ?? '').toLowerCase();
+      final hand = label == 'left' ? right : left;
+      final slot = label == 'left' ? 1 : 0;
+      for (var j = 0; j < 21; j++) {
+        hand[j * 3] = landmarks[j].x;
+        hand[j * 3 + 1] = landmarks[j].y;
+        hand[j * 3 + 2] = landmarks[j].z;
+      }
+      mask[slot] = 1.0;
+    }
+    _isharaFrames.add(
+      IsharaFrame(
+        pose: Float32List.fromList(pose),
+        left: left,
+        right: right,
+        mask: mask,
+      ),
+    );
+    if (_isharaFrames.length > 96) _isharaFrames.removeAt(0);
+    final now = DateTime.now();
+    if (_isharaFrames.length >= 40 &&
+        (_lastIsharaPrediction == null ||
+            now.difference(_lastIsharaPrediction!) >= const Duration(seconds: 1))) {
+      unawaited(_runIsharaPrediction());
+    }
+  }
+
+  Future<void> _runIsharaPrediction() async {
+    if (isharaBusy || _isharaFrames.isEmpty) return;
+    isharaBusy = true;
+    isharaStatus = 'recognizing';
+    _safeNotifyListeners();
+    final frames = List<IsharaFrame>.from(_isharaFrames);
+    final aspect =
+        (frameSize?.width ?? 640) / (frameSize?.height ?? 480);
+    try {
+      isharaWords = await _isharaWordService.predict(frames, aspect: aspect);
+      isharaStatus = isharaWords.isEmpty ? 'unavailable' : 'ready';
+    } catch (_) {
+      isharaStatus = 'error';
+    } finally {
+      _lastIsharaPrediction = DateTime.now();
+      isharaBusy = false;
+      if (!_disposed) _safeNotifyListeners();
+    }
+  }
+
+  Future<void> recognizeIsharaWord() => _runIsharaPrediction();
+
+  /// Explicitly adds an Ishara word prediction to the confirmed transcript.
+  /// An isolated word is never auto-spoken or auto-finalized.
+  void addIsharaWordToTranscript(IsharaWordPrediction word) {
+    if (_disposed || word.confidence < 0.3 || word.word.trim().isEmpty) return;
+    _appendTranscriptEntry(
+      englishText: word.word,
+      signTokens: [word.word.toUpperCase()],
+      provenance: TranslationProvenance.userConfirmed,
+      confirmed: true,
+      modelVersion: 'ishara-315-words',
+    );
+    recordSignerTurn(word.word);
+    _safeNotifyListeners();
+  }
+
+  void setIsharaEnabled(bool value) {
+    if (_disposed) return;
+    isharaEnabled = value;
+    if (!value) {
+      _isharaFrames.clear();
+      isharaWords = const [];
+      isharaStatus = 'idle';
+    }
+    _safeNotifyListeners();
+  }
+
   void _onIslResult(
     HandLandmarkerResult result, {
     required int? ts,
     required int rotation,
   }) {
     final hands = result.handLandmarks;
+    _recordIsharaFrame(result);
     final observations = HandObservation.fromResult(result);
     final bimanual = _bimanualExtractor.extract(
       observations,
@@ -3187,6 +3308,7 @@ class GestureMindController extends ChangeNotifier {
     _signStabilizer.reset();
     _continuousSegmenter.reset();
     _continuousTranslationService.disposeWorker();
+    _isharaWordService.dispose();
     _frameMetadata.clear();
     _lifecycleListener.dispose();
     overlayListenable.dispose();

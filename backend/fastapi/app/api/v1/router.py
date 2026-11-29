@@ -334,6 +334,7 @@ def _open_vocab_error(exc: VisionServiceError) -> HTTPException:
     code = {
         "missing_credentials": 503,
         "invalid_credentials": 401,
+        "model_not_found": 503,
         "rate_limited": 429,
         "provider_error": 502,
         "network_failure": 504,

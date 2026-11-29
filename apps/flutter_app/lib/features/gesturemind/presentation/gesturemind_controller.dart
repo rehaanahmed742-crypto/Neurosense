@@ -574,7 +574,8 @@ class GestureMindController extends ChangeNotifier {
   bool translating = false;
   bool _poseAvailable = false;
   String get poseHealth => _poseAvailable ? 'Pose: OK' : 'Pose: unavailable';
-  String get trackingHealth => 'Hands: $handCount/2 | $poseHealth';
+  String get trackingHealth =>
+      'Hands: $handCount/2 | ${islEngine == GestureIslEngine.openVocab ? 'Pose: not needed' : poseHealth}';
   OpenVocabTranslation? lastOpenVocabResult;
 
   final Future<Uint8List?> Function(CameraImage image)? _cloudFrameEncoder;
@@ -1714,6 +1715,21 @@ class GestureMindController extends ChangeNotifier {
             : 'Experimental cloud interpretation — review before confirming.',
       );
       return true;
+    } on OpenVocabIslException catch (error) {
+      // Surface the actual provider/configuration failure instead of a
+      // misleading "invalid_response" placeholder.
+      if (!_disposed && generation == _cloudGeneration && cloudProcessingActive) {
+        cloudStatus = error.code;
+        liveSubtitle = LiveSubtitleState(
+          status: SubtitleStatus.uncertain,
+          provenance: TranslationProvenance.cloudInterpretation,
+          englishText: TranslationSanityGuard.unsupportedSigningMessage,
+          confidence: 0.0,
+          modelVersion: error.code,
+          statusDetail: 'Open-vocabulary translation unavailable: ${error.code}',
+        );
+      }
+      return false;
     } on CloudIslException catch (error) {
       if (!_disposed &&
           generation == _cloudGeneration &&

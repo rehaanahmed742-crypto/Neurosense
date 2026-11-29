@@ -19,7 +19,7 @@ Map<String, dynamic> response({
       'accepted': accepted,
       'status': status,
       'reason': 'accepted',
-      'model': 'gemini-2.5-flash',
+      'model': 'gemini-3.1-flash-lite',
       'prompt_version': 'isl-open-vocab-v1',
       'latency_ms': 120,
     };

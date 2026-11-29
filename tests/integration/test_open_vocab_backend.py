@@ -44,7 +44,7 @@ class FakeProvider:
     async def translate(self, images, context_lines=None):
         return ProviderResult(
             payload=self.result,
-            model="gemini-2.5-flash",
+            model="gemini-3.1-flash-lite",
             prompt_version=PROMPT_VERSION,
             latency_ms=1,
             usage={"input_tokens": 1, "output_tokens": 1},

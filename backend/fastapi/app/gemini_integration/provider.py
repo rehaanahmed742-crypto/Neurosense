@@ -7,6 +7,7 @@ by passing a different provider into :func:`build_provider`.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import time
@@ -66,7 +67,7 @@ class GeminiVisionProvider:
         self._model = model or settings.gemini_model
         self._base_url = (base_url or settings.gemini_base_url).rstrip("/")
         self._timeout = timeout if timeout is not None else settings.gemini_timeout_seconds
-        self._max_retries = max_retries if max_retries is not None else 1
+        self._max_retries = max_retries if max_retries is not None else 2
         self._client = client
 
     def _headers(self) -> dict[str, str]:
@@ -135,17 +136,28 @@ class GeminiVisionProvider:
                 else:
                     async with httpx.AsyncClient(timeout=self._timeout) as http:
                         response = await http.post(url, headers=headers, json=body)
-                break
             except (httpx.TimeoutException, httpx.NetworkError):
                 if attempt >= self._max_retries:
                     raise VisionServiceError("network_failure")
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
             except Exception as exc:  # never leak headers or key material
                 raise VisionServiceError("request_failure", type(exc).__name__)
+
+            status_code = getattr(response, "status_code", 0)
+            if status_code == 503 and attempt < self._max_retries:
+                # Gemini Flash occasionally returns 503 under load; retry briefly.
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
+            break
 
         assert response is not None
         status_code = getattr(response, "status_code", 0)
         if status_code in (401, 403):
             raise VisionServiceError("invalid_credentials")
+        if status_code == 404:
+            # Gemini retires old Flash IDs; the client needs an actionable code.
+            raise VisionServiceError("model_not_found")
         if status_code == 429:
             raise VisionServiceError("rate_limited")
         if status_code >= 500:

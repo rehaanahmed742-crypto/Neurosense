@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     # Gemini Flash is used through a swappable provider abstraction; no SDK is
     # required, so the model and endpoint can be replaced via configuration.
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.1-flash-lite"
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     gemini_enabled: bool = True
     gemini_timeout_seconds: float = 15.0

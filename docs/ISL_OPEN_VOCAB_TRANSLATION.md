@@ -56,7 +56,7 @@ input.
 ### Configuration
 
 Non-secret settings live in `backend/fastapi/.env` (see `.env.example`):
-`GEMINI_MODEL` (default `gemini-2.5-flash`), `GEMINI_BASE_URL`,
+`GEMINI_MODEL` (default `gemini-3.1-flash-lite`), `GEMINI_BASE_URL`,
 `GEMINI_ENABLED`, `GEMINI_TIMEOUT_SECONDS`, `GEMINI_MAX_FRAMES`,
 `GEMINI_MIN_CONFIDENCE`, `OPEN_VOCAB_DEFAULT`.
 

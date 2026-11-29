@@ -117,6 +117,23 @@ The APK download page remains at `http://192.168.1.2:8002/`.
 - The Flutter offline path keeps the trained OOD head + sanity guard; the two
   gates are complementary.
 
+## On-device Ishara word recognition (native app)
+
+The Android app now also bundles the MIT-licensed
+[Ishara](https://github.com/pajiala99/ishara) 315-word ISL Transformer
+(`assets/ishara/isl_transformer.onnx` + `isl_meta.json`) and runs it through
+`onnxruntime` via `dart:ffi`. GestureMind's existing MediaPipe hand and pose
+sessions feed the same shoulder-normalised, aspect-corrected, 64-frame feature
+layout used by Ishara's Python/browser ports. Results (top-5 words and
+confidence) appear in the **Ishara ISL Words (On-Device)** card in Live
+Conversation; the user can explicitly add the top word to the confirmed
+transcript. It recognises isolated words only, never full sentences, and never
+auto-speaks a draft.
+
+The same model/assets are exposed in the browser build's **Words** tab.
+
+Attribution: Ishara © the repository contributors, MIT licence.
+
 ## Verification
 
 ```bash

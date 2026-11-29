@@ -106,3 +106,9 @@ Built with approval: `apps/flutter_app/build/app/outputs/flutter-apk/app-release
 `852c8408af04d83c52d6cd0c7ecd72a1353c1e41677b29d515b799da9af40be0`, 430,004,150 bytes.
 Binary scan found **0** credential-pattern matches; no cloud credentials are bundled. Cloud engine remains
 disabled by default. Download link: `http://192.168.1.2:8000/NeuroSenseX-ISL.apk`.
+
+## 7. Hardened APK (2026-11-29, after handoff merge)
+
+Rebuilt with the merged cloud hardening: SHA-256
+`a28df31fdb98d63d82029ae6eb37f064611ab3a6fa38872d2cbf616b8443b25b`, 430.1 MB. Binary scan found zero
+credential patterns. Hosted at `http://192.168.1.2:8000/NeuroSenseX-ISL.apk`.

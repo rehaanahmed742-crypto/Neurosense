@@ -15,6 +15,7 @@ abstract final class AppStrings {
   static const safePath = 'SafePath';
   static const visualMemory = 'VisualMemory';
   static const bioSense = 'BioSense';
+  static const farmManager = 'Farm Manager';
   static const researchLab = 'Research Lab';
   static const settings = 'Settings';
 

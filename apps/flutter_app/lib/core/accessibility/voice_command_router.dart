@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../features/farm/domain/farm_models.dart';
 import '../../features/sharedcontext/data/speech_service.dart';
 import '../routing/app_router.dart';
 import 'feedback.dart';
@@ -18,6 +19,7 @@ enum VoiceCommandDestination {
   visualMemory,
   dashboard,
   settings,
+  farm,
 }
 
 /// Action to run after navigation, e.g. from "read this book".
@@ -31,6 +33,7 @@ class VoiceCommandMatch {
     required this.spokenConfirmation,
     this.activateSafePath = false,
     this.action = SafePathAction.none,
+    this.farmAction,
   });
 
   final VoiceCommandDestination destination;
@@ -38,6 +41,7 @@ class VoiceCommandMatch {
   final String spokenConfirmation;
   final bool activateSafePath;
   final SafePathAction action;
+  final FarmVoiceAction? farmAction;
 }
 
 bool _matchesKeyword(String normalized, String keyword) {
@@ -233,7 +237,87 @@ VoiceCommandMatch? parseVoiceNavigationCommand(String transcript) {
     );
   }
 
+
+  // Farm Manager voice actions.
+  const farmCountKeywords = <String, FarmVoiceAction>{
+    'count sheep': FarmVoiceAction.countSheep,
+    'count the sheep': FarmVoiceAction.countSheep,
+    'count hens': FarmVoiceAction.countHens,
+    'count the hens': FarmVoiceAction.countHens,
+    'count chickens': FarmVoiceAction.countHens,
+    'count cows': FarmVoiceAction.countCows,
+    'count the cows': FarmVoiceAction.countCows,
+    'count cattle': FarmVoiceAction.countCows,
+    'count people': FarmVoiceAction.countPeople,
+    'count the people': FarmVoiceAction.countPeople,
+    'save farm count': FarmVoiceAction.saveCount,
+    'save the count': FarmVoiceAction.saveCount,
+    'save count': FarmVoiceAction.saveCount,
+    'show last count': FarmVoiceAction.showLastCount,
+    'last farm count': FarmVoiceAction.showLastCount,
+    'show last farm count': FarmVoiceAction.showLastCount,
+    'add sheep': FarmVoiceAction.addSheep,
+    'add a sheep': FarmVoiceAction.addSheep,
+    'add cow': FarmVoiceAction.addCow,
+    'add a cow': FarmVoiceAction.addCow,
+    'add hen': FarmVoiceAction.addHen,
+    'add a hen': FarmVoiceAction.addHen,
+    'add person': FarmVoiceAction.addPerson,
+    'remove sheep': FarmVoiceAction.removeSheep,
+    'remove cow': FarmVoiceAction.removeCow,
+    'remove hen': FarmVoiceAction.removeHen,
+    'remove person': FarmVoiceAction.removePerson,
+    'show alerts': FarmVoiceAction.showAlerts,
+    'show farm alerts': FarmVoiceAction.showAlerts,
+    'export csv': FarmVoiceAction.exportCsv,
+    'export farm csv': FarmVoiceAction.exportCsv,
+    'new farm': FarmVoiceAction.newFarm,
+  };
+  for (final entry in farmCountKeywords.entries) {
+    if (_matchesKeyword(normalized, entry.key)) {
+      return VoiceCommandMatch(
+        destination: VoiceCommandDestination.farm,
+        route: AppRoutes.farm,
+        spokenConfirmation: _farmVoiceConfirmation(entry.value),
+        farmAction: entry.value,
+      );
+    }
+  }
+  const farmOpenKeywords = ['farm manager', 'farm counts', 'livestock', 'farm'];
+  for (final kw in farmOpenKeywords) {
+    if (_matchesKeyword(normalized, kw)) {
+      return const VoiceCommandMatch(
+        destination: VoiceCommandDestination.farm,
+        route: AppRoutes.farm,
+        spokenConfirmation: 'Farm Manager opened',
+      );
+    }
+  }
+
   return null;
+}
+
+
+String _farmVoiceConfirmation(FarmVoiceAction action) {
+  return switch (action) {
+    FarmVoiceAction.countSheep => 'Counting sheep',
+    FarmVoiceAction.countCows => 'Counting cows',
+    FarmVoiceAction.countHens => 'Counting hens',
+    FarmVoiceAction.countPeople => 'Counting people',
+    FarmVoiceAction.addSheep => 'Adding sheep',
+    FarmVoiceAction.addCow => 'Adding cow',
+    FarmVoiceAction.addHen => 'Adding hen',
+    FarmVoiceAction.addPerson => 'Adding person',
+    FarmVoiceAction.removeSheep => 'Removing sheep',
+    FarmVoiceAction.removeCow => 'Removing cow',
+    FarmVoiceAction.removeHen => 'Removing hen',
+    FarmVoiceAction.removePerson => 'Removing person',
+    FarmVoiceAction.saveCount => 'Saving farm count',
+    FarmVoiceAction.showLastCount => 'Showing last count',
+    FarmVoiceAction.showAlerts => 'Showing alerts',
+    FarmVoiceAction.exportCsv => 'Exporting CSV',
+    FarmVoiceAction.newFarm => 'New farm',
+  };
 }
 
 /// Global direct-microphone voice command controller for blind-assist routing.

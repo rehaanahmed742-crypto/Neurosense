@@ -13,6 +13,7 @@ import '../core/accessibility/voice_feedback.dart';
 import '../core/events/app_event.dart';
 import '../core/inference/manifest_model.dart';
 import '../core/routing/app_router.dart';
+import '../features/farm/data/farm_providers.dart';
 import '../core/theme/app_tokens.dart';
 import '../features/gesturemind/data/continuous_translation_service.dart';
 import '../features/gesturemind/data/isl_prototype_service.dart';
@@ -735,6 +736,9 @@ final voiceCommandProvider = ChangeNotifierProvider<VoiceCommandController>((ref
             match.action == SafePathAction.readBook ? 'readBookText' : 'everything';
       } else if (match.action != SafePathAction.none) {
         ref.read(pendingSafePathActionProvider.notifier).state = match.action.name;
+      }
+      if (match.farmAction != null) {
+        ref.read(pendingFarmVoiceActionProvider.notifier).state = match.farmAction;
       }
       if (router.state.uri.path != match.route) {
         router.go(match.route);

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/biosense/presentation/biosense_screen.dart';
+import '../../features/farm/presentation/farm_screen.dart';
 import '../../features/dashboard/presentation/dashboard_screen.dart';
 import '../../features/gesturemind/presentation/gesturemind_screen.dart';
 import '../../features/mindpicture/presentation/mindpicture_screen.dart';
@@ -26,6 +27,7 @@ abstract final class AppRoutes {
   static const bioSense = '/biosense';
   static const researchLab = '/research-lab';
   static const settings = '/settings';
+  static const farm = '/farm';
 }
 
 /// Smooth opaque transition anchored on the theme ground so route switches
@@ -100,6 +102,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: AppRoutes.researchLab,
             pageBuilder: (_, state) => _shellPage(state, const ResearchLabScreen()),
+          ),
+          GoRoute(
+            path: AppRoutes.farm,
+            pageBuilder: (_, state) => _shellPage(state, const FarmScreen()),
           ),
           GoRoute(
             path: AppRoutes.settings,

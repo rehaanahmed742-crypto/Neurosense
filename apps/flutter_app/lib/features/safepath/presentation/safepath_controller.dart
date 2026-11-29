@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import '../../../core/accessibility/voice_feedback.dart';
 import '../../mindpicture/data/object_detection.dart';
 import '../data/midas_depth_estimator.dart';
+import '../data/metric_depth_estimator.dart';
 import '../data/vision_service.dart';
 import '../data/obstacle_alert_service.dart';
 import '../domain/depth_estimator.dart';
@@ -20,6 +21,8 @@ enum SafePathStatus { idle, initializing, ready, scanning, result, error, unsupp
 class SafePathController extends ChangeNotifier {
   SafePathController({
     DepthEstimator? estimator,
+    DepthEstimator? metricEstimator,
+    String sceneMode = 'indoor',
     ImageCapture? capture,
     ObstacleAlertService? alertService,
     ObjectDetectorService? obstacleDetector,
@@ -29,9 +32,18 @@ class SafePathController extends ChangeNotifier {
     Duration intervalCooldown = const Duration(milliseconds: 2200),
     DateTime Function()? clock,
   })  : _estimator = estimator ?? MethodChannelDepthEstimator(),
+        _metricEstimator = metricEstimator ??
+            ((estimator != null ||
+                    capture != null ||
+                    alertService != null ||
+                    obstacleDetector != null)
+                ? null
+                : MethodChannelMetricDepthEstimator(variant: sceneMode)),
+        _sceneMode = sceneMode,
         _capture = capture ?? CameraImageCapture(),
         _alertService = alertService ?? MethodChannelObstacleAlertService(),
         _usesCustomDeps = estimator != null ||
+            metricEstimator != null ||
             capture != null ||
             alertService != null ||
             obstacleDetector != null,
@@ -57,6 +69,8 @@ class SafePathController extends ChangeNotifier {
   static const Duration voiceAlertCooldown = Duration(milliseconds: 3200);
 
   final DepthEstimator _estimator;
+  final DepthEstimator? _metricEstimator;
+  String _sceneMode;
   final ImageCapture _capture;
   final ObstacleAlertService _alertService;
   final ObjectDetectorService? _obstacleDetector;
@@ -73,6 +87,7 @@ class SafePathController extends ChangeNotifier {
   String? errorCode;
   String? imagePath;
   DepthEstimationResult? latestResult;
+  DepthEstimationResult? latestMetricResult;
   List<DetectedObject> latestObstacles = const [];
   int latestImageWidth = 0;
   bool intervalScanEnabled = false;
@@ -153,6 +168,15 @@ class SafePathController extends ChangeNotifier {
       }
       _estimatorInitialized = true;
 
+      final initMetric = _activeMetricEstimator ?? _metricEstimator;
+      if (initMetric != null) {
+        try {
+          await _withTimeout(initMetric.initialize(), generation);
+        } catch (_) {
+          // Metric model is optional; relative depth still works.
+        }
+      }
+
       await _withTimeout(_capture.initialize(), generation);
       if (_disposed || generation != _generation) {
         await _safeDisposeResources();
@@ -220,6 +244,20 @@ class SafePathController extends ChangeNotifier {
         return;
       }
 
+      final metricEst = _activeMetricEstimator ?? _metricEstimator;
+      DepthEstimationResult? metricResult;
+      if (metricEst != null) {
+        try {
+          metricResult = await _withTimeout(metricEst.estimateFile(path), generation);
+        } catch (_) {
+          metricResult = null;
+        }
+        if (_disposed || generation != _generation) {
+          _deleteTempFile(capturedPath);
+          return;
+        }
+      }
+
       var detected = const <DetectedObject>[];
       var detWidth = 0;
       if (_obstacleDetector != null) {
@@ -248,11 +286,12 @@ class SafePathController extends ChangeNotifier {
       }
 
       latestResult = result;
+      latestMetricResult = metricResult;
       latestObstacles = detected;
       latestImageWidth = detWidth;
       status = SafePathStatus.result;
 
-      _maybeEmitAlerts(result, fromInterval: fromInterval);
+      _maybeEmitAlerts(result, metricResult, fromInterval: fromInterval);
     } catch (error) {
       _deleteTempFile(capturedPath);
       intervalScanEnabled = false;
@@ -316,6 +355,7 @@ class SafePathController extends ChangeNotifier {
     _ownsCurrentImage = false;
     imagePath = null;
     latestResult = null;
+    latestMetricResult = null;
     latestObstacles = const [];
     latestImageWidth = 0;
     errorMessage = null;
@@ -323,6 +363,36 @@ class SafePathController extends ChangeNotifier {
     status = _isInitialized ? SafePathStatus.ready : SafePathStatus.idle;
     notifyListeners();
   }
+
+  String get sceneMode => _sceneMode;
+
+  /// Switch between 'indoor' (Hypersim) and 'outdoor' (VKITTI) metric models.
+  Future<void> setSceneMode(String mode) async {
+    if (_disposed) return;
+    final normalized = (mode == 'outdoor') ? 'outdoor' : 'indoor';
+    if (normalized == _sceneMode && _metricEstimator != null) return;
+    _sceneMode = normalized;
+    // Dispose old estimator.
+    final old = _metricEstimator;
+    // Recreate if we own it (not injected).
+    // We only recreate when no custom metricEstimator was injected.
+    // Track ownership via a simple flag: if metricEstimator param was null at construction.
+    // For simplicity, always try to recreate using the default constructor.
+    try {
+      await old?.dispose();
+    } catch (_) {}
+    // Note: _metricEstimator is final; cannot reassign. So we store the new one in a
+    // separate mutable field instead.
+    _activeMetricEstimator = MethodChannelMetricDepthEstimator(variant: normalized);
+    if (_isInitialized) {
+      try {
+        await _activeMetricEstimator!.initialize();
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  DepthEstimator? _activeMetricEstimator;
 
   String voiceSummary() {
     final res = latestResult;
@@ -411,9 +481,51 @@ class SafePathController extends ChangeNotifier {
     }
   }
 
-  void _maybeEmitAlerts(DepthEstimationResult result, {required bool fromInterval}) {
+  void _maybeEmitAlerts(DepthEstimationResult result, DepthEstimationResult? metric, {required bool fromInterval}) {
     final summary = result.zoneSummary;
     final now = _clock();
+
+    // Metric-depth path: real metres, accurate nearby-obstacle alerting.
+    final ms = metric?.metricSummary;
+    if (metric != null && metric.isMetric && ms != null) {
+      if (ms.dropoff.hasDropoff && ms.dropoff.severity >= 0.30) {
+        if (hapticAlertEnabled) {
+          unawaited(_alertService.vibrate('high'));
+          unawaited(_alertService.vibrate('high'));
+        }
+        if (soundAlertEnabled) unawaited(_alertService.playTone('high'));
+        if (_lastDropoffVoiceAt == null || now.difference(_lastDropoffVoiceAt!) >= voiceAlertCooldown) {
+          _lastDropoffVoiceAt = now;
+          unawaited(AppVoice.speakNow('Stairs. Deep after. Use your cane.'));
+        }
+        return;
+      }
+      if (ms.lowContrast) return;
+      final nearest = [ms.leftMeters, ms.centerMeters, ms.rightMeters]
+          .reduce((a, b) => a < b ? a : b);
+      if (!nearest.isFinite || nearest > 2.5) return;
+      final zoneLabel = ms.dominantZone == DepthZone.left
+          ? 'left'
+          : (ms.dominantZone == DepthZone.right ? 'right' : 'ahead');
+      final urgency = nearest < 0.8 ? 'high' : (nearest < 1.5 ? 'medium' : 'low');
+      if (hapticAlertEnabled &&
+          (_lastHapticAt == null || now.difference(_lastHapticAt!) >= _intervalCooldown)) {
+        _lastHapticAt = now;
+        unawaited(_alertService.vibrate(urgency));
+      }
+      if (soundAlertEnabled &&
+          (_lastSoundAt == null || now.difference(_lastSoundAt!) >= _intervalCooldown)) {
+        _lastSoundAt = now;
+        unawaited(_alertService.playTone(urgency));
+      }
+      final primaryObstacle = latestObstacles.isNotEmpty ? latestObstacles.first.label : 'obstacle';
+      unawaited(AppVoice.announce(
+        '$primaryObstacle $zoneLabel, ${nearest.toStringAsFixed(1)} meters.',
+        announceKey: 'metric_${zoneLabel}_$primaryObstacle',
+        cooldown: voiceAlertCooldown,
+      ));
+      return;
+    }
 
     // Stairs / drop-offs: strong haptic + tone + explicit spoken warning.
     // MiDaS is relative only, so the wording never claims measured metres.
@@ -552,6 +664,18 @@ class SafePathController extends ChangeNotifier {
             await _obstacleDetector.dispose();
           } catch (_) {}
         }(),
+      if (_metricEstimator != null)
+        () async {
+          try {
+            await _metricEstimator.dispose();
+          } catch (_) {}
+        }(),
+      if (_activeMetricEstimator != null)
+        () async {
+          try {
+            await _activeMetricEstimator!.dispose();
+          } catch (_) {}
+        }(),
       () async {
         try {
           await _alertService.dispose();
@@ -580,6 +704,7 @@ class SafePathController extends ChangeNotifier {
       _isInitialized = false;
       _estimatorInitialized = false;
       latestObstacles = const [];
+      latestMetricResult = null;
       latestImageWidth = 0;
       errorMessage = null;
       errorCode = null;

@@ -1504,6 +1504,9 @@ class MindPictureController extends ChangeNotifier {
     };
 
     final merged = <DetectedObject>[];
+    // Prioritize open-vocabulary (and personal taught) matches so the most
+    // likely object is spoken first, instead of a wrong COCO box (e.g. keys
+    // misread as scissors).
     for (final match in openVocab) {
       if (match.isPersonal) {
         merged.add(
@@ -1518,7 +1521,6 @@ class MindPictureController extends ChangeNotifier {
         );
       }
     }
-    merged.addAll(boxed);
     for (final match in openVocab) {
       if (match.isPersonal) continue;
       if (boxedLabels.contains(_normalizeLabel(match.label))) continue;
@@ -1533,6 +1535,7 @@ class MindPictureController extends ChangeNotifier {
         ),
       );
     }
+    merged.addAll(boxed);
     return List<DetectedObject>.unmodifiable(merged);
   }
 
@@ -1618,7 +1621,7 @@ class MindPictureController extends ChangeNotifier {
       return 'No supported objects were detected.';
     }
     final phrases = <String>[
-      for (final object in detections.take(5))
+      for (final object in detections.take(8))
         if (_isBoxedDetection(object))
           '${_indefiniteArticle(object.label)} ${_positionPhrase(object.horizontalPosition(imageWidth))}'
         else if (_matchForDetection(object)?.isPersonal ?? false)
@@ -1631,8 +1634,8 @@ class MindPictureController extends ChangeNotifier {
       2 => '${phrases[0]} and ${phrases[1]}',
       _ => '${phrases.sublist(0, phrases.length - 1).join(', ')}, and ${phrases.last}',
     };
-    final objectsSummary = detections.length > 5
-        ? 'Detected $joined, plus ${detections.length - 5} more.'
+    final objectsSummary = detections.length > 8
+        ? 'Detected $joined, plus ${detections.length - 8} more.'
         : 'Detected $joined.';
     if (textActive) {
       return '$objectsSummary Visible text: ${latestOcr!.cleanSpeechText}';
@@ -1688,7 +1691,7 @@ class MindPictureController extends ChangeNotifier {
       return 'No objects were detected.$lightSuffix$crosswalkSuffix';
     }
     final names = <String>[
-      for (final object in detections.take(5))
+      for (final object in detections.take(8))
         if (_isBoxedDetection(object))
           '${object.label}, ${(object.score * 100).toStringAsFixed(0)} percent, '
               '${object.horizontalPosition(imageWidth)}'

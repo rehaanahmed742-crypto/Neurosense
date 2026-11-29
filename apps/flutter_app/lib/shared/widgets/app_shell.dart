@@ -61,6 +61,12 @@ abstract final class AppNavigation {
       path: AppRoutes.researchLab,
     ),
     (
+      label: AppStrings.farmManager,
+      subtitle: 'Offline livestock & people counts',
+      icon: Icons.agriculture_outlined,
+      path: AppRoutes.farm,
+    ),
+    (
       label: AppStrings.settings,
       subtitle: 'Theme, speech rate, contrast & shake',
       icon: Icons.settings_outlined,

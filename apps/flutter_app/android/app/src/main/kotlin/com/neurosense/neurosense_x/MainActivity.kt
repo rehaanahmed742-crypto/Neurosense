@@ -22,6 +22,8 @@ class MainActivity : FlutterActivity() {
     private var sosChannel: MethodChannel? = null
     private var depthChannel: MethodChannel? = null
     private var depthHandler: MidasDepthChannel? = null
+    private var metricDepthChannel: MethodChannel? = null
+    private var metricDepthHandler: MetricDepthChannel? = null
     private var yamnetChannel: MethodChannel? = null
     private var yamnetHandler: YamnetAudioChannel? = null
     private var mobileClipChannel: MethodChannel? = null
@@ -72,6 +74,11 @@ class MainActivity : FlutterActivity() {
         depthHandler = midas
         depthChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MidasDepthChannel.CHANNEL)
         depthChannel?.setMethodCallHandler(midas)
+
+        val metricDepth = MetricDepthChannel(applicationContext)
+        metricDepthHandler = metricDepth
+        metricDepthChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MetricDepthChannel.CHANNEL)
+        metricDepthChannel?.setMethodCallHandler(metricDepth)
 
         val yamnet = YamnetAudioChannel(applicationContext)
         yamnetHandler = yamnet
@@ -293,6 +300,10 @@ class MainActivity : FlutterActivity() {
         depthChannel = null
         depthHandler?.shutdown()
         depthHandler = null
+        metricDepthChannel?.setMethodCallHandler(null)
+        metricDepthChannel = null
+        metricDepthHandler?.shutdown()
+        metricDepthHandler = null
         yamnetChannel?.setMethodCallHandler(null)
         yamnetChannel = null
         yamnetHandler?.shutdown()

@@ -6,6 +6,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKEND="$ROOT/backend/fastapi"
 PORT="${NEUROSENSE_PORT:-8001}"
+# Loopback by default. Set NEUROSENSE_HOST=0.0.0.0 only on a trusted LAN:
+# the open-vocabulary endpoint is rate-limited but not token-gated.
+HOST="${NEUROSENSE_HOST:-127.0.0.1}"
 CRED="${NEUROSENSE_CONFIG_DIR:-$HOME/.config/neurosense}/openai.env"
 
 echo "NeuroSense X backend (local development)"
@@ -56,6 +59,6 @@ fi
 
 echo "Model: ${OPENAI_MODEL:-gpt-6.2-astra} (cloud enabled: $OPENAI_ENABLED)"
 echo "Estimated daily budget: ${OPENAI_DAILY_BUDGET_USD:-0} USD (0 = no paid requests allowed; not a hard billing cap)"
-echo "Starting local server on http://127.0.0.1:$PORT"
+echo "Starting local server on http://$HOST:$PORT"
 cd "$BACKEND"
-exec "$PYTHON" -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT" --log-level warning
+exec "$PYTHON" -m uvicorn app.main:app --host "$HOST" --port "$PORT" --log-level warning

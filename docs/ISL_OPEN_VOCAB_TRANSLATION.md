@@ -66,6 +66,25 @@ Non-secret settings live in `backend/fastapi/.env` (see `.env.example`):
 client. Without a key, `/v1/isl/availability` reports `open_vocab_ready=false`
 and the app falls back to explicit Offline mode.
 
+### Phone on the same Wi-Fi (trusted LAN only)
+
+The script binds to `127.0.0.1` by default. To let a phone reach the backend
+over Wi-Fi instead of USB:
+
+```bash
+NEUROSENSE_HOST=0.0.0.0 /run/media/irfan/0ADF-7DAE/neurosense-x/scripts/start_neurosense_backend.sh
+# find the PC's LAN IP with: ip -4 addr show scope global
+```
+
+Then set the app's backend address to `http://<LAN-IP>:8001`. The client
+accepts plain HTTP only for loopback and RFC1918 private addresses; public
+HTTP is rejected and HTTPS is required outside a trusted LAN.
+
+**Security:** the open-vocab endpoint is rate-limited per `X-User-Id` but is
+not token-gated, so anyone on that Wi-Fi can spend Gemini credits. Only do
+this on a trusted network; prefer `adb reverse tcp:8001 tcp:8001` with USB
+when possible.
+
 ## Offline fallback hardening
 
 - `engines/python/neurosense_isl/multimodal_features.py` normalises pose and

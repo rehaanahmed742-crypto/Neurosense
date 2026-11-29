@@ -85,6 +85,35 @@ void main() {
       expect(result.accepted, isTrue);
     });
 
+    test('allows HTTP on a trusted private LAN but not on public hosts',
+        () async {
+      final lan = OpenVocabIslService(
+        baseUrl: 'http://192.168.1.2:8001',
+        poster: (_, __, ___) async => jsonEncode(response()),
+      );
+      await expectLater(
+        lan.translate(
+          frames: [Uint8List.fromList([1])],
+          timestampsMs: const [0],
+        ),
+        completes,
+      );
+      final public = OpenVocabIslService(
+        baseUrl: 'http://example.com',
+        poster: (_, __, ___) async => jsonEncode(response()),
+      );
+      expect(
+        public.translate(
+          frames: [Uint8List.fromList([1])],
+          timestampsMs: const [0],
+        ),
+        throwsA(
+          isA<OpenVocabIslException>()
+              .having((e) => e.code, 'code', 'secure_backend_required'),
+        ),
+      );
+    });
+
     test('rejects inconsistent frame/timestamp lengths', () async {
       final service = OpenVocabIslService(
         poster: (_, __, ___) async => jsonEncode(response()),

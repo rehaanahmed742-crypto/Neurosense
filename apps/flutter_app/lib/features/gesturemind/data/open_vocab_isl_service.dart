@@ -133,9 +133,7 @@ class OpenVocabIslService {
         base.hasFragment) {
       throw const OpenVocabIslException('invalid_backend_address');
     }
-    final address = InternetAddress.tryParse(base.host);
-    final isLoopback =
-        base.host.toLowerCase() == 'localhost' || (address?.isLoopback ?? false);
+    final isLoopback = _isTrustedLocalHost(base.host);
     if (base.scheme != 'https' && !(base.scheme == 'http' && isLoopback)) {
       throw const OpenVocabIslException('secure_backend_required');
     }
@@ -145,7 +143,23 @@ class OpenVocabIslService {
     return base.replace(path: '$prefix$path');
   }
 
+  /// HTTP is allowed on loopback and RFC1918 private LAN addresses so a phone
+  /// on the same trusted Wi-Fi can reach a local backend. Public HTTP is
+  /// rejected; use HTTPS outside a trusted LAN.
+  static bool _isTrustedLocalHost(String host) {
+    if (host.toLowerCase() == 'localhost') return true;
+    final ip = InternetAddress.tryParse(host);
+    if (ip == null) return false;
+    if (ip.isLoopback) return true;
+    final bytes = ip.rawAddress;
+    if (bytes.length != 4) return false;
+    return bytes[0] == 10 ||
+        (bytes[0] == 192 && bytes[1] == 168) ||
+        (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31);
+  }
+
   Future<String> _request(String path, String method, Object body) async {
+    final uri = _endpoint(path); // validate even when a test poster is injected
     final poster = _poster;
     final encoded = jsonEncode(body);
     if (poster != null) return poster(path, _headers, encoded);
@@ -153,7 +167,6 @@ class OpenVocabIslService {
     _clients.add(client);
     client.connectionTimeout = const Duration(seconds: 5);
     try {
-      final uri = _endpoint(path);
       final request = method == 'GET'
           ? await client.getUrl(uri)
           : await client.postUrl(uri);

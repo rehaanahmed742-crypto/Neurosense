@@ -634,7 +634,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Backend address',
                       helperText:
-                          'Use HTTPS, or http://127.0.0.1:8001 over USB.',
+                          'HTTPS, or HTTP on localhost / trusted LAN (e.g. http://192.168.1.2:8001).',
                     ),
                     onChanged: (value) {
                       _controller.setCloudConnection(
@@ -683,7 +683,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Backend address',
                       helperText:
-                          'Use HTTPS, or http://127.0.0.1:8001 over USB.',
+                          'HTTPS, or HTTP on localhost / trusted LAN (e.g. http://192.168.1.2:8001).',
                     ),
                     onChanged: (value) {
                       _controller.setCloudConnection(

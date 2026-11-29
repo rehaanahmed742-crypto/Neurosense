@@ -24,12 +24,9 @@ subprojects {
 // changing their target/min SDK.
 subprojects {
     plugins.withId("com.android.library") {
-        val android = extensions.findByName("android") ?: return@withId
-        val setter = android.javaClass.methods.firstOrNull {
-            it.name == "setCompileSdkVersion" &&
-                it.parameterTypes.contentEquals(arrayOf(Int::class.java))
+        extensions.configure<com.android.build.gradle.LibraryExtension>("android") {
+            compileSdk = 37
         }
-        setter?.invoke(android, 37)
     }
 }
 

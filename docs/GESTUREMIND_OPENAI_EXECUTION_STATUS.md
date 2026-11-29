@@ -43,3 +43,18 @@
 
 **Credential status:** a key was pasted into the owner/AI conversation on 2026-11-29. It is treated as exposed and is NOT used, stored, or referenced. A fresh rotated key must be entered privately with `scripts/setup_openai_key.py set`; no paid request has been made. All implementation uses mocked responses in tests. The previous compromised key is
 never searched for, recovered or referenced. Offline v6 remains the default engine until validated.
+
+## 7. Handoff reconciliation (2026-11-29)
+
+Core fixes from a separate working session were merged and re-verified:
+- strict provider-response JSON parsing and exact schema/type validation;
+- thread-safe session state, in-flight guards, pricing/budget readiness checks;
+- Flutter endpoint validation (HTTPS or loopback only), redirect blocking, bounded reads,
+  generation-based cancellation, consent-withdrawal checks and encoding guards;
+- clearer consent disclosure, credential/token separation and honest cost-limit documentation.
+
+The experimental public third-party Space client from that session was **not merged**: uploading private
+signing footage to a public service needs separate explicit consent and validation.
+
+Verification after merge: Python 100/100, backend integration 29/29, Flutter 320/320, analyzer clean,
+secret scan clean. No APK rebuild was performed for this merge.

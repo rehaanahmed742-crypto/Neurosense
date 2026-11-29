@@ -9,13 +9,24 @@ PORT="${NEUROSENSE_PORT:-8001}"
 CRED="${NEUROSENSE_CONFIG_DIR:-$HOME/.config/neurosense}/openai.env"
 
 echo "NeuroSense X backend (local development)"
+
+# The project configuration contains non-secret settings. Load the private
+# credential file afterwards so placeholder values cannot mask the secrets.
+if [[ -f "$BACKEND/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$BACKEND/.env"
+  set +a
+fi
+
 if [[ -f "$CRED" ]]; then
   perms=$(stat -c '%a' "$CRED" 2>/dev/null || echo 000)
   if [[ "$perms" != "600" ]]; then
     echo "ERROR: credential file mode is $perms, expected 600. Run: chmod 600 '$CRED'" >&2
     exit 1
   fi
-  # Export only the named variables; never print or echo their values.
+  # The owner-only file holds the OpenAI key and optional development token.
+  # Never print or echo either value.
   set -a
   # shellcheck disable=SC1090
   source "$CRED"
@@ -23,13 +34,6 @@ if [[ -f "$CRED" ]]; then
   echo "Credential configuration: loaded (value hidden)."
 else
   echo "Credential configuration: absent. Cloud engine will be unavailable; offline engine unaffected."
-fi
-
-if [[ -f "$BACKEND/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$BACKEND/.env"
-  set +a
 fi
 
 export OPENAI_ENABLED="${OPENAI_ENABLED:-false}"
@@ -51,7 +55,7 @@ if command -v ss >/dev/null 2>&1 && ss -ltn | grep -q ":$PORT "; then
 fi
 
 echo "Model: ${OPENAI_MODEL:-gpt-6.2-astra} (cloud enabled: $OPENAI_ENABLED)"
-echo "Daily budget: ${OPENAI_DAILY_BUDGET_USD:-0} USD (0 = no paid requests allowed)"
+echo "Estimated daily budget: ${OPENAI_DAILY_BUDGET_USD:-0} USD (0 = no paid requests allowed; not a hard billing cap)"
 echo "Starting local server on http://127.0.0.1:$PORT"
 cd "$BACKEND"
 exec "$PYTHON" -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT" --log-level warning

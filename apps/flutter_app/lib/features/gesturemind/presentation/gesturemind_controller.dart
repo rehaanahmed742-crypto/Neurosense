@@ -80,7 +80,8 @@ class _RealCameraSession implements GestureCameraSession {
   CameraDescription get description => _controller.description;
 
   @override
-  DeviceOrientation get deviceOrientation => _controller.value.deviceOrientation;
+  DeviceOrientation get deviceOrientation =>
+      _controller.value.deviceOrientation;
 
   @override
   bool get isStreamingImages => _controller.value.isStreamingImages;
@@ -285,6 +286,9 @@ class GestureMindController extends ChangeNotifier {
     MultimodalSignFeatureExtractor? multimodalExtractor,
     ContinuousSignSegmenter? continuousSegmenter,
     ContinuousIslTranslationService? continuousTranslationService,
+    CloudIslService Function(String baseUrl, String token)? cloudServiceFactory,
+    Future<Uint8List?> Function(CameraImage image)? cloudFrameEncoder,
+    int Function()? cloudClockMs,
     GestureRecognitionMode initialMode = GestureRecognitionMode.genericGestures,
     IslTaskMode initialIslTaskMode = IslTaskMode.alphabetDigits,
     AslTaskMode initialAslTaskMode = AslTaskMode.dailyWords,
@@ -299,9 +303,11 @@ class GestureMindController extends ChangeNotifier {
         _now = clock ?? DateTime.now,
         _islService = islService ?? IslInferenceService(),
         _islTemporalService = islTemporalService ??
-            IslInferenceService(assetPath: IslInferenceService.defaultTemporalAssetPath),
+            IslInferenceService(
+                assetPath: IslInferenceService.defaultTemporalAssetPath),
         _aslService = aslService ??
-            IslInferenceService(assetPath: IslInferenceService.defaultAslAssetPath),
+            IslInferenceService(
+                assetPath: IslInferenceService.defaultAslAssetPath),
         _islProtoService = islProtoService ??
             IslPrototypeService(
               assetPath: IslPrototypeService.defaultIslProtoAssetPath,
@@ -324,13 +330,17 @@ class GestureMindController extends ChangeNotifier {
         _continuousSegmenter = continuousSegmenter ?? ContinuousSignSegmenter(),
         _continuousTranslationService =
             continuousTranslationService ?? ContinuousIslTranslationService(),
+        _cloudServiceFactory = cloudServiceFactory,
+        _cloudFrameEncoder = cloudFrameEncoder,
+        _cloudClockMs = cloudClockMs,
         _mode = initialMode,
         _islTaskMode = initialIslTaskMode,
         _aslTaskMode = initialAslTaskMode {
     _lifecycleListener = AppLifecycleListener(onStateChange: _onLifecycle);
     _speechResultSub = _speechRecognizer.results.listen(_onHearingSpeechResult);
     _speechErrorSub = _speechRecognizer.errors.listen(_onHearingSpeechError);
-    _speechStatusSub = _speechRecognizer.statuses.listen(_onHearingSpeechStatus);
+    _speechStatusSub =
+        _speechRecognizer.statuses.listen(_onHearingSpeechStatus);
   }
 
   static const Set<String> negativeLabels = {'no_gesture'};
@@ -349,7 +359,8 @@ class GestureMindController extends ChangeNotifier {
   final Future<List<CameraDescription>> Function() _enumerateCameras;
   final Future<bool> Function() _cameraPermission;
   final Future<bool> Function() _microphonePermission;
-  final GestureCameraSession Function(CameraDescription description) _cameraFactory;
+  final GestureCameraSession Function(CameraDescription description)
+      _cameraFactory;
   final Future<HandLandmarkerSession> Function() _landmarkerFactory;
   final DateTime Function() _now;
   final IslInferenceService _islService;
@@ -376,7 +387,8 @@ class GestureMindController extends ChangeNotifier {
   IslTaskMode get islTaskMode => _islTaskMode;
   AslTaskMode _aslTaskMode;
   AslTaskMode get aslTaskMode => _aslTaskMode;
-  bool get isConversationMode => _mode == GestureRecognitionMode.islConversation;
+  bool get isConversationMode =>
+      _mode == GestureRecognitionMode.islConversation;
   bool get _isSignLanguageMode =>
       _mode == GestureRecognitionMode.islConversation ||
       _mode == GestureRecognitionMode.isl ||
@@ -430,7 +442,8 @@ class GestureMindController extends ChangeNotifier {
   PreviewFitMode get previewFitMode => _previewFitMode;
   bool get showFramingGuide => _showFramingGuide;
   bool get autoSpeakGeneric => _autoSpeakGeneric;
-  GestureMindPerformanceSnapshot get performanceSnapshot => _scheduler.snapshot();
+  GestureMindPerformanceSnapshot get performanceSnapshot =>
+      _scheduler.snapshot();
 
   final ValueNotifier<GestureOverlayState> overlayListenable =
       ValueNotifier<GestureOverlayState>(const GestureOverlayState());
@@ -487,10 +500,12 @@ class GestureMindController extends ChangeNotifier {
       <List<ConversationTranscriptEntry>>[];
   bool showRawSignTokens = false;
   bool autoFinalizeUtterances = true;
+
   /// When enabled, speech happens only AFTER the signer explicitly confirms a
   /// sentence. It never speaks an unverified model draft (P0 safety rule).
   bool autoSpeakConfirmedTranslation = false;
   bool experimentalSequenceAssist = false;
+
   /// Optional experimental cloud engine. OFFLINE is the default and cloud
   /// processing never occurs without explicit consent.
   GestureIslEngine islEngine = GestureIslEngine.offline;
@@ -499,11 +514,22 @@ class GestureMindController extends ChangeNotifier {
   String cloudToken = '';
   String? cloudStatus;
   CloudIslService? _cloudService;
+  final CloudIslService Function(String baseUrl, String token)?
+      _cloudServiceFactory;
+  final Future<Uint8List?> Function(CameraImage image)? _cloudFrameEncoder;
+  final int Function()? _cloudClockMs;
   final List<({int timestampMs, Uint8List bytes})> _cloudFrames =
       <({int timestampMs, Uint8List bytes})>[];
-  int _lastCloudSampleMs = 0;
-  int _lastCloudRequestMs = 0;
+  int? _lastCloudSampleMs;
+  int? _lastCloudRequestMs;
+  int _cloudGeneration = 0;
   bool _cloudInFlight = false;
+  bool _cloudEncoding = false;
+
+  // The server defaults to six requests per minute. Wait from the completion
+  // of the preceding request so network delays cannot create a burst.
+  static const int _cloudRequestIntervalMs = 10100;
+  int get _cloudNowMs => _cloudClockMs?.call() ?? _clock.elapsedMilliseconds;
   List<double>? _lastBimanualForMotion;
   String? _lastSpokenSubtitleKey;
   DateTime? _lastSpokenSubtitleAt;
@@ -548,7 +574,8 @@ class GestureMindController extends ChangeNotifier {
       return _continuousTranslationService.availability;
     }
     return _isPrototypeModeActive
-        ? (_activeProtoService?.availability ?? IslModelAvailability.unavailable)
+        ? (_activeProtoService?.availability ??
+            IslModelAvailability.unavailable)
         : _activeSignService.availability;
   }
 
@@ -581,7 +608,8 @@ class GestureMindController extends ChangeNotifier {
       ? _multimodalBuffer.hasValidWindow
       : _temporalBuffer.hasValidWindow;
 
-  List<BridgeTurn> get bridgeTurns => List<BridgeTurn>.unmodifiable(_bridgeTurns);
+  List<BridgeTurn> get bridgeTurns =>
+      List<BridgeTurn>.unmodifiable(_bridgeTurns);
   List<String> get composedTokens => List<String>.unmodifiable(_composedTokens);
   bool get canUndoComposition => _compositionHistory.isNotEmpty;
 
@@ -599,7 +627,8 @@ class GestureMindController extends ChangeNotifier {
       }
       final needsSpace = buffer.isNotEmpty &&
           !buffer.toString().endsWith(' ') &&
-          (token.length > 1 || (prevNonSpace != null && prevNonSpace.length > 1));
+          (token.length > 1 ||
+              (prevNonSpace != null && prevNonSpace.length > 1));
       if (needsSpace) {
         buffer.write(' ');
       }
@@ -617,7 +646,8 @@ class GestureMindController extends ChangeNotifier {
   static Future<bool> _defaultMicrophonePermission() async =>
       (await Permission.microphone.request()).isGranted;
 
-  static GestureCameraSession _defaultCameraFactory(CameraDescription description) {
+  static GestureCameraSession _defaultCameraFactory(
+      CameraDescription description) {
     return _RealCameraSession(
       CameraController(
         description,
@@ -631,11 +661,14 @@ class GestureMindController extends ChangeNotifier {
   }
 
   static Future<HandLandmarkerSession> _defaultLandmarkerFactory() async {
-    final bytes = await rootBundle.load('assets/mediapipe/hand_landmarker.task');
+    final bytes =
+        await rootBundle.load('assets/mediapipe/hand_landmarker.task');
     final landmarker = await HandLandmarker.create(
       HandLandmarkerOptions(
-        modelBytes: bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
-        numHands: 2, // Generic mode rejects two-hand frames; ISL mode uses both.
+        modelBytes:
+            bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+        numHands:
+            2, // Generic mode rejects two-hand frames; ISL mode uses both.
         runningMode: RunningMode.liveStream,
         delegate: Delegate.cpu,
       ),
@@ -676,7 +709,8 @@ class GestureMindController extends ChangeNotifier {
     );
     final now = _now();
     if (forceMetrics ||
-        now.difference(_lastMetricsUpdate) >= const Duration(milliseconds: 500)) {
+        now.difference(_lastMetricsUpdate) >=
+            const Duration(milliseconds: 500)) {
       _lastMetricsUpdate = now;
       performanceListenable.value = _scheduler.snapshot();
     }
@@ -740,6 +774,7 @@ class GestureMindController extends ChangeNotifier {
   /// and [GestureRecognitionMode.asl] without leaking camera resources.
   Future<void> setMode(GestureRecognitionMode nextMode) async {
     if (_disposed || _mode == nextMode) return;
+    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
     _mode = nextMode;
     final modeGen = ++_generation;
     _inferenceGeneration++;
@@ -981,8 +1016,7 @@ class GestureMindController extends ChangeNotifier {
           : await _speechRecognizer.initialize();
       if (_disposed) return;
       if (!ok) {
-        hearingMicError =
-            'Speech recognition is not available on this device.';
+        hearingMicError = 'Speech recognition is not available on this device.';
         isHearingMicListening = false;
         _safeNotifyListeners();
         return;
@@ -1234,11 +1268,11 @@ class GestureMindController extends ChangeNotifier {
     unawaited(
       _continuousTranslationService
           .translateAsync(
-            sequenceFrames: seqFrames,
-            observedTokens: tokens,
-            isPartial: false,
-            threshold: confidenceThreshold,
-          )
+        sequenceFrames: seqFrames,
+        observedTokens: tokens,
+        isPartial: false,
+        threshold: confidenceThreshold,
+      )
           .then((result) {
         if (_disposed ||
             sessionGen != _generation ||
@@ -1260,8 +1294,9 @@ class GestureMindController extends ChangeNotifier {
     // This is deliberately independent of [autoSpeakConfirmedTranslation]:
     // no automatic speech of unverified translations is permitted (P0).
     liveSubtitle = LiveSubtitleState(
-      status:
-          result.isUncertain ? SubtitleStatus.uncertain : SubtitleStatus.finalized,
+      status: result.isUncertain
+          ? SubtitleStatus.uncertain
+          : SubtitleStatus.finalized,
       provenance: TranslationProvenance.continuousModelTranslation,
       englishText: result.englishText,
       signTokens: result.signTokens,
@@ -1329,6 +1364,9 @@ class GestureMindController extends ChangeNotifier {
   /// Explicit engine selection. Cloud is never enabled implicitly.
   void setIslEngine(GestureIslEngine engine) {
     if (_disposed) return;
+    if (engine == islEngine) return;
+    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
+    _continuousGeneration++;
     islEngine = engine;
     if (engine == GestureIslEngine.offline) {
       cancelCloudInterpretation();
@@ -1344,6 +1382,7 @@ class GestureMindController extends ChangeNotifier {
     if (!value) {
       cancelCloudInterpretation();
     } else {
+      _continuousGeneration++;
       cloudStatus = 'consent_granted';
     }
     _safeNotifyListeners();
@@ -1351,113 +1390,140 @@ class GestureMindController extends ChangeNotifier {
 
   void setCloudConnection({required String baseUrl, required String token}) {
     if (_disposed) return;
-    cloudBaseUrl = baseUrl.trim().isEmpty ? cloudBaseUrl : baseUrl.trim();
+    final nextBaseUrl = baseUrl.trim().isEmpty ? cloudBaseUrl : baseUrl.trim();
+    final nextToken = token.trim();
+    if (nextBaseUrl == cloudBaseUrl && nextToken == cloudToken) return;
+    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
+    cloudBaseUrl = nextBaseUrl;
     // The token is a local development access token, never an OpenAI key.
-    cloudToken = token.trim();
-    _cloudService = null;
+    cloudToken = nextToken;
     _safeNotifyListeners();
   }
 
   bool get cloudProcessingActive =>
-      islEngine != GestureIslEngine.offline && cloudConsent;
+      status == GestureMindStatus.running &&
+      isConversationMode &&
+      islEngine != GestureIslEngine.offline &&
+      cloudConsent;
 
   /// Captures at most one downsampled frame per interval for cloud processing.
   /// Camera rendering is never blocked by this path.
   Future<void> _captureCloudFrame(CameraImage image, int timestampMs) async {
-    if (!cloudProcessingActive || _cloudInFlight) return;
+    if (!cloudProcessingActive || _cloudInFlight || _cloudEncoding) return;
     if (_cloudFrames.length >= 8) return;
-    if (timestampMs - _lastCloudSampleMs < 220) return;
+    final lastSample = _lastCloudSampleMs;
+    if (lastSample != null && timestampMs - lastSample < 220) return;
     _lastCloudSampleMs = timestampMs;
+    final generation = _cloudGeneration;
+    _cloudEncoding = true;
     try {
-      late final Uint8List rgb;
-      late final int width;
-      late final int height;
-      if (image.format.group == ImageFormatGroup.yuv420 && image.planes.length == 3) {
-        final converted = yuv420ToRgb(
-          width: image.width,
-          height: image.height,
-          y: image.planes[0].bytes,
-          u: image.planes[1].bytes,
-          v: image.planes[2].bytes,
-          yRowStride: image.planes[0].bytesPerRow,
-          uvRowStride: image.planes[1].bytesPerRow,
-          vRowStride: image.planes[2].bytesPerRow,
-          yPixelStride: image.planes[0].bytesPerPixel ?? 1,
-          uvPixelStride: image.planes[1].bytesPerPixel ?? 1,
-          vPixelStride: image.planes[2].bytesPerPixel ?? 1,
-          maxDimension: 384,
-        );
-        rgb = converted.bytes;
-        width = converted.width;
-        height = converted.height;
-      } else if (image.format.group == ImageFormatGroup.bgra8888 &&
-          image.planes.isNotEmpty) {
-        rgb = image.planes.first.bytes;
-        width = image.width;
-        height = image.height;
-      } else {
+      final encoded =
+          await (_cloudFrameEncoder?.call(image) ?? _encodeCloudFrame(image));
+      if (encoded == null ||
+          generation != _cloudGeneration ||
+          !cloudProcessingActive ||
+          _cloudInFlight) {
         return;
       }
-      final rgba = Uint8List(width * height * 4);
-      final hasAlpha = rgb.length >= width * height * 4;
-      for (var p = 0; p < width * height; p++) {
-        if (hasAlpha) {
-          rgba[p * 4] = rgb[p * 4 + 2];
-          rgba[p * 4 + 1] = rgb[p * 4 + 1];
-          rgba[p * 4 + 2] = rgb[p * 4];
-          rgba[p * 4 + 3] = 255;
-        } else {
-          rgba[p * 4] = rgb[p * 3];
-          rgba[p * 4 + 1] = rgb[p * 3 + 1];
-          rgba[p * 4 + 2] = rgb[p * 3 + 2];
-          rgba[p * 4 + 3] = 255;
-        }
-      }
-      final decoded = ui.decodeImageFromPixelsSync(
-        rgba,
-        width,
-        height,
-        ui.PixelFormat.rgba8888,
-      );
-      final encoded = await decoded.toByteData(format: ui.ImageByteFormat.png);
-      decoded.dispose();
-      if (encoded == null) return;
-      _cloudFrames.add(
-        (timestampMs: timestampMs, bytes: encoded.buffer.asUint8List()),
-      );
+      _cloudFrames.add((timestampMs: timestampMs, bytes: encoded));
     } catch (_) {
       // A frame that cannot be encoded is dropped; never invent a translation.
+    } finally {
+      if (generation == _cloudGeneration) _cloudEncoding = false;
     }
+  }
+
+  Future<Uint8List?> _encodeCloudFrame(CameraImage image) async {
+    late final Uint8List rgb;
+    late final int width;
+    late final int height;
+    if (image.format.group == ImageFormatGroup.yuv420 &&
+        image.planes.length == 3) {
+      final converted = yuv420ToRgb(
+        width: image.width,
+        height: image.height,
+        y: image.planes[0].bytes,
+        u: image.planes[1].bytes,
+        v: image.planes[2].bytes,
+        yRowStride: image.planes[0].bytesPerRow,
+        uvRowStride: image.planes[1].bytesPerRow,
+        vRowStride: image.planes[2].bytesPerRow,
+        yPixelStride: image.planes[0].bytesPerPixel ?? 1,
+        uvPixelStride: image.planes[1].bytesPerPixel ?? 1,
+        vPixelStride: image.planes[2].bytesPerPixel ?? 1,
+        maxDimension: 384,
+      );
+      rgb = converted.bytes;
+      width = converted.width;
+      height = converted.height;
+    } else if (image.format.group == ImageFormatGroup.bgra8888 &&
+        image.planes.isNotEmpty) {
+      rgb = image.planes.first.bytes;
+      width = image.width;
+      height = image.height;
+    } else {
+      return null;
+    }
+    final rgba = Uint8List(width * height * 4);
+    final hasAlpha = rgb.length >= width * height * 4;
+    for (var p = 0; p < width * height; p++) {
+      if (hasAlpha) {
+        rgba[p * 4] = rgb[p * 4 + 2];
+        rgba[p * 4 + 1] = rgb[p * 4 + 1];
+        rgba[p * 4 + 2] = rgb[p * 4];
+        rgba[p * 4 + 3] = 255;
+      } else {
+        rgba[p * 4] = rgb[p * 3];
+        rgba[p * 4 + 1] = rgb[p * 3 + 1];
+        rgba[p * 4 + 2] = rgb[p * 3 + 2];
+        rgba[p * 4 + 3] = 255;
+      }
+    }
+    final decoded = ui.decodeImageFromPixelsSync(
+      rgba,
+      width,
+      height,
+      ui.PixelFormat.rgba8888,
+    );
+    final encoded = await decoded.toByteData(format: ui.ImageByteFormat.png);
+    decoded.dispose();
+    return encoded?.buffer
+        .asUint8List(encoded.offsetInBytes, encoded.lengthInBytes);
   }
 
   void _maybeAutoTranslateCloud(int timestampMs) {
     if (!cloudProcessingActive || _cloudInFlight) return;
     if (_cloudFrames.length < 4) return;
-    if (timestampMs - _lastCloudRequestMs < 2500) return;
-    unawaited(finishCloudUtterance());
+    final lastRequest = _lastCloudRequestMs;
+    if (lastRequest != null &&
+        timestampMs - lastRequest < _cloudRequestIntervalMs) return;
+    unawaited(_finishCloudUtterance(timestampMs));
   }
 
   /// Sends the ordered temporal window to the authenticated backend.
   /// Results are drafts only and require signer confirmation.
-  Future<bool> finishCloudUtterance() async {
+  Future<bool> finishCloudUtterance() => _finishCloudUtterance(_cloudNowMs);
+
+  Future<bool> _finishCloudUtterance(int timestampMs) async {
     if (_disposed || !cloudProcessingActive || _cloudInFlight) return false;
     if (_cloudFrames.isEmpty) return false;
-    final frames = List<({int timestampMs, Uint8List bytes})>.from(_cloudFrames);
+    final frames =
+        List<({int timestampMs, Uint8List bytes})>.from(_cloudFrames);
     _cloudFrames.clear();
     _cloudInFlight = true;
-    _lastCloudRequestMs = _now().millisecondsSinceEpoch;
-    final generation = _generation;
+    _lastCloudRequestMs = timestampMs;
+    final generation = _cloudGeneration;
     try {
-      final service = _cloudService ??= CloudIslService(
-        baseUrl: cloudBaseUrl,
-        token: cloudToken,
-      );
+      final service = _cloudService ??=
+          _cloudServiceFactory?.call(cloudBaseUrl, cloudToken) ??
+              CloudIslService(baseUrl: cloudBaseUrl, token: cloudToken);
       final result = await service.translate(
         frames: [for (final frame in frames) frame.bytes],
         timestampsMs: [for (final frame in frames) frame.timestampMs],
         consent: cloudConsent,
       );
-      if (_disposed || generation != _generation) return false;
+      if (_disposed || generation != _cloudGeneration || !cloudProcessingActive)
+        return false;
       cloudStatus = result.status;
       final status = switch (result.status) {
         'translation_draft' => SubtitleStatus.finalized,
@@ -1480,7 +1546,9 @@ class GestureMindController extends ChangeNotifier {
       );
       return true;
     } on CloudIslException catch (error) {
-      if (!_disposed) {
+      if (!_disposed &&
+          generation == _cloudGeneration &&
+          cloudProcessingActive) {
         cloudStatus = error.code;
         liveSubtitle = LiveSubtitleState(
           status: SubtitleStatus.uncertain,
@@ -1492,17 +1560,39 @@ class GestureMindController extends ChangeNotifier {
         );
       }
       return false;
+    } catch (_) {
+      if (!_disposed &&
+          generation == _cloudGeneration &&
+          cloudProcessingActive) {
+        cloudStatus = 'invalid_response';
+        liveSubtitle = const LiveSubtitleState(
+          status: SubtitleStatus.uncertain,
+          provenance: TranslationProvenance.cloudInterpretation,
+          englishText: TranslationSanityGuard.unsupportedSigningMessage,
+          statusDetail: 'Cloud interpretation unavailable: invalid response.',
+        );
+      }
+      return false;
     } finally {
-      _cloudInFlight = false;
-      if (!_disposed) _safeNotifyListeners();
+      if (generation == _cloudGeneration) {
+        _lastCloudRequestMs = _cloudNowMs;
+        _cloudInFlight = false;
+        if (!_disposed) _safeNotifyListeners();
+      }
     }
   }
 
   void cancelCloudInterpretation() {
-    _cloudService?.cancel();
+    cloudConsent = false;
+    _cloudGeneration++;
+    final service = _cloudService;
     _cloudService = null;
+    if (service != null) unawaited(service.cancel().catchError((Object _) {}));
     _cloudFrames.clear();
     _cloudInFlight = false;
+    _cloudEncoding = false;
+    _lastCloudSampleMs = null;
+    _lastCloudRequestMs = null;
     cloudStatus = 'stopped';
     _safeNotifyListeners();
   }
@@ -1625,7 +1715,8 @@ class GestureMindController extends ChangeNotifier {
       previousBimanualFeatures: _lastBimanualForMotion,
     );
     if (res == null) return;
-    _lastBimanualForMotion = res.features.sublist(0, BimanualFeatureExtractor.featureDim);
+    _lastBimanualForMotion =
+        res.features.sublist(0, BimanualFeatureExtractor.featureDim);
     _multimodalBuffer.push(
       features: res.features,
       timestampMs: timestampMs,
@@ -1763,7 +1854,8 @@ class GestureMindController extends ChangeNotifier {
     if (injected != null) return injected;
     final loader = _engineLoader;
     if (loader != null) return loader();
-    final source = await rootBundle.loadString('assets/models/hagridv2-singlehand-mlp-v1.json');
+    final source = await rootBundle
+        .loadString('assets/models/hagridv2-singlehand-mlp-v1.json');
     return MlpEngine(parseManifestString(source));
   }
 
@@ -1844,7 +1936,8 @@ class GestureMindController extends ChangeNotifier {
 
     if (defaultTargetPlatform != TargetPlatform.android) {
       status = GestureMindStatus.unsupported;
-      errorMessage = 'GestureMind live recognition is only verified on Android in this build.';
+      errorMessage =
+          'GestureMind live recognition is only verified on Android in this build.';
       _safeNotifyListeners();
       return;
     }
@@ -1875,7 +1968,8 @@ class GestureMindController extends ChangeNotifier {
         return;
       }
       _cameras = cameras;
-      _cameraIndex = cameras.indexWhere((c) => c.lensDirection == CameraLensDirection.front);
+      _cameraIndex = cameras
+          .indexWhere((c) => c.lensDirection == CameraLensDirection.front);
       if (_cameraIndex < 0) _cameraIndex = 0;
       final selected = cameras[_cameraIndex];
 
@@ -1926,7 +2020,8 @@ class GestureMindController extends ChangeNotifier {
       createdCamera = null;
       _landmarker = createdLandmarker;
       createdLandmarker = null;
-      _results = _landmarker!.results.listen(_onResult, onError: _onResultError);
+      _results =
+          _landmarker!.results.listen(_onResult, onError: _onResultError);
 
       _scheduler.resetSession(preserveInitTimings: true);
       _clock = Stopwatch()..start();
@@ -1976,7 +2071,8 @@ class GestureMindController extends ChangeNotifier {
     }
 
     final sensorOrientation = camera.description.sensorOrientation;
-    final isFront = camera.description.lensDirection == CameraLensDirection.front;
+    final isFront =
+        camera.description.lensDirection == CameraLensDirection.front;
     final rotation = uprightRotationDegrees(
       sensorOrientation: sensorOrientation,
       isFrontCamera: isFront,
@@ -2380,6 +2476,10 @@ class GestureMindController extends ChangeNotifier {
     );
     signingPhase = seg.phase;
 
+    // Cloud-only mode must not replace an online draft with a local result.
+    if (cloudProcessingActive && islEngine == GestureIslEngine.openaiCloud)
+      return;
+
     if (seg.didFinalize) {
       if (autoFinalizeUtterances) {
         final seqFrames = _multimodalBuffer.sequence().frames;
@@ -2387,7 +2487,8 @@ class GestureMindController extends ChangeNotifier {
         _lastBimanualForMotion = null;
         _lastPartialTranslateAt = null;
         final contGen = ++_continuousGeneration;
-        if (allowAsyncWorker && _continuousTranslationService.usesNeuralBackend) {
+        if (allowAsyncWorker &&
+            _continuousTranslationService.usesNeuralBackend) {
           _commitFinalizedUtteranceAsync(
             seqFrames,
             seg.finalizedTokens,
@@ -2395,7 +2496,8 @@ class GestureMindController extends ChangeNotifier {
             continuousGen: contGen,
           );
         } else {
-          _commitFinalizedUtteranceWithFramesSync(seqFrames, seg.finalizedTokens);
+          _commitFinalizedUtteranceWithFramesSync(
+              seqFrames, seg.finalizedTokens);
         }
       }
       return;
@@ -2456,11 +2558,11 @@ class GestureMindController extends ChangeNotifier {
       unawaited(
         _continuousTranslationService
             .translateAsync(
-              sequenceFrames: seq.frames,
-              observedTokens: seg.activeTokens,
-              isPartial: true,
-              threshold: confidenceThreshold,
-            )
+          sequenceFrames: seq.frames,
+          observedTokens: seg.activeTokens,
+          isPartial: true,
+          threshold: confidenceThreshold,
+        )
             .then((res) {
           if (_disposed ||
               sessionGen != _generation ||
@@ -2498,9 +2600,8 @@ class GestureMindController extends ChangeNotifier {
     );
     if (res != null) {
       liveSubtitle = LiveSubtitleState(
-        status: res.isUncertain
-            ? SubtitleStatus.uncertain
-            : SubtitleStatus.partial,
+        status:
+            res.isUncertain ? SubtitleStatus.uncertain : SubtitleStatus.partial,
         provenance: TranslationProvenance.continuousModelTranslation,
         englishText: res.englishText,
         signTokens: res.signTokens,
@@ -2594,7 +2695,9 @@ class GestureMindController extends ChangeNotifier {
 
   /// Switches between the front and back cameras while inference continues.
   Future<void> switchCamera() async {
-    if (_disposed || !canSwitchCamera || status != GestureMindStatus.running) return;
+    if (_disposed || !canSwitchCamera || status != GestureMindStatus.running)
+      return;
+    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
     final lifecycleGen = ++_lifecycleGeneration;
     _generation++;
     _inferenceGeneration++;
@@ -2665,8 +2768,7 @@ class GestureMindController extends ChangeNotifier {
         final seq = _multimodalBuffer.sequence();
         if (_continuousTranslationService.isAvailable &&
             seq.validFrameCount >= 4) {
-          final isPartial =
-              liveSubtitle.status == SubtitleStatus.partial ||
+          final isPartial = liveSubtitle.status == SubtitleStatus.partial ||
               signingPhase != ContinuousSigningPhase.finalizedUtterance;
           final res = _continuousTranslationService.translate(
             sequenceFrames: seq.frames,
@@ -2734,6 +2836,7 @@ class GestureMindController extends ChangeNotifier {
         status == GestureMindStatus.stopping) {
       return;
     }
+    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
     status = GestureMindStatus.stopping;
     _lifecycleGeneration++;
     _generation++;
@@ -2786,10 +2889,12 @@ class GestureMindController extends ChangeNotifier {
   void _onLifecycle(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive) {
       unawaited(AppVoice.stop());
-    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
       // Never keep a camera stream or MediaPipe task alive in the background.
       // The user must explicitly start assistance again on return.
-      if (status == GestureMindStatus.running || status == GestureMindStatus.starting) {
+      if (status == GestureMindStatus.running ||
+          status == GestureMindStatus.starting) {
         unawaited(stop());
       }
     }
@@ -2797,6 +2902,7 @@ class GestureMindController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
     _disposed = true;
     _lifecycleGeneration++;
     _generation++;
@@ -2823,6 +2929,17 @@ class GestureMindController extends ChangeNotifier {
 
   @visibleForTesting
   void processFrameForTest(CameraImage image) => _onFrame(image);
+
+  @visibleForTesting
+  Future<void> captureCloudFrameForTest(CameraImage image, int timestampMs) =>
+      _captureCloudFrame(image, timestampMs);
+
+  @visibleForTesting
+  void maybeAutoTranslateCloudForTest(int timestampMs) =>
+      _maybeAutoTranslateCloud(timestampMs);
+
+  @visibleForTesting
+  int get cloudBufferedFramesForTest => _cloudFrames.length;
 
   @visibleForTesting
   void processResultForTest(HandLandmarkerResult result) => _onResult(result);

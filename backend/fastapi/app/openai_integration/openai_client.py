@@ -164,7 +164,12 @@ class OpenAIVisionClient:
         if status_code >= 400:
             raise OpenAIServiceError("bad_request")
 
-        raw = response.json()
+        try:
+            raw = response.json()
+        except (TypeError, ValueError) as exc:
+            raise OpenAIServiceError("invalid_structured_response") from exc
+        if not isinstance(raw, dict):
+            raise OpenAIServiceError("invalid_structured_response")
         if raw.get("status") not in (None, "completed"):
             raise OpenAIServiceError("incomplete_response")
         text = self._extract_text(raw)
@@ -205,17 +210,23 @@ class OpenAIVisionClient:
         if not isinstance(payload, dict):
             return False
         allowed = set(RESULT_SCHEMA["properties"].keys())  # type: ignore[attr-defined]
-        if not allowed.issubset(payload.keys()):
+        if set(payload) != allowed:
             return False
-        if payload["status"] not in ALLOWED_STATUSES:
+        if not isinstance(payload["status"], str) or payload["status"] not in ALLOWED_STATUSES:
+            return False
+        if not isinstance(payload["needs_more_context"], bool):
+            return False
+        if not all(
+            isinstance(payload[key], str) and len(payload[key]) <= limit
+            for key, limit in (("english_translation", 500), ("clarification_message", 200))
+        ):
             return False
         return all(
-            isinstance(payload[key], expected)
-            for key, expected in (
-                ("english_translation", str),
-                ("recognized_signs", list),
-                ("uncertain_segments", list),
-                ("needs_more_context", bool),
-                ("clarification_message", str),
+            isinstance(payload[key], list)
+            and len(payload[key]) <= max_items
+            and all(isinstance(value, str) and len(value) <= max_length for value in payload[key])
+            for key, max_items, max_length in (
+                ("recognized_signs", 32, 60),
+                ("uncertain_segments", 16, 200),
             )
         )

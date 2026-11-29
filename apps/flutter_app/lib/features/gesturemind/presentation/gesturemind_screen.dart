@@ -102,6 +102,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   late bool _lastAutoFinalize;
   late bool _lastAutoSpeakConfirmed;
   late bool _lastExperimentalSequenceAssist;
+  late GestureIslEngine _lastIslEngine;
+  late bool _lastCloudProcessingActive;
 
   // Reference view state
   final TextEditingController _referenceSearchController =
@@ -195,6 +197,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     _lastAutoFinalize = _controller.autoFinalizeUtterances;
     _lastAutoSpeakConfirmed = _controller.autoSpeakConfirmedTranslation;
     _lastExperimentalSequenceAssist = _controller.experimentalSequenceAssist;
+    _lastIslEngine = _controller.islEngine;
+    _lastCloudProcessingActive = _controller.cloudProcessingActive;
   }
 
   Future<void> _initLearningStore() async {
@@ -300,7 +304,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
         _lastAutoFinalize != _controller.autoFinalizeUtterances ||
         _lastAutoSpeakConfirmed != _controller.autoSpeakConfirmedTranslation ||
         _lastExperimentalSequenceAssist !=
-            _controller.experimentalSequenceAssist;
+            _controller.experimentalSequenceAssist ||
+        _lastIslEngine != _controller.islEngine ||
+        _lastCloudProcessingActive != _controller.cloudProcessingActive;
     if (!changed) return;
     _syncStructuralSnapshot();
     setState(() {});
@@ -474,9 +480,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                             (_controller.confidenceThreshold - value).abs() <
                                 0.01,
                         onSelected: (_) {
-                          while ((_controller.confidenceThreshold - value)
-                                  .abs() >=
-                              0.01) {
+                          while (
+                              (_controller.confidenceThreshold - value).abs() >=
+                                  0.01) {
                             _controller.cycleConfidenceThreshold();
                           }
                           setSheetState(() {});
@@ -485,7 +491,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                Text('Camera preview framing', style: theme.textTheme.titleSmall),
+                Text('Camera preview framing',
+                    style: theme.textTheme.titleSmall),
                 const SizedBox(height: 8),
                 SegmentedButton<PreviewFitMode>(
                   segments: const [
@@ -585,7 +592,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   },
                 ),
                 const Divider(height: 24),
-                Text('AI Engine (experimental)', style: theme.textTheme.titleSmall),
+                Text('AI Engine (experimental)',
+                    style: theme.textTheme.titleSmall),
                 SegmentedButton<GestureIslEngine>(
                   segments: const [
                     ButtonSegment(
@@ -609,15 +617,16 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Cloud interpretation is disabled until you opt in. Signing frames '
-                  'are sent to your own local backend only after consent. '
-                  'No API key is stored in the app.',
+                  'After you opt in, signing frames, including any visible people '
+                  'and surroundings, are sent to your configured backend and then '
+                  'to OpenAI for interpretation. No OpenAI API key is stored in the app.',
                   style: theme.textTheme.bodySmall,
                 ),
                 if (_controller.islEngine != GestureIslEngine.offline) ...[
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('I consent to online sign-frame processing'),
+                    title:
+                        const Text('I consent to online sign-frame processing'),
                     subtitle: const Text(
                       'Allows this session to send ordered signing frames to the configured backend.',
                     ),
@@ -630,12 +639,16 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   TextField(
                     decoration: const InputDecoration(
                       labelText: 'Backend address',
-                      helperText: 'e.g. http://192.168.1.2:8001',
+                      helperText:
+                          'Use HTTPS, or http://127.0.0.1:8001 over USB.',
                     ),
-                    onChanged: (value) => _controller.setCloudConnection(
-                      baseUrl: value,
-                      token: _controller.cloudToken,
-                    ),
+                    onChanged: (value) {
+                      _controller.setCloudConnection(
+                        baseUrl: value,
+                        token: _controller.cloudToken,
+                      );
+                      setSheetState(() {});
+                    },
                   ),
                   TextField(
                     decoration: const InputDecoration(
@@ -643,10 +656,13 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                       helperText: 'Local development token, not an OpenAI key.',
                     ),
                     obscureText: true,
-                    onChanged: (value) => _controller.setCloudConnection(
-                      baseUrl: _controller.cloudBaseUrl,
-                      token: value,
-                    ),
+                    onChanged: (value) {
+                      _controller.setCloudConnection(
+                        baseUrl: _controller.cloudBaseUrl,
+                        token: value,
+                      );
+                      setSheetState(() {});
+                    },
                   ),
                   const SizedBox(height: 8),
                   FilledButton.tonal(
@@ -654,7 +670,10 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     child: const Text('Interpret current signing window'),
                   ),
                   FilledButton.tonal(
-                    onPressed: () => _controller.cancelCloudInterpretation(),
+                    onPressed: () {
+                      _controller.cancelCloudInterpretation();
+                      setSheetState(() {});
+                    },
                     child: const Text('Stop cloud processing'),
                   ),
                 ],
@@ -671,7 +690,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   },
                 ),
                 const Divider(height: 24),
-                Text('Live Pipeline Diagnostics', style: theme.textTheme.titleSmall),
+                Text('Live Pipeline Diagnostics',
+                    style: theme.textTheme.titleSmall),
                 const SizedBox(height: 8),
                 ValueListenableBuilder<GestureMindPerformanceSnapshot>(
                   valueListenable: _controller.performanceListenable,
@@ -1109,31 +1129,32 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
   Widget _buildReadinessPill() {
     final theme = Theme.of(context);
     final tokens = AppTokens.of(dark: theme.brightness == Brightness.dark);
-    final (String label, Color color, IconData icon) = switch (_controller.mode) {
+    final (String label, Color color, IconData icon) =
+        switch (_controller.mode) {
       GestureRecognitionMode.genericGestures => (
           'HaGRIDv2 11-class · Ready',
           tokens.positive,
           Icons.check_circle_outline,
         ),
-      GestureRecognitionMode.islConversation => _controller
-              .continuousTranslationService.isAvailable
-          ? (
-              'Live ISL · ${_controller.islModelVersion ?? 'isl-continuous'}',
-              tokens.positive,
-              Icons.check_circle_outline,
-            )
-          : _controller.experimentalSequenceAssist &&
-                  _controller.activeSignModelAvailable
-              ? (
-                  'Live ISL · Experimental Sequence',
-                  tokens.warning,
-                  Icons.science_outlined,
-                )
-              : (
-                  'Live ISL · Continuous Model Unavailable',
-                  tokens.warning,
-                  Icons.warning_amber_outlined,
-                ),
+      GestureRecognitionMode.islConversation =>
+        _controller.continuousTranslationService.isAvailable
+            ? (
+                'Live ISL · ${_controller.islModelVersion ?? 'isl-continuous'}',
+                tokens.positive,
+                Icons.check_circle_outline,
+              )
+            : _controller.experimentalSequenceAssist &&
+                    _controller.activeSignModelAvailable
+                ? (
+                    'Live ISL · Experimental Sequence',
+                    tokens.warning,
+                    Icons.science_outlined,
+                  )
+                : (
+                    'Live ISL · Continuous Model Unavailable',
+                    tokens.warning,
+                    Icons.warning_amber_outlined,
+                  ),
       GestureRecognitionMode.isl => switch (_controller.islModelAvailability) {
           IslModelAvailability.available => (
               'ISL · ${_controller.islModelVersion ?? 'isl-bimanual'}',
@@ -1257,8 +1278,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 28),
           child: ValueListenableBuilder<GesturePredictionState>(
             valueListenable: _controller.predictionListenable,
-            builder: (_, predState, __) =>
-                _conversationTranslationPanel(theme, predState, cameraOff: true),
+            builder: (_, predState, __) => _conversationTranslationPanel(
+                theme, predState,
+                cameraOff: true),
           ),
         );
       }
@@ -1391,9 +1413,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 label: 'Open Reference',
                 icon: Icons.menu_book_outlined,
                 onPressed: () => setState(() {
-                  _catalogLanguage = isAsl
-                      ? SignLanguageCatalog.asl
-                      : SignLanguageCatalog.isl;
+                  _catalogLanguage =
+                      isAsl ? SignLanguageCatalog.asl : SignLanguageCatalog.isl;
                   _section = GestureMindSection.reference;
                 }),
               ),
@@ -1401,9 +1422,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 label: 'Open Learn Center',
                 icon: Icons.school_outlined,
                 onPressed: () => setState(() {
-                  _catalogLanguage = isAsl
-                      ? SignLanguageCatalog.asl
-                      : SignLanguageCatalog.isl;
+                  _catalogLanguage =
+                      isAsl ? SignLanguageCatalog.asl : SignLanguageCatalog.isl;
                   _section = GestureMindSection.learn;
                 }),
               ),
@@ -2240,7 +2260,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
               final start = turns.length > 6 ? turns.length - 6 : 0;
               return List.generate(
                 turns.length - start,
-                (offset) => (index: start + offset, turn: turns[start + offset]),
+                (offset) =>
+                    (index: start + offset, turn: turns[start + offset]),
               );
             })())
               Container(
@@ -2285,7 +2306,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                             minHeight: 32,
                           ),
                           onPressed: () => unawaited(
-                            _editBridgeTurnDialog(indexed.index, indexed.turn.text),
+                            _editBridgeTurnDialog(
+                                indexed.index, indexed.turn.text),
                           ),
                         ),
                         IconButton(
@@ -2452,7 +2474,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     }
   }
 
-  Future<void> _copyTranslationText(String text, {String kind = 'translation'}) async {
+  Future<void> _copyTranslationText(String text,
+      {String kind = 'translation'}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: trimmed));
@@ -2560,7 +2583,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   decoration: BoxDecoration(
                     color: theme.colorScheme.surfaceContainerHighest
                         .withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(AppTokens.radiusControl),
+                    borderRadius:
+                        BorderRadius.circular(AppTokens.radiusControl),
                     border: Border.all(
                       color: sub.status == SubtitleStatus.uncertain ||
                               sub.status == SubtitleStatus.unavailable
@@ -2804,7 +2828,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                             ),
                             IconButton(
                               tooltip: 'Speak sentence',
-                              icon: const Icon(Icons.volume_up_outlined, size: 18),
+                              icon: const Icon(Icons.volume_up_outlined,
+                                  size: 18),
                               onPressed: () =>
                                   unawaited(_speakText(entry.englishText)),
                             ),
@@ -2816,7 +2841,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                             ),
                             IconButton(
                               tooltip: 'Look up in ISL Reference',
-                              icon: const Icon(Icons.menu_book_outlined, size: 18),
+                              icon: const Icon(Icons.menu_book_outlined,
+                                  size: 18),
                               onPressed: () => setState(() {
                                 _catalogLanguage = SignLanguageCatalog.isl;
                                 _referenceSearchController.text =
@@ -3000,7 +3026,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 ),
                 if (result.statusMessage != null) ...[
                   const SizedBox(height: 8),
-                  Text(result.statusMessage!, style: theme.textTheme.bodyMedium),
+                  Text(result.statusMessage!,
+                      style: theme.textTheme.bodyMedium),
                 ],
                 if (result.segments.isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -3290,7 +3317,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     final total = activeEntries.length;
     final practicedCount =
         activeEntries.where((entry) => _practicedIds.contains(entry.id)).length;
-    final progress = total == 0 ? 0.0 : (practicedCount / total).clamp(0.0, 1.0);
+    final progress =
+        total == 0 ? 0.0 : (practicedCount / total).clamp(0.0, 1.0);
     final entries = _searchActiveCatalog(
       _learnSearchController.text,
       category: _learnCategory,
@@ -3393,7 +3421,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
           EmptyState(
             icon: Icons.school_outlined,
             title: 'No matching $code signs',
-            message: 'Try clearing the search query or choosing All categories.',
+            message:
+                'Try clearing the search query or choosing All categories.',
           )
         else
           for (final entry in entries)
@@ -3428,7 +3457,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 ),
                 StatusPill(
                   label: entry.motionLabel,
-                  tone: entry.isDynamic ? StatusTone.warning : StatusTone.neutral,
+                  tone:
+                      entry.isDynamic ? StatusTone.warning : StatusTone.neutral,
                 ),
               ],
             ),
@@ -3581,7 +3611,8 @@ class _CameraViewport extends StatelessWidget {
                               ),
                               const SizedBox(width: 6),
                               ValueListenableBuilder<GesturePredictionState>(
-                                valueListenable: controller.predictionListenable,
+                                valueListenable:
+                                    controller.predictionListenable,
                                 builder: (_, predState, __) => Text(
                                   _overlayStatusText(
                                     overlay,
@@ -3864,8 +3895,7 @@ class _FullScreenGesturePreviewState extends State<_FullScreenGesturePreview> {
                     ),
                     decoration: BoxDecoration(
                       color: Colors.black.withValues(alpha: 0.78),
-                      borderRadius:
-                          BorderRadius.circular(AppTokens.radiusCard),
+                      borderRadius: BorderRadius.circular(AppTokens.radiusCard),
                     ),
                     child: Wrap(
                       spacing: 10,
@@ -3935,12 +3965,29 @@ class _LandmarksPainter extends CustomPainter {
   final Size viewSize;
 
   static const _connections = [
-    [0, 1], [1, 2], [2, 3], [3, 4],
-    [0, 5], [5, 6], [6, 7], [7, 8],
-    [0, 9], [9, 10], [10, 11], [11, 12],
-    [0, 13], [13, 14], [14, 15], [15, 16],
-    [0, 17], [17, 18], [18, 19], [19, 20],
-    [5, 9], [9, 13], [13, 17],
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 4],
+    [0, 5],
+    [5, 6],
+    [6, 7],
+    [7, 8],
+    [0, 9],
+    [9, 10],
+    [10, 11],
+    [11, 12],
+    [0, 13],
+    [13, 14],
+    [14, 15],
+    [15, 16],
+    [0, 17],
+    [17, 18],
+    [18, 19],
+    [19, 20],
+    [5, 9],
+    [9, 13],
+    [13, 17],
   ];
 
   @override
@@ -3967,12 +4014,10 @@ class _LandmarksPainter extends CustomPainter {
       final points = <Offset>[
         for (final lm in landmarks) transform.map(lm.x, lm.y),
       ];
-      final lineColor = handIdx == 0
-          ? const Color(0xFF34D399)
-          : const Color(0xFF22D3EE);
-      final dotColor = handIdx == 0
-          ? const Color(0xFF7C5CFF)
-          : const Color(0xFFF59E0B);
+      final lineColor =
+          handIdx == 0 ? const Color(0xFF34D399) : const Color(0xFF22D3EE);
+      final dotColor =
+          handIdx == 0 ? const Color(0xFF7C5CFF) : const Color(0xFFF59E0B);
       final paint = Paint()
         ..color = lineColor
         ..strokeWidth = 2;

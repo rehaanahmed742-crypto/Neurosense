@@ -47,9 +47,10 @@ class CloudIslInterpretation {
   bool get isUncertain => status != 'translation_draft';
 
   factory CloudIslInterpretation.fromJson(Map<String, dynamic> json) {
-    List<String> strings(String key) => (json[key] as List<dynamic>? ?? const [])
-        .map((v) => v.toString())
-        .toList(growable: false);
+    List<String> strings(String key) =>
+        (json[key] as List<dynamic>? ?? const [])
+            .map((v) => v.toString())
+            .toList(growable: false);
     return CloudIslInterpretation(
       status: json['status'] as String? ?? 'uncertain',
       englishTranslation: json['english_translation'] as String? ?? '',
@@ -60,13 +61,16 @@ class CloudIslInterpretation {
       sessionId: json['session_id'] as String? ?? '',
       requestId: json['request_id'] as String? ?? '',
       sequence: (json['sequence'] as num?)?.toInt() ?? -1,
-      sourceTimestampsMs: (json['source_timestamps_ms'] as List<dynamic>? ?? const [])
-          .map((v) => (v as num).toInt())
-          .toList(growable: false),
+      sourceTimestampsMs:
+          (json['source_timestamps_ms'] as List<dynamic>? ?? const [])
+              .map((v) => (v as num).toInt())
+              .toList(growable: false),
       model: json['model'] as String? ?? 'unknown',
       promptVersion: json['prompt_version'] as String? ?? 'unknown',
       latencyMs: (json['latency_ms'] as num?)?.toInt() ?? 0,
-      usage: json['usage'] is Map ? Map<String, dynamic>.from(json['usage'] as Map) : {},
+      usage: json['usage'] is Map
+          ? Map<String, dynamic>.from(json['usage'] as Map)
+          : {},
     );
   }
 }
@@ -102,6 +106,8 @@ class CloudIslService {
   String? _sessionId;
   int _sequence = 0;
   int _requestCount = 0;
+  int _generation = 0;
+  final Set<HttpClient> _clients = {};
 
   String? get sessionId => _sessionId;
   int get sequence => _sequence;
@@ -112,21 +118,55 @@ class CloudIslService {
         'X-Neurosense-Token': token,
       };
 
+  Uri _endpoint(String path) {
+    final base = Uri.tryParse(baseUrl);
+    if (base == null ||
+        !base.hasAuthority ||
+        base.host.isEmpty ||
+        base.userInfo.isNotEmpty ||
+        base.hasQuery ||
+        base.hasFragment) {
+      throw const CloudIslException('invalid_backend_address');
+    }
+    final address = InternetAddress.tryParse(base.host);
+    final isLoopback = base.host.toLowerCase() == 'localhost' ||
+        (address?.isLoopback ?? false);
+    if (base.scheme != 'https' && !(base.scheme == 'http' && isLoopback)) {
+      throw const CloudIslException('secure_backend_required');
+    }
+    final prefix = base.path.endsWith('/')
+        ? base.path.substring(0, base.path.length - 1)
+        : base.path;
+    return base.replace(path: '$prefix$path');
+  }
+
+  void _ensureCurrent(int generation) {
+    if (generation != _generation) {
+      throw const CloudIslException('cancelled');
+    }
+  }
+
   Future<String> _post(String path, Object body) async {
+    final uri = _endpoint(path);
     final encoded = jsonEncode(body);
     final poster = _poster;
     if (poster != null) return poster(path, _headers, encoded);
-    final uri = Uri.parse('$baseUrl$path');
     final client = HttpClient();
+    _clients.add(client);
     client.connectionTimeout = const Duration(seconds: 5);
     try {
       final request = await client.postUrl(uri);
+      request.followRedirects = false;
       _headers.forEach(request.headers.set);
       request.headers.contentType = ContentType.json;
       request.write(encoded);
-      final response = await request.close().timeout(const Duration(seconds: 35));
-      final text = await utf8.decoder.bind(response).join();
-      if (response.statusCode >= 400) {
+      final response =
+          await request.close().timeout(const Duration(seconds: 35));
+      final text = await utf8.decoder
+          .bind(response)
+          .join()
+          .timeout(const Duration(seconds: 35));
+      if (response.statusCode >= 300) {
         throw CloudIslException('http_${response.statusCode}');
       }
       return text;
@@ -134,26 +174,37 @@ class CloudIslService {
       throw const CloudIslException('network_unavailable');
     } on TimeoutException {
       throw const CloudIslException('timeout');
+    } on HttpException {
+      throw const CloudIslException('network_unavailable');
+    } on HandshakeException {
+      throw const CloudIslException('secure_connection_failed');
     } finally {
+      _clients.remove(client);
       client.close(force: true);
     }
   }
 
   Future<Map<String, dynamic>> availability() async {
+    final uri = _endpoint(availabilityPath);
     final poster = _poster;
     if (poster != null) {
       final text = await poster(availabilityPath, _headers, '{}');
       return Map<String, dynamic>.from(jsonDecode(text) as Map);
     }
-    final uri = Uri.parse('$baseUrl$availabilityPath');
     final client = HttpClient();
+    _clients.add(client);
     client.connectionTimeout = const Duration(seconds: 5);
     try {
       final request = await client.getUrl(uri);
+      request.followRedirects = false;
       _headers.forEach(request.headers.set);
-      final response = await request.close().timeout(const Duration(seconds: 8));
-      final text = await utf8.decoder.bind(response).join();
-      if (response.statusCode >= 400) {
+      final response =
+          await request.close().timeout(const Duration(seconds: 8));
+      final text = await utf8.decoder
+          .bind(response)
+          .join()
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode >= 300) {
         throw CloudIslException('http_${response.statusCode}');
       }
       return Map<String, dynamic>.from(jsonDecode(text) as Map);
@@ -161,13 +212,20 @@ class CloudIslService {
       throw const CloudIslException('network_unavailable');
     } on TimeoutException {
       throw const CloudIslException('timeout');
+    } on HttpException {
+      throw const CloudIslException('network_unavailable');
+    } on HandshakeException {
+      throw const CloudIslException('secure_connection_failed');
     } finally {
+      _clients.remove(client);
       client.close(force: true);
     }
   }
 
   Future<void> startSession() async {
+    final generation = _generation;
     final text = await _post(sessionsPath, const {});
+    _ensureCurrent(generation);
     final parsed = Map<String, dynamic>.from(jsonDecode(text) as Map);
     _sessionId = parsed['session_id'] as String?;
     _sequence = 0;
@@ -184,7 +242,9 @@ class CloudIslService {
     int maxRequests = 20,
   }) async {
     if (!consent) throw const CloudIslException('consent_required');
+    final generation = _generation;
     if (_sessionId == null) await startSession();
+    _ensureCurrent(generation);
     if (_requestCount >= maxRequests) {
       throw const CloudIslException('session_request_limit');
     }
@@ -203,12 +263,13 @@ class CloudIslService {
           for (var i = 0; i < frames.length; i++)
             {
               'data': base64Encode(frames[i]),
-              'mime': 'image/jpeg',
+              'mime': 'image/png',
               'timestamp_ms': timestampsMs[i],
             }
         ],
       },
     );
+    _ensureCurrent(generation);
     final parsed = Map<String, dynamic>.from(jsonDecode(text) as Map);
     final result = CloudIslInterpretation.fromJson(parsed);
     if (result.sequence != expected || result.sessionId != _sessionId) {
@@ -221,17 +282,26 @@ class CloudIslService {
 
   Future<void> cancel() async {
     final id = _sessionId;
+    _generation++;
+    _sessionId = null;
+    _sequence = 0;
+    _requestCount = 0;
+    for (final client in _clients.toList()) {
+      client.close(force: true);
+    }
     if (id == null) return;
     try {
       await _post('/v1/cloud/sessions/$id/cancel', const {});
     } on CloudIslException {
       // Cancellation is best-effort; local session state is always cleared.
     }
-    _sessionId = null;
-    _sequence = 0;
   }
 
   void reset() {
+    _generation++;
+    for (final client in _clients.toList()) {
+      client.close(force: true);
+    }
     _sessionId = null;
     _sequence = 0;
     _requestCount = 0;

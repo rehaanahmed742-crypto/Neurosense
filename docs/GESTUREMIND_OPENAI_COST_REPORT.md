@@ -1,26 +1,31 @@
 # Cost & Usage Report
 
-**Status:** no real API usage has occurred. All reported numbers are from mocked tests only.
+**Status:** All reported test measurements are mocked. Real API access and ISL
+translation accuracy have not been demonstrated by those tests.
 
-## Controls implemented
+## Controls and limitations
 
-Per-session request limit (20), per-minute limit (6), daily hard budget (default 0 = no requests),
-max images/request (8), max image bytes (1.5 MB), max payload (12 MB), max output tokens (300),
-session duration (900 s), idle prevention (no automatic cloud requests without a full window),
-duplicate/stale sequence rejection, and bounded retries (1) only for transient network failures.
+Defaults include per-session (20) and per-minute (6) request checks, a daily
+estimated budget of zero, limits on images and payload size, a 300-token output
+limit, session duration, and bounded retries for transient network failures.
+A zero daily budget blocks paid dispatches.
 
-`BudgetController.reserve()` runs **before** dispatch; `charge()` uses actual token usage. Concurrent
-requests are limited by the per-minute and per-session counters. App-enforced budgets are the only hard
-limit — provider budget alerts are not relied upon.
+The budget is **not a hard billing cap**. The implementation tracks spending
+in memory and resets on restart; the check does not reserve funds against
+concurrent requests. The image token count before dispatch is estimated, and
+timeouts, retries, or responses rejected after provider processing may incur
+charges that are not recorded. Returned token usage and configured prices yield
+an estimated cost; check actual charges in the provider account and configure
+provider-side spending limits where available.
 
 ## Price configuration
 
-Prices are **not hardcoded** (unverified pricing must not be invented). Set
-`OPENAI_INPUT_USD_PER_1M` and `OPENAI_OUTPUT_USD_PER_1M` from the owner's verified pricing
-(https://openai.com/api/pricing/). Zero means "unknown cost", and the system charges zero to accounting
-but still refuses to dispatch when the daily budget is 0.
+Set `OPENAI_INPUT_USD_PER_1M` and `OPENAI_OUTPUT_USD_PER_1M` to current verified
+prices for the configured model, using https://openai.com/api/pricing/. Zero
+means an unknown price, not free use. The backend refuses paid dispatch unless
+both input and output prices are finite and greater than zero.
 
 ## Mocked measurement
 
-The backend test suite records 1 mocked request with 1200 input / 40 output tokens and reports a non-zero
-estimated cost when test prices are configured. No real billing data exists yet.
+The backend tests use synthetic token counts and configured test prices. They do
+not report actual charges or prove the accuracy of the cloud ISL engine.

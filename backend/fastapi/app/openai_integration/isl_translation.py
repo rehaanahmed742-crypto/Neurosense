@@ -10,7 +10,10 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import Any
+
+from pydantic import ValidationError
 
 from app.core.config import settings
 from app.openai_integration.openai_client import (
@@ -18,6 +21,7 @@ from app.openai_integration.openai_client import (
     OpenAIServiceError,
     OpenAIVisionClient,
 )
+from app.schemas import CloudTranslationOut
 
 ALLOWED_MIME = {"image/jpeg", "image/png", "image/webp"}
 
@@ -41,48 +45,70 @@ class TranslationSession:
     requests: int = 0
     confirmed_context: deque[str] = field(default_factory=lambda: deque(maxlen=6))
     last_activity: float = field(default_factory=time.monotonic)
+    in_flight: bool = False
+    lock: Any = field(default_factory=Lock, repr=False, compare=False)
 
 
 class SessionManager:
     def __init__(self) -> None:
         self._sessions: dict[str, TranslationSession] = {}
+        self._lock = Lock()
+
+    @staticmethod
+    def _check_active(session: TranslationSession) -> None:
+        """Called with the session lock held."""
+        if session.cancelled:
+            raise OpenAIServiceError("session_cancelled")
+        if time.monotonic() - session.created_at > settings.openai_session_duration_seconds:
+            raise OpenAIServiceError("session_expired")
 
     def start(self, user: str) -> TranslationSession:
         session = TranslationSession(
             id=uuid.uuid4().hex, user=user, created_at=time.monotonic()
         )
-        self._sessions[session.id] = session
+        with self._lock:
+            self._sessions[session.id] = session
         return session
 
     def get(self, session_id: str, user: str) -> TranslationSession:
-        session = self._sessions.get(session_id)
-        if session is None or session.user != user:
-            raise OpenAIServiceError("session_not_found")
-        if session.cancelled:
-            raise OpenAIServiceError("session_cancelled")
-        if time.monotonic() - session.created_at > settings.openai_session_duration_seconds:
-            raise OpenAIServiceError("session_expired")
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None or session.user != user:
+                raise OpenAIServiceError("session_not_found")
+            with session.lock:
+                self._check_active(session)
         return session
 
     def cancel(self, session_id: str, user: str) -> bool:
-        session = self._sessions.get(session_id)
-        if session is None or session.user != user:
-            return False
-        session.cancelled = True
-        session.frames.clear()
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None or session.user != user:
+                return False
+            with session.lock:
+                session.cancelled = True
+                session.frames.clear()
+                session.confirmed_context.clear()
         return True
 
     def stop(self, session_id: str, user: str) -> bool:
-        session = self._sessions.pop(session_id, None)
-        if session is None or session.user != user:
-            return False
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None or session.user != user:
+                return False
+            with session.lock:
+                session.cancelled = True
+                session.frames.clear()
+                session.confirmed_context.clear()
+                del self._sessions[session_id]
         return True
 
     def confirm(self, session_id: str, user: str, text: str) -> None:
         session = self.get(session_id, user)
         cleaned = text.strip()
-        if cleaned:
-            session.confirmed_context.append(cleaned[:300])
+        with session.lock:
+            self._check_active(session)
+            if cleaned:
+                session.confirmed_context.append(cleaned[:300])
 
 
 class FrameValidator:
@@ -130,7 +156,7 @@ class BudgetController:
 
     def reserve(self, estimated_cost: float) -> None:
         self._rollover()
-        if settings.openai_daily_budget_usd <= 0:
+        if not settings.budget_configured:
             raise OpenAIServiceError("budget_not_authorized")
         if self._spent + estimated_cost > settings.openai_daily_budget_usd:
             raise OpenAIServiceError("budget_exhausted")
@@ -210,13 +236,11 @@ class TranslationService:
             "enabled": settings.openai_enabled,
             "configured": bool(settings.openai_api_key),
             "authenticated": bool(settings.neurosense_api_token),
-            "ready": settings.cloud_ready,
+            "ready": settings.cloud_ready and self.budget.spent < settings.openai_daily_budget_usd,
             "model": settings.openai_model,
             "prompt_version": "isl-visual-interpretation-v1",
             "daily_budget_usd": settings.openai_daily_budget_usd,
-            "estimated_pricing_configured": bool(
-                settings.openai_input_usd_per_1m or settings.openai_output_usd_per_1m
-            ),
+            "estimated_pricing_configured": settings.pricing_configured,
         }
 
     async def translate(
@@ -227,51 +251,91 @@ class TranslationService:
         sequence: int,
         expected_sequence: int,
     ) -> dict[str, Any]:
+        # Fail before accepting frames or making any provider request. A budget
+        # cannot be meaningfully estimated without both configured prices.
+        if not settings.openai_enabled:
+            raise OpenAIServiceError("cloud_disabled")
+        if not settings.openai_api_key:
+            raise OpenAIServiceError("missing_credentials")
+        if not settings.neurosense_api_token:
+            raise OpenAIServiceError("cloud_access_denied")
+        if not settings.budget_configured:
+            raise OpenAIServiceError("budget_not_authorized")
+        if not settings.pricing_configured:
+            raise OpenAIServiceError("pricing_not_configured")
+
         session = self.sessions.get(session_id, user)
-        if sequence != expected_sequence:
-            raise OpenAIServiceError("stale_sequence")
-        self.rate_limiter.check(user)
-        if session.requests >= settings.openai_session_request_limit:
-            raise OpenAIServiceError("session_request_limit")
-        validated = self.validator.validate(frames)
-        session.frames.extend(validated)
-        if len(session.frames) > settings.openai_max_images_per_request * 4:
-            session.frames = session.frames[-settings.openai_max_images_per_request :]
+        with session.lock:
+            # Cancellation or removal may have happened after get().
+            self.sessions._check_active(session)
+            if sequence != expected_sequence or sequence != session.sequence:
+                raise OpenAIServiceError("stale_sequence")
+            if session.in_flight:
+                raise OpenAIServiceError("session_busy")
+            if session.requests >= settings.openai_session_request_limit:
+                raise OpenAIServiceError("session_request_limit")
+            session.in_flight = True
 
-        estimated_input = len(session.frames) * 1200 + 400
-        estimated_cost = estimate_cost(estimated_input, settings.openai_max_output_tokens)
-        self.budget.reserve(estimated_cost)
+        try:
+            self.rate_limiter.check(user)
+            validated = self.validator.validate(frames)
+            with session.lock:
+                self.sessions._check_active(session)
+                if session.frames and validated[0].timestamp_ms <= session.frames[-1].timestamp_ms:
+                    raise OpenAIServiceError("out_of_order_frames")
+                # Work on an immutable snapshot; commit only after success.
+                window = (session.frames + validated)[-settings.openai_max_images_per_request :]
+                context = list(session.confirmed_context)
 
-        result = await self.client.interpret(
-            [(frame.data, frame.mime) for frame in session.frames],
-            list(session.confirmed_context),
-        )
-        actual_cost = estimate_cost(result.input_tokens, result.output_tokens)
-        self.budget.charge(actual_cost)
-        self.usage.record(result, actual_cost)
-        session.requests += 1
-        session.sequence = sequence
-        session.last_activity = time.monotonic()
+            estimated_input = len(window) * 1200 + 400
+            estimated_cost = estimate_cost(estimated_input, settings.openai_max_output_tokens)
+            self.budget.reserve(estimated_cost)
 
-        payload = dict(result.payload)
-        # Trusted backend metadata — model-generated identifiers are ignored.
-        payload.update(
-            {
-                "session_id": session.id,
-                "request_id": uuid.uuid4().hex,
-                "sequence": sequence,
-                "source_timestamps_ms": [frame.timestamp_ms for frame in session.frames],
-                "model": result.model,
-                "prompt_version": result.prompt_version,
-                "latency_ms": result.latency_ms,
-                "usage": {
-                    "input_tokens": result.input_tokens,
-                    "output_tokens": result.output_tokens,
-                    "estimated_cost_usd": round(actual_cost, 6),
-                },
-            }
-        )
-        return payload
+            result = await self.client.interpret(
+                [(frame.data, frame.mime) for frame in window], context
+            )
+            actual_cost = estimate_cost(result.input_tokens, result.output_tokens)
+            # A completed provider request can be billable even if the user
+            # cancelled while it was running, so account for it before discarding.
+            self.budget.charge(actual_cost)
+            self.usage.record(result, actual_cost)
+
+            with session.lock:
+                self.sessions._check_active(session)
+                if not isinstance(result.payload, dict):
+                    raise OpenAIServiceError("invalid_structured_response")
+                payload = dict(result.payload)
+                # Trusted backend metadata — model-generated identifiers are ignored.
+                payload.update(
+                    {
+                        "session_id": session.id,
+                        "request_id": uuid.uuid4().hex,
+                        "sequence": sequence,
+                        "source_timestamps_ms": [frame.timestamp_ms for frame in window],
+                        "model": result.model,
+                        "prompt_version": result.prompt_version,
+                        "latency_ms": result.latency_ms,
+                        "usage": {
+                            "input_tokens": result.input_tokens,
+                            "output_tokens": result.output_tokens,
+                            "estimated_cost_usd": round(actual_cost, 6),
+                        },
+                    }
+                )
+                try:
+                    CloudTranslationOut(**payload)
+                except ValidationError as exc:
+                    raise OpenAIServiceError("invalid_structured_response") from exc
+                # Only publish the candidate state once the response can pass
+                # the same boundary schema used by the API route.
+                session.frames = window
+                session.requests += 1
+                session.sequence += 1
+                session.last_activity = time.monotonic()
+                return payload
+        finally:
+            with session.lock:
+                session.in_flight = False
 
 
 service = TranslationService()

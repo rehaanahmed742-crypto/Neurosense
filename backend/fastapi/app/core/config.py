@@ -6,6 +6,8 @@ environment, which the start script populates from the 0600 credential file.
 
 from __future__ import annotations
 
+import math
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -48,9 +50,21 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
     @property
+    def pricing_configured(self) -> bool:
+        return all(
+            math.isfinite(price) and price > 0
+            for price in (self.openai_input_usd_per_1m, self.openai_output_usd_per_1m)
+        )
+
+    @property
+    def budget_configured(self) -> bool:
+        return math.isfinite(self.openai_daily_budget_usd) and self.openai_daily_budget_usd > 0
+
+    @property
     def cloud_ready(self) -> bool:
         return bool(
             self.openai_enabled and self.openai_api_key and self.neurosense_api_token
+            and self.budget_configured and self.pricing_configured
         )
 
 

@@ -88,21 +88,30 @@ class TestOpenAICloudBackend(unittest.TestCase):
     def setUp(self) -> None:
         self.original_client = cloud.service.client
         self.original_token = settings.neurosense_api_token
+        self.original_key = settings.openai_api_key
+        self.original_enabled = settings.openai_enabled
         settings.neurosense_api_token = HEADERS["X-Neurosense-Token"]
+        settings.openai_api_key = "unit-test-credential-placeholder"
+        settings.openai_enabled = True
         self.original_budget = settings.openai_daily_budget_usd
         self.original_input_price = settings.openai_input_usd_per_1m
+        self.original_output_price = settings.openai_output_usd_per_1m
         settings.openai_daily_budget_usd = 1.0
         settings.openai_input_usd_per_1m = 1.0
         settings.openai_output_usd_per_1m = 2.0
         cloud.service.budget._spent = 0.0
+        cloud.service.rate_limiter._hits.clear()
         cloud.service.usage.requests = 0
         cloud.service.usage.total_cost = 0.0
 
     def tearDown(self) -> None:
         cloud.service.client = self.original_client
         settings.neurosense_api_token = self.original_token
+        settings.openai_api_key = self.original_key
+        settings.openai_enabled = self.original_enabled
         settings.openai_daily_budget_usd = self.original_budget
         settings.openai_input_usd_per_1m = self.original_input_price
+        settings.openai_output_usd_per_1m = self.original_output_price
 
     def _install(self, payload: dict) -> FakePoster:
         poster = FakePoster(payload)
@@ -115,6 +124,19 @@ class TestOpenAICloudBackend(unittest.TestCase):
         response = client.post("/v1/cloud/sessions", headers=HEADERS)
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["session_id"]
+
+    def _translate(self, session_id: str):
+        return client.post(
+            "/v1/cloud/translate",
+            headers=HEADERS,
+            json={
+                "session_id": session_id,
+                "sequence": 0,
+                "expected_sequence": 0,
+                "frames": [frame(100)],
+                "consent": True,
+            },
+        )
 
     def test_health_is_public_and_does_not_reveal_configuration(self) -> None:
         response = client.get("/v1/cloud/health")
@@ -230,6 +252,52 @@ class TestOpenAICloudBackend(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["error"]["message"], "budget_not_authorized")
+        self.assertEqual(poster.calls, [])
+
+    def test_disabled_cloud_blocks_dispatch_and_reports_not_ready(self) -> None:
+        poster = self._install(good_payload())
+        sid = self._session()
+        settings.openai_enabled = False
+        availability = client.get("/v1/cloud/availability", headers=HEADERS)
+        self.assertFalse(availability.json()["ready"])
+        response = self._translate(sid)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"]["message"], "cloud_disabled")
+        self.assertEqual(poster.calls, [])
+        self.assertEqual(cloud.service.sessions.get(sid, "test-user").frames, [])
+
+    def test_missing_or_invalid_prices_block_dispatch(self) -> None:
+        poster = self._install(good_payload())
+        sid = self._session()
+        for field in ("openai_input_usd_per_1m", "openai_output_usd_per_1m"):
+            for value in (0.0, -1.0, float("nan"), float("inf")):
+                with self.subTest(field=field, value=value):
+                    previous = getattr(settings, field)
+                    setattr(settings, field, value)
+                    availability = client.get("/v1/cloud/availability", headers=HEADERS)
+                    self.assertFalse(availability.json()["ready"])
+                    self.assertFalse(availability.json()["estimated_pricing_configured"])
+                    response = self._translate(sid)
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(response.json()["error"]["message"], "pricing_not_configured")
+                    self.assertEqual(poster.calls, [])
+                    setattr(settings, field, previous)
+        self.assertEqual(cloud.service.sessions.get(sid, "test-user").frames, [])
+
+    def test_availability_tracks_budget_and_credentials(self) -> None:
+        self.assertTrue(client.get("/v1/cloud/availability", headers=HEADERS).json()["ready"])
+        settings.openai_daily_budget_usd = 0.0
+        self.assertFalse(client.get("/v1/cloud/availability", headers=HEADERS).json()["ready"])
+        settings.openai_daily_budget_usd = 1.0
+        cloud.service.budget._spent = 1.0
+        self.assertFalse(client.get("/v1/cloud/availability", headers=HEADERS).json()["ready"])
+        cloud.service.budget._spent = 0.0
+        settings.openai_api_key = ""
+        self.assertFalse(client.get("/v1/cloud/availability", headers=HEADERS).json()["ready"])
+        poster = self._install(good_payload())
+        response = self._translate(self._session())
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"]["message"], "missing_credentials")
         self.assertEqual(poster.calls, [])
 
     def test_invalid_structured_response_rejected(self) -> None:

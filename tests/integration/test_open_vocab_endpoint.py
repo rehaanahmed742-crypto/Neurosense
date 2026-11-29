@@ -65,6 +65,17 @@ class OpenVocabEndpointTests(unittest.TestCase):
         self.assertTrue(data["open_vocab_ready"])
         self.assertEqual(data["min_confidence"], 0.70)
 
+    def test_web_ui_is_served(self):
+        response = client.get("/web")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("GestureMind Web", response.text)
+
+    def test_web_upload_rejects_empty_video(self):
+        response = client.post(
+            "/web/translate", content=b"", headers={"Content-Type": "video/mp4"}
+        )
+        self.assertEqual(response.status_code, 422)
+
     def test_confident_signing_becomes_a_draft(self):
         open_vocab_service._provider = FakeProvider(
             {

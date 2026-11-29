@@ -85,6 +85,24 @@ not token-gated, so anyone on that Wi-Fi can spend Gemini credits. Only do
 this on a trusted network; prefer `adb reverse tcp:8001 tcp:8001` with USB
 when possible.
 
+## Browser UI (no phone cable needed)
+
+The native Flutter app cannot run in a browser (camera / MediaPipe / TTS /
+platform channels are Android-only). A thin web front-end for the same
+translation service is available at:
+
+```
+http://192.168.1.2:8001/web
+```
+
+Open it on the phone's browser, choose an ISL video (max 60 s) and tap
+**Translate**. Keyframes are sampled server-side with ffmpeg (5 FPS, 512 px),
+sent through the same `/v1/isl/translate` gate, and shown as timestamped
+drafts. Unlike the native app, the **whole video is uploaded to this PC** —
+use only clips you are comfortable sending to the local backend.
+
+The APK download page remains at `http://192.168.1.2:8002/`.
+
 ## Offline fallback hardening
 
 - `engines/python/neurosense_isl/multimodal_features.py` normalises pose and

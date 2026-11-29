@@ -134,6 +134,13 @@ The same model/assets are exposed in the browser build's **Words** tab.
 
 Attribution: Ishara © the repository contributors, MIT licence.
 
+Build note: `onnxruntime` 1.4.1 ships an `android/build.gradle` pinned to
+`compileSdkVersion 33`, which is incompatible with its AndroidX 1.4.1
+dependency. For a fresh checkout, either patch that line in
+`$PUB_CACHE/hosted/pub.dev/onnxruntime-1.4.1/android/build.gradle` to `37`, or
+vendor the plugin and commit the patched file. The root `android/build.gradle.kts`
+also raises library compileSdk to 37, but the plugin's own Groovy file wins.
+
 ## Verification
 
 ```bash

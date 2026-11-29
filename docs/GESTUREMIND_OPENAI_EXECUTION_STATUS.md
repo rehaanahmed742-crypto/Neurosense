@@ -37,9 +37,9 @@
 | 29 — One-command startup | COMPLETED | Local-only, no firewall changes. |
 | 30 — Storage protection | **ONGOING** | 12 GB USB / 6.2 GB `/home` free; no destructive ops. |
 | 31 — Documentation | COMPLETED | Nine required docs. |
-| 32 — Final APK | **AWAITING APPROVAL** | Build only after explicit owner approval. |
+| 32 — Final APK | COMPLETED | Built with owner approval; SHA-256 `852c8408...40be0`; no credentials bundled. |
 
 ## Checkpoint
 
-No replacement credential was provided; no paid request was made. All implementation uses mocked responses in tests. The previous compromised key is
+**Credential status:** a key was pasted into the owner/AI conversation on 2026-11-29. It is treated as exposed and is NOT used, stored, or referenced. A fresh rotated key must be entered privately with `scripts/setup_openai_key.py set`; no paid request has been made. All implementation uses mocked responses in tests. The previous compromised key is
 never searched for, recovered or referenced. Offline v6 remains the default engine until validated.

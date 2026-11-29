@@ -99,3 +99,10 @@
   0 errors/warnings, `scripts/scan_secrets.py` clean. No APK rebuilt for this phase (approval pending).
 - Blocked: replacement credential entry (private), paid-API authorization, annotated ISL benchmark with
   qualified reviewers, and physical-device verification.
+
+## 6. Final OpenAI-integration APK (2026-11-29)
+
+Built with approval: `apps/flutter_app/build/app/outputs/flutter-apk/app-release.apk`, SHA-256
+`852c8408af04d83c52d6cd0c7ecd72a1353c1e41677b29d515b799da9af40be0`, 430,004,150 bytes.
+Binary scan found **0** credential-pattern matches; no cloud credentials are bundled. Cloud engine remains
+disabled by default. Download link: `http://192.168.1.2:8000/NeuroSenseX-ISL.apk`.

@@ -16,6 +16,7 @@ import '../../sharedcontext/data/speech_service.dart';
 import '../data/camera_frame_conversion.dart';
 import '../data/continuous_translation_service.dart';
 import '../data/cloud_isl_service.dart';
+import '../data/open_vocab_isl_service.dart';
 import '../data/isl_inference_service.dart';
 import '../data/isl_prototype_service.dart';
 import '../domain/continuous_sign_segmenter.dart';
@@ -119,6 +120,42 @@ class _RealHandLandmarkerSession implements HandLandmarkerSession {
 
   @override
   Stream<HandLandmarkerResult> get results => _landmarker.results;
+
+  @override
+  void detectAsync(
+    VisionImage image, {
+    required int timestampMilliseconds,
+    int rotationDegrees = 0,
+  }) =>
+      _landmarker.detectAsync(
+        image,
+        timestampMilliseconds: timestampMilliseconds,
+        rotationDegrees: rotationDegrees,
+      );
+
+  @override
+  Future<void> dispose() => _landmarker.dispose();
+}
+
+/// Narrow upper-body pose session so offline holistic features can be tested
+/// without a native MediaPipe runtime.
+abstract class PoseLandmarkerSession {
+  Stream<PoseLandmarkerResult> get results;
+  void detectAsync(
+    VisionImage image, {
+    required int timestampMilliseconds,
+    int rotationDegrees = 0,
+  });
+  Future<void> dispose();
+}
+
+class _RealPoseLandmarkerSession implements PoseLandmarkerSession {
+  _RealPoseLandmarkerSession(this._landmarker);
+
+  final PoseLandmarker _landmarker;
+
+  @override
+  Stream<PoseLandmarkerResult> get results => _landmarker.results;
 
   @override
   void detectAsync(
@@ -271,6 +308,7 @@ class GestureMindController extends ChangeNotifier {
     Future<bool> Function()? cameraPermission,
     GestureCameraSession Function(CameraDescription description)? cameraFactory,
     Future<HandLandmarkerSession> Function()? landmarkerFactory,
+    Future<PoseLandmarkerSession> Function()? poseLandmarkerFactory,
     DateTime Function()? clock,
     this.confidenceThreshold = 0.6,
     IslInferenceService? islService,
@@ -287,6 +325,8 @@ class GestureMindController extends ChangeNotifier {
     ContinuousSignSegmenter? continuousSegmenter,
     ContinuousIslTranslationService? continuousTranslationService,
     CloudIslService Function(String baseUrl, String token)? cloudServiceFactory,
+    OpenVocabIslService Function(String baseUrl, String token)?
+        openVocabServiceFactory,
     Future<Uint8List?> Function(CameraImage image)? cloudFrameEncoder,
     int Function()? cloudClockMs,
     GestureRecognitionMode initialMode = GestureRecognitionMode.genericGestures,
@@ -300,6 +340,9 @@ class GestureMindController extends ChangeNotifier {
             microphonePermission ?? _defaultMicrophonePermission,
         _cameraFactory = cameraFactory ?? _defaultCameraFactory,
         _landmarkerFactory = landmarkerFactory ?? _defaultLandmarkerFactory,
+        _poseLandmarkerFactory = poseLandmarkerFactory ??
+            _defaultPoseLandmarkerFactory,
+        _poseFactoryProvided = poseLandmarkerFactory != null,
         _now = clock ?? DateTime.now,
         _islService = islService ?? IslInferenceService(),
         _islTemporalService = islTemporalService ??
@@ -331,6 +374,7 @@ class GestureMindController extends ChangeNotifier {
         _continuousTranslationService =
             continuousTranslationService ?? ContinuousIslTranslationService(),
         _cloudServiceFactory = cloudServiceFactory,
+        _openVocabServiceFactory = openVocabServiceFactory,
         _cloudFrameEncoder = cloudFrameEncoder,
         _cloudClockMs = cloudClockMs,
         _mode = initialMode,
@@ -362,6 +406,8 @@ class GestureMindController extends ChangeNotifier {
   final GestureCameraSession Function(CameraDescription description)
       _cameraFactory;
   final Future<HandLandmarkerSession> Function() _landmarkerFactory;
+  final Future<PoseLandmarkerSession> Function() _poseLandmarkerFactory;
+  final bool _poseFactoryProvided;
   final DateTime Function() _now;
   final IslInferenceService _islService;
   final IslInferenceService _islTemporalService;
@@ -460,6 +506,9 @@ class GestureMindController extends ChangeNotifier {
   bool get canSwitchCamera => _cameras.length > 1;
   HandLandmarkerSession? _landmarker;
   StreamSubscription<HandLandmarkerResult>? _results;
+  PoseLandmarkerSession? _poseLandmarker;
+  StreamSubscription<PoseLandmarkerResult>? _poseResults;
+  UpperBodyPoseObservation? _latestPose;
   Stopwatch _clock = Stopwatch();
   int _lastTimestamp = -1;
   int _lastIslTimestamp = -1;
@@ -506,9 +555,9 @@ class GestureMindController extends ChangeNotifier {
   bool autoSpeakConfirmedTranslation = false;
   bool experimentalSequenceAssist = false;
 
-  /// Optional experimental cloud engine. OFFLINE is the default and cloud
-  /// processing never occurs without explicit consent.
-  GestureIslEngine islEngine = GestureIslEngine.offline;
+  /// Open-vocabulary multimodal AI is the default engine. The offline
+  /// ISL-CSLTR model stays available as an explicit limited fallback.
+  GestureIslEngine islEngine = GestureIslEngine.openVocab;
   bool cloudConsent = false;
   String cloudBaseUrl = 'http://127.0.0.1:8001';
   String cloudToken = '';
@@ -516,6 +565,18 @@ class GestureMindController extends ChangeNotifier {
   CloudIslService? _cloudService;
   final CloudIslService Function(String baseUrl, String token)?
       _cloudServiceFactory;
+  OpenVocabIslService? _openVocabService;
+  final OpenVocabIslService Function(String baseUrl, String token)?
+      _openVocabServiceFactory;
+
+  /// UI state for the signing-activity detector / translation status badges.
+  bool signingDetected = false;
+  bool translating = false;
+  bool _poseAvailable = false;
+  String get poseHealth => _poseAvailable ? 'Pose: OK' : 'Pose: unavailable';
+  String get trackingHealth => 'Hands: $handCount/2 | $poseHealth';
+  OpenVocabTranslation? lastOpenVocabResult;
+
   final Future<Uint8List?> Function(CameraImage image)? _cloudFrameEncoder;
   final int Function()? _cloudClockMs;
   final List<({int timestampMs, Uint8List bytes})> _cloudFrames =
@@ -529,6 +590,9 @@ class GestureMindController extends ChangeNotifier {
   // The server defaults to six requests per minute. Wait from the completion
   // of the preceding request so network delays cannot create a burst.
   static const int _cloudRequestIntervalMs = 10100;
+  static const int _openVocabRequestIntervalMs = 3500;
+  static const int _openVocabSampleIntervalMs = 200;
+  static const int _openVocabMaxFrames = 6;
   int get _cloudNowMs => _cloudClockMs?.call() ?? _clock.elapsedMilliseconds;
   List<double>? _lastBimanualForMotion;
   String? _lastSpokenSubtitleKey;
@@ -676,6 +740,21 @@ class GestureMindController extends ChangeNotifier {
     return _RealHandLandmarkerSession(landmarker);
   }
 
+  static Future<PoseLandmarkerSession> _defaultPoseLandmarkerFactory() async {
+    final bytes =
+        await rootBundle.load('assets/mediapipe/pose_landmarker_lite.task');
+    final landmarker = await PoseLandmarker.create(
+      PoseLandmarkerOptions(
+        modelBytes:
+            bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+        numPoses: 1,
+        runningMode: RunningMode.liveStream,
+        delegate: Delegate.cpu,
+      ),
+    );
+    return _RealPoseLandmarkerSession(landmarker);
+  }
+
   void _safeNotifyListeners() {
     if (_disposed) return;
     _publishOverlayAndPrediction(forceMetrics: true);
@@ -774,7 +853,11 @@ class GestureMindController extends ChangeNotifier {
   /// and [GestureRecognitionMode.asl] without leaking camera resources.
   Future<void> setMode(GestureRecognitionMode nextMode) async {
     if (_disposed || _mode == nextMode) return;
-    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
+    if (cloudConsent ||
+        _cloudService != null ||
+        _openVocabService != null) {
+      cancelCloudInterpretation();
+    }
     _mode = nextMode;
     final modeGen = ++_generation;
     _inferenceGeneration++;
@@ -815,6 +898,13 @@ class GestureMindController extends ChangeNotifier {
   }
 
   LiveSubtitleState _idleOrUnavailableSubtitle() {
+    if (islEngine == GestureIslEngine.openVocab) {
+      return const LiveSubtitleState(
+        status: SubtitleStatus.idle,
+        provenance: TranslationProvenance.cloudInterpretation,
+        statusDetail: 'Open-vocabulary AI ready — waiting for visible signing.',
+      );
+    }
     if (_continuousTranslationService.isAvailable) {
       return LiveSubtitleState(
         status: SubtitleStatus.idle,
@@ -835,7 +925,7 @@ class GestureMindController extends ChangeNotifier {
       status: SubtitleStatus.unavailable,
       provenance: TranslationProvenance.modelUnavailable,
       statusDetail: _continuousTranslationService.errorMessage ??
-          'Continuous ISL-to-English sentence model (isl-continuous-translator-v1) is not bundled in this build.',
+          'Continuous ISL-to-English sentence model (isl-continuous-translator-v6) is not bundled in this build.',
     );
   }
 
@@ -1365,11 +1455,18 @@ class GestureMindController extends ChangeNotifier {
   void setIslEngine(GestureIslEngine engine) {
     if (_disposed) return;
     if (engine == islEngine) return;
-    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
+    if (cloudConsent || _cloudService != null || _openVocabService != null) {
+      cancelCloudInterpretation();
+    }
     _continuousGeneration++;
     islEngine = engine;
     if (engine == GestureIslEngine.offline) {
       cancelCloudInterpretation();
+      if (status == GestureMindStatus.running) {
+        unawaited(_ensurePoseLandmarker(_lifecycleGeneration));
+      }
+    } else if (engine == GestureIslEngine.openVocab) {
+      cloudStatus = 'open_vocab_ready';
     } else {
       cloudStatus = 'cloud_engine_selected_consent_required';
     }
@@ -1393,26 +1490,49 @@ class GestureMindController extends ChangeNotifier {
     final nextBaseUrl = baseUrl.trim().isEmpty ? cloudBaseUrl : baseUrl.trim();
     final nextToken = token.trim();
     if (nextBaseUrl == cloudBaseUrl && nextToken == cloudToken) return;
-    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
+    if (cloudConsent ||
+        _cloudService != null ||
+        _openVocabService != null) {
+      cancelCloudInterpretation();
+    }
     cloudBaseUrl = nextBaseUrl;
     // The token is a local development access token, never an OpenAI key.
     cloudToken = nextToken;
     _safeNotifyListeners();
   }
 
+  bool get _openVocabActive =>
+      status == GestureMindStatus.running &&
+      isConversationMode &&
+      islEngine == GestureIslEngine.openVocab;
+
+  /// Signing Activity Detector: hands must be visible and the motion-aware
+  /// segmenter must be in an active phase. Idle frames never trigger an API call.
+  bool get signingActivityDetected =>
+      handCount > 0 &&
+      (signingPhase == ContinuousSigningPhase.signingStarted ||
+          signingPhase == ContinuousSigningPhase.signingInProgress ||
+          signingPhase == ContinuousSigningPhase.partialRecognition);
+
   bool get cloudProcessingActive =>
       status == GestureMindStatus.running &&
       isConversationMode &&
-      islEngine != GestureIslEngine.offline &&
-      cloudConsent;
+      (_openVocabActive ||
+          (islEngine != GestureIslEngine.offline && cloudConsent));
 
   /// Captures at most one downsampled frame per interval for cloud processing.
   /// Camera rendering is never blocked by this path.
   Future<void> _captureCloudFrame(CameraImage image, int timestampMs) async {
     if (!cloudProcessingActive || _cloudInFlight || _cloudEncoding) return;
-    if (_cloudFrames.length >= 8) return;
+    // Open-vocabulary mode uses 4-6 FPS keyframes over a <=3s window.
+    if (_openVocabActive && !signingActivityDetected) return;
+    final maxFrames =
+        _openVocabActive ? _openVocabMaxFrames : 8;
+    if (_cloudFrames.length >= maxFrames) return;
     final lastSample = _lastCloudSampleMs;
-    if (lastSample != null && timestampMs - lastSample < 220) return;
+    final minInterval =
+        _openVocabActive ? _openVocabSampleIntervalMs : 220;
+    if (lastSample != null && timestampMs - lastSample < minInterval) return;
     _lastCloudSampleMs = timestampMs;
     final generation = _cloudGeneration;
     _cloudEncoding = true;
@@ -1493,16 +1613,27 @@ class GestureMindController extends ChangeNotifier {
 
   void _maybeAutoTranslateCloud(int timestampMs) {
     if (!cloudProcessingActive || _cloudInFlight) return;
+    if (_openVocabActive && !signingActivityDetected) return;
     if (_cloudFrames.length < 4) return;
     final lastRequest = _lastCloudRequestMs;
-    if (lastRequest != null &&
-        timestampMs - lastRequest < _cloudRequestIntervalMs) return;
+    final interval =
+        _openVocabActive ? _openVocabRequestIntervalMs : _cloudRequestIntervalMs;
+    if (lastRequest != null && timestampMs - lastRequest < interval) return;
     unawaited(_finishCloudUtterance(timestampMs));
   }
 
   /// Sends the ordered temporal window to the authenticated backend.
   /// Results are drafts only and require signer confirmation.
   Future<bool> finishCloudUtterance() => _finishCloudUtterance(_cloudNowMs);
+
+  /// Continuity context for the VLM: only user-confirmed sentences.
+  List<String> _confirmedEnglishContext() {
+    final lines = _conversationTranscript
+        .where((entry) => entry.confirmed && entry.englishText.trim().isNotEmpty)
+        .map((entry) => entry.englishText.trim())
+        .toList();
+    return lines.length > 2 ? lines.sublist(lines.length - 2) : lines;
+  }
 
   Future<bool> _finishCloudUtterance(int timestampMs) async {
     if (_disposed || !cloudProcessingActive || _cloudInFlight) return false;
@@ -1514,6 +1645,44 @@ class GestureMindController extends ChangeNotifier {
     _lastCloudRequestMs = timestampMs;
     final generation = _cloudGeneration;
     try {
+      if (_openVocabActive) {
+        translating = true;
+        _safeNotifyListeners();
+        final service = _openVocabService ??=
+            _openVocabServiceFactory?.call(cloudBaseUrl, cloudToken) ??
+                OpenVocabIslService(baseUrl: cloudBaseUrl, token: cloudToken);
+        final context = _confirmedEnglishContext();
+        final result = await service.translate(
+          frames: [for (final frame in frames) frame.bytes],
+          timestampsMs: [for (final frame in frames) frame.timestampMs],
+          previousEnglish: context,
+        );
+        if (_disposed ||
+            generation != _cloudGeneration ||
+            !cloudProcessingActive) {
+          return false;
+        }
+        lastOpenVocabResult = result;
+        cloudStatus = result.status;
+        final accepted = result.canUpdateDraft(context);
+        liveSubtitle = LiveSubtitleState(
+          status: accepted ? SubtitleStatus.partial : SubtitleStatus.uncertain,
+          provenance: TranslationProvenance.cloudInterpretation,
+          englishText: accepted
+              ? result.english.trim()
+              : TranslationSanityGuard.unsupportedSigningMessage,
+          signTokens: accepted ? result.glosses : const <String>[],
+          confidence: result.confidence,
+          utteranceId: _continuousSegmenter.utteranceId,
+          modelVersion: '${result.model}/${result.promptVersion}',
+          statusDetail: accepted
+              ? 'Open-vocabulary AI draft — review before confirming.'
+              : result.reason.isEmpty
+                  ? 'No clear ISL signing in this window.'
+                  : 'Draft withheld (${result.reason}).',
+        );
+        return accepted;
+      }
       final service = _cloudService ??=
           _cloudServiceFactory?.call(cloudBaseUrl, cloudToken) ??
               CloudIslService(baseUrl: cloudBaseUrl, token: cloudToken);
@@ -1577,6 +1746,7 @@ class GestureMindController extends ChangeNotifier {
       if (generation == _cloudGeneration) {
         _lastCloudRequestMs = _cloudNowMs;
         _cloudInFlight = false;
+        translating = false;
         if (!_disposed) _safeNotifyListeners();
       }
     }
@@ -1586,11 +1756,15 @@ class GestureMindController extends ChangeNotifier {
     cloudConsent = false;
     _cloudGeneration++;
     final service = _cloudService;
+    final openVocabService = _openVocabService;
     _cloudService = null;
+    _openVocabService = null;
     if (service != null) unawaited(service.cancel().catchError((Object _) {}));
+    openVocabService?.reset();
     _cloudFrames.clear();
     _cloudInFlight = false;
     _cloudEncoding = false;
+    translating = false;
     _lastCloudSampleMs = null;
     _lastCloudRequestMs = null;
     cloudStatus = 'stopped';
@@ -1894,6 +2068,29 @@ class GestureMindController extends ChangeNotifier {
     }
   }
 
+  /// Opens PoseLandmarker only when the offline holistic features need it, or
+  /// when a test injected a fake factory. Failures degrade to `poseValid = 0`.
+  Future<void> _ensurePoseLandmarker(int lifecycleGen) async {
+    if (_poseLandmarker != null) return;
+    if (!_poseFactoryProvided && islEngine != GestureIslEngine.offline) return;
+    try {
+      final pose = await _poseLandmarkerFactory();
+      if (_disposed || lifecycleGen != _lifecycleGeneration) {
+        await pose.dispose();
+        return;
+      }
+      _poseLandmarker = pose;
+      _poseResults = pose.results.listen(
+        _onPoseResult,
+        onError: (Object _) {
+          _poseAvailable = false;
+        },
+      );
+    } catch (_) {
+      _poseAvailable = false;
+    }
+  }
+
   Future<void> start() async {
     if (_disposed ||
         status == GestureMindStatus.starting ||
@@ -2023,6 +2220,10 @@ class GestureMindController extends ChangeNotifier {
       _results =
           _landmarker!.results.listen(_onResult, onError: _onResultError);
 
+      // Pose is needed by the offline holistic (115-dim) layout only. Skipping
+      // it in open-vocab mode also avoids loading a native task in unit tests.
+      await _ensurePoseLandmarker(lifecycleGen);
+
       _scheduler.resetSession(preserveInitTimings: true);
       _clock = Stopwatch()..start();
       _lastTimestamp = -1;
@@ -2126,6 +2327,13 @@ class GestureMindController extends ChangeNotifier {
         timestampMilliseconds: timestamp,
         rotationDegrees: rotation,
       );
+      if (_isSignLanguageMode && _poseLandmarker != null) {
+        _poseLandmarker!.detectAsync(
+          visionImage,
+          timestampMilliseconds: timestamp,
+          rotationDegrees: rotation,
+        );
+      }
     } catch (_) {
       _frameMetadata.remove(timestamp);
       _scheduler.markDispatchFailed();
@@ -2142,6 +2350,29 @@ class GestureMindController extends ChangeNotifier {
       _lastUiUpdate = now;
       notifyListeners();
     }
+  }
+
+  void _onPoseResult(PoseLandmarkerResult result) {
+    if (_disposed || status != GestureMindStatus.running) return;
+    final pose = result.poseLandmarks;
+    if (pose.isEmpty || pose.first.length < 25) {
+      _latestPose = null;
+      _poseAvailable = false;
+      return;
+    }
+    final landmarks = pose.first;
+    final visibility = [for (final point in landmarks) point.visibility ?? 0.0];
+    // The 115-dim extractor requires nose + both shoulders to be visible.
+    final usable = visibility[0] >= 0.25 &&
+        visibility[11] >= 0.25 &&
+        visibility[12] >= 0.25;
+    _latestPose = usable
+        ? UpperBodyPoseObservation.fromMediaPipe33(
+            [for (final point in landmarks) Offset(point.x, point.y)],
+            visibility: visibility,
+          )
+        : null;
+    _poseAvailable = _latestPose != null;
   }
 
   void _onResult(HandLandmarkerResult result) {
@@ -2178,6 +2409,7 @@ class GestureMindController extends ChangeNotifier {
 
     final hands = result.handLandmarks;
     handCount = hands.length;
+    signingDetected = handCount > 0;
     if (hands.length > 1) {
       _inferenceGeneration++;
       _lastFeatures = null;
@@ -2276,6 +2508,7 @@ class GestureMindController extends ChangeNotifier {
       _inferenceGeneration++;
       _lastFeatures = null;
       handCount = hands.length;
+      signingDetected = handCount > 0;
       prediction = null;
       overlayLandmarks = null;
       overlayHands = const [];
@@ -2289,6 +2522,7 @@ class GestureMindController extends ChangeNotifier {
 
     final validHands = hands.take(2).toList(growable: false);
     handCount = hands.length;
+    signingDetected = handCount > 0;
     overlayHands = List<List<NormalizedLandmark>>.unmodifiable(validHands);
     overlayLandmarks = validHands.isNotEmpty ? validHands.first : null;
 
@@ -2396,7 +2630,7 @@ class GestureMindController extends ChangeNotifier {
   }) {
     final mm = _multimodalExtractor.extract(
       observations,
-      pose: null,
+      pose: _latestPose,
       rotationDegrees: rotation,
       previousBimanualFeatures: _lastBimanualForMotion,
     );
@@ -2476,9 +2710,9 @@ class GestureMindController extends ChangeNotifier {
     );
     signingPhase = seg.phase;
 
-    // Cloud-only mode must not replace an online draft with a local result.
-    if (cloudProcessingActive && islEngine == GestureIslEngine.openaiCloud)
-      return;
+    // Online modes must never replace an AI draft with a forced closed-set
+    // prediction from the offline model.
+    if (cloudProcessingActive) return;
 
     if (seg.didFinalize) {
       if (autoFinalizeUtterances) {
@@ -2697,7 +2931,11 @@ class GestureMindController extends ChangeNotifier {
   Future<void> switchCamera() async {
     if (_disposed || !canSwitchCamera || status != GestureMindStatus.running)
       return;
-    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
+    if (cloudConsent ||
+        _cloudService != null ||
+        _openVocabService != null) {
+      cancelCloudInterpretation();
+    }
     final lifecycleGen = ++_lifecycleGeneration;
     _generation++;
     _inferenceGeneration++;
@@ -2836,7 +3074,11 @@ class GestureMindController extends ChangeNotifier {
         status == GestureMindStatus.stopping) {
       return;
     }
-    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
+    if (cloudConsent ||
+        _cloudService != null ||
+        _openVocabService != null) {
+      cancelCloudInterpretation();
+    }
     status = GestureMindStatus.stopping;
     _lifecycleGeneration++;
     _generation++;
@@ -2884,6 +3126,17 @@ class GestureMindController extends ChangeNotifier {
     } catch (_) {
       // Task may never have been opened.
     }
+    await _poseResults?.cancel();
+    _poseResults = null;
+    final poseLandmarker = _poseLandmarker;
+    _poseLandmarker = null;
+    _latestPose = null;
+    _poseAvailable = false;
+    try {
+      await poseLandmarker?.dispose();
+    } catch (_) {
+      // Pose task is optional; a failed open must not block shutdown.
+    }
   }
 
   void _onLifecycle(AppLifecycleState state) {
@@ -2902,7 +3155,11 @@ class GestureMindController extends ChangeNotifier {
 
   @override
   void dispose() {
-    if (cloudConsent || _cloudService != null) cancelCloudInterpretation();
+    if (cloudConsent ||
+        _cloudService != null ||
+        _openVocabService != null) {
+      cancelCloudInterpretation();
+    }
     _disposed = true;
     _lifecycleGeneration++;
     _generation++;

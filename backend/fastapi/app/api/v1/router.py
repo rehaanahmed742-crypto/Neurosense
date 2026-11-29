@@ -204,6 +204,8 @@ def get_experiments(
 # ---- Experimental cloud ISL interpretation (Phase 4) ----
 
 from fastapi import Header  # noqa: E402
+from app.gemini_integration.service import service as open_vocab_service  # noqa: E402
+from app.gemini_integration.provider import VisionServiceError  # noqa: E402
 from app.openai_integration import isl_translation as cloud  # noqa: E402
 from app.openai_integration.openai_client import OpenAIServiceError  # noqa: E402
 from app.schemas import (  # noqa: E402
@@ -213,6 +215,9 @@ from app.schemas import (  # noqa: E402
     CloudTranslateIn,
     CloudTranslationOut,
     CloudUsageOut,
+    OpenVocabAvailabilityOut,
+    OpenVocabTranslateIn,
+    OpenVocabTranslationOut,
 )
 
 
@@ -320,3 +325,55 @@ def stop_cloud_session(session_id: str, user: str = Depends(cloud_user)) -> dict
 @router.get("/cloud/usage", response_model=CloudUsageOut, tags=["gesturemind-cloud"])
 def cloud_usage(user: str = Depends(cloud_user)) -> CloudUsageOut:
     return CloudUsageOut(**cloud.service.usage.snapshot())
+
+
+# ---- Open-vocabulary multimodal ISL translation (new default mode) ----
+
+
+def _open_vocab_error(exc: VisionServiceError) -> HTTPException:
+    code = {
+        "missing_credentials": 503,
+        "invalid_credentials": 401,
+        "rate_limited": 429,
+        "provider_error": 502,
+        "network_failure": 504,
+        "request_failure": 502,
+        "invalid_structured_response": 502,
+        "empty_response": 502,
+        "unknown_provider": 503,
+        "payload_too_large": 413,
+        "image_too_large": 413,
+    }.get(exc.code, 422)
+    return HTTPException(status_code=code, detail=exc.code)
+
+
+@router.get(
+    "/isl/availability",
+    response_model=OpenVocabAvailabilityOut,
+    tags=["gesturemind-open-vocab"],
+)
+def isl_availability() -> OpenVocabAvailabilityOut:
+    """Public capability info: never reveals credentials or usage."""
+    return OpenVocabAvailabilityOut(**open_vocab_service.availability())
+
+
+@router.post(
+    "/isl/translate",
+    response_model=OpenVocabTranslationOut,
+    tags=["gesturemind-open-vocab"],
+    description="Open-vocabulary ISL translation from keyframes. Draft only; never guaranteed.",
+)
+async def translate_open_vocab(
+    data: OpenVocabTranslateIn, user: str = Depends(rate_limited)
+) -> OpenVocabTranslationOut:
+    # Open-vocab is the default mode, so it uses the standard per-user rate
+    # limit instead of the opt-in cloud token. The provider key stays server-side.
+    if not settings.open_vocab_ready:
+        raise HTTPException(status_code=503, detail="open_vocab_not_configured")
+    try:
+        payload = await open_vocab_service.translate(
+            [frame.model_dump() for frame in data.frames], data.previous_english
+        )
+    except VisionServiceError as exc:
+        raise _open_vocab_error(exc)
+    return OpenVocabTranslationOut(**payload)

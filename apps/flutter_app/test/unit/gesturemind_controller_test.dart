@@ -11,6 +11,7 @@ import 'package:neurosense_x/core/accessibility/feedback.dart';
 import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
 import 'package:neurosense_x/core/inference/manifest_model.dart';
 import 'package:neurosense_x/core/inference/mlp_engine.dart';
+import 'package:neurosense_x/features/gesturemind/data/cloud_isl_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/continuous_translation_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_prototype_service.dart';
@@ -66,6 +67,21 @@ class FakeCameraSession implements GestureCameraSession {
     disposed = true;
     streaming = false;
   }
+}
+
+class FakePoseLandmarkerSession implements PoseLandmarkerSession {
+  @override
+  Stream<PoseLandmarkerResult> get results => const Stream.empty();
+
+  @override
+  void detectAsync(
+    VisionImage image, {
+    required int timestampMilliseconds,
+    int rotationDegrees = 0,
+  }) {}
+
+  @override
+  Future<void> dispose() async {}
 }
 
 class FakeHandLandmarkerSession implements HandLandmarkerSession {
@@ -467,6 +483,7 @@ void main() {
       cameraEnumerator: () async => [uprightCamera],
       cameraFactory: (_) => FakeCameraSession(uprightCamera),
       landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      poseLandmarkerFactory: () async => FakePoseLandmarkerSession(),
       clock: () => now,
       confidenceThreshold: 0.6,
     );
@@ -669,6 +686,7 @@ void main() {
       cameraEnumerator: () async => [frontCamera],
       cameraFactory: (_) => FakeCameraSession(frontCamera),
       landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      poseLandmarkerFactory: () async => FakePoseLandmarkerSession(),
     );
     await controller.start();
 
@@ -772,6 +790,7 @@ void main() {
       cameraEnumerator: () async => [frontCamera],
       cameraFactory: (_) => FakeCameraSession(frontCamera),
       landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      poseLandmarkerFactory: () async => FakePoseLandmarkerSession(),
     );
     await controller.start();
 
@@ -886,6 +905,7 @@ void main() {
         return s;
       },
       landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      poseLandmarkerFactory: () async => FakePoseLandmarkerSession(),
     );
 
     await controller.start();
@@ -922,6 +942,7 @@ void main() {
       cameraEnumerator: () async => [backCamera],
       cameraFactory: (_) => FakeCameraSession(backCamera),
       landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      poseLandmarkerFactory: () async => FakePoseLandmarkerSession(),
       clock: () => now,
     );
 
@@ -987,6 +1008,7 @@ void main() {
       cameraEnumerator: () async => [frontCamera, backCamera],
       cameraFactory: (desc) => FakeCameraSession(desc),
       landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      poseLandmarkerFactory: () async => FakePoseLandmarkerSession(),
     );
     await controller.start();
 
@@ -1059,8 +1081,10 @@ void main() {
       cameraEnumerator: () async => [frontCamera],
       cameraFactory: (_) => FakeCameraSession(frontCamera),
       landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      poseLandmarkerFactory: () async => FakePoseLandmarkerSession(),
       clock: () => now,
     );
+    unbundledController.setIslEngine(GestureIslEngine.offline);
     await unbundledController.start();
     expect(unbundledController.liveSubtitle.status, SubtitleStatus.unavailable);
     unbundledController.processResultForTest(makeResult([uprightHand()]));
@@ -1078,8 +1102,10 @@ void main() {
       cameraEnumerator: () async => [frontCamera],
       cameraFactory: (_) => FakeCameraSession(frontCamera),
       landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      poseLandmarkerFactory: () async => FakePoseLandmarkerSession(),
       clock: () => now,
     );
+    controller.setIslEngine(GestureIslEngine.offline);
     await controller.start();
 
     controller.processConversationInferenceForTest(
@@ -1157,8 +1183,10 @@ void main() {
       cameraEnumerator: () async => [frontCamera],
       cameraFactory: (_) => FakeCameraSession(frontCamera),
       landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      poseLandmarkerFactory: () async => FakePoseLandmarkerSession(),
       clock: () => now,
     );
+    controller.setIslEngine(GestureIslEngine.offline);
     controller.setAutoSpeakConfirmedTranslation(true);
     await controller.start();
 

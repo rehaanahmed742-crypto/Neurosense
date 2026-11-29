@@ -11,6 +11,12 @@ from .landmarks import (
     rotate_normalized_point,
     validate_hand_landmarks,
 )
+from .offline_hardening import (
+    DropoutRepair,
+    OOVGateResult,
+    interpolate_hand_dropouts,
+    strict_oov_gate,
+)
 from .pipeline import (
     IslEvaluationReport,
     IslExperimentConfig,
@@ -44,6 +50,8 @@ from .singh_loader import (
 __all__ = [
     "BimanualFrameFeatures",
     "DEFAULT_ISL_LABELS",
+    "DropoutRepair",
+    "OOVGateResult",
     "FEATURE_DIM",
     "FEATURE_SCHEMA",
     "HAND_LANDMARK_COUNT",
@@ -64,6 +72,7 @@ __all__ = [
     "evaluate_isl_model",
     "evaluate_isl_predictions",
     "extract_bimanual_static_features",
+    "interpolate_hand_dropouts",
     "load_isl_config",
     "load_isl_dataset",
     "normalize_singh_label",
@@ -72,6 +81,7 @@ __all__ = [
     "rotate_normalized_point",
     "run_isl_experiment",
     "signer_video_split",
+    "strict_oov_gate",
     "validate_hand_landmarks",
     "word_error_rate",
 ]

@@ -12,6 +12,7 @@ import 'package:neurosense_x/app/providers.dart';
 import 'package:neurosense_x/core/accessibility/voice_feedback.dart';
 import 'package:neurosense_x/core/inference/manifest_model.dart';
 import 'package:neurosense_x/core/inference/mlp_engine.dart';
+import 'package:neurosense_x/features/gesturemind/data/cloud_isl_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/continuous_translation_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_inference_service.dart';
 import 'package:neurosense_x/features/gesturemind/data/isl_learning_store.dart';
@@ -74,6 +75,21 @@ class FakeScreenCameraSession implements GestureCameraSession {
 class _StubLandmarker implements HandLandmarkerSession {
   @override
   Stream<HandLandmarkerResult> get results => const Stream.empty();
+
+  @override
+  void detectAsync(
+    VisionImage image, {
+    required int timestampMilliseconds,
+    int rotationDegrees = 0,
+  }) {}
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _StubPoseLandmarker implements PoseLandmarkerSession {
+  @override
+  Stream<PoseLandmarkerResult> get results => const Stream.empty();
 
   @override
   void detectAsync(
@@ -930,7 +946,11 @@ void main() {
         cameraEnumerator: () async => [desc],
         cameraFactory: (_) => FakeScreenCameraSession(fakeCamera),
         landmarkerFactory: () async => _StubLandmarker(),
+        poseLandmarkerFactory: () async => _StubPoseLandmarker(),
       );
+      // This test exercises the explicit offline fallback, not the default
+      // open-vocabulary engine.
+      convController.setIslEngine(GestureIslEngine.offline);
       await convController.start();
 
       await tester.pumpWidget(

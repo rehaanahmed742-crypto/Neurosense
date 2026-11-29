@@ -5,8 +5,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
-/// Experimental cloud engine selection. OFFLINE is always the default.
-enum GestureIslEngine { offline, openaiCloud, hybrid }
+/// ISL translation engine selection.
+///
+/// [GestureIslEngine.openVocab] is the default: open-vocabulary multimodal
+/// translation of arbitrary real-world ISL. [GestureIslEngine.offline] is the
+/// explicit limited (~100 sentence) ISL-CSLTR fallback.
+enum GestureIslEngine { openVocab, offline, openaiCloud, hybrid }
 
 /// Trusted server-generated response fields. Model-generated identifiers are
 /// never accepted as authoritative.

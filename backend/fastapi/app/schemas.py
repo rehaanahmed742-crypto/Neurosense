@@ -156,3 +156,34 @@ class CloudUsageOut(BaseModel):
     estimated_cost_usd: float
     daily_budget_usd: float
     rejections: dict[str, int]
+
+
+# ---- Open-vocabulary multimodal ISL translation (new default mode) ----
+
+class OpenVocabTranslateIn(BaseModel):
+    """Keyframes from one signing window, plus up to two confirmed sentences."""
+
+    frames: list[CloudFrameIn] = Field(min_length=1, max_length=6)
+    previous_english: list[str] = Field(default_factory=list, max_length=2)
+
+
+class OpenVocabTranslationOut(BaseModel):
+    is_signing: bool
+    glosses: list[str]
+    english: str
+    confidence: float
+    accepted: bool
+    status: str
+    reason: str
+    model: str
+    prompt_version: str
+    latency_ms: int
+
+
+class OpenVocabAvailabilityOut(BaseModel):
+    default_mode: str
+    open_vocab_ready: bool
+    model: str
+    prompt_version: str
+    min_confidence: float
+    offline_model: str

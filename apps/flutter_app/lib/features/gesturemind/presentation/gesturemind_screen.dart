@@ -23,6 +23,8 @@ import '../../../../shared/widgets/status_pill.dart';
 import '../data/asl_reference_catalog.dart';
 import '../data/continuous_translation_service.dart';
 import '../data/cloud_isl_service.dart';
+import '../data/local_video_keyframe_source.dart';
+import '../data/open_vocab_isl_service.dart';
 import '../data/isl_inference_service.dart';
 import '../data/isl_learning_store.dart';
 import '../data/isl_prototype_service.dart';
@@ -592,24 +594,26 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   },
                 ),
                 const Divider(height: 24),
-                Text('AI Engine (experimental)',
+                Text('Translation Engine',
                     style: theme.textTheme.titleSmall),
                 SegmentedButton<GestureIslEngine>(
                   segments: const [
                     ButtonSegment(
+                      value: GestureIslEngine.openVocab,
+                      label: Text('Open-Vocab AI (Recommended)'),
+                    ),
+                    ButtonSegment(
                       value: GestureIslEngine.offline,
-                      label: Text('Offline'),
-                    ),
-                    ButtonSegment(
-                      value: GestureIslEngine.openaiCloud,
-                      label: Text('OpenAI Cloud'),
-                    ),
-                    ButtonSegment(
-                      value: GestureIslEngine.hybrid,
-                      label: Text('Hybrid'),
+                      label: Text('Offline (ISL-CSLTR 100-Sentence Demo)'),
                     ),
                   ],
-                  selected: {_controller.islEngine},
+                  selected: {
+                    _controller.islEngine == GestureIslEngine.openVocab ||
+                            _controller.islEngine == GestureIslEngine.openaiCloud ||
+                            _controller.islEngine == GestureIslEngine.hybrid
+                        ? GestureIslEngine.openVocab
+                        : GestureIslEngine.offline
+                  },
                   onSelectionChanged: (selection) {
                     _controller.setIslEngine(selection.first);
                     setSheetState(() {});
@@ -617,12 +621,51 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'After you opt in, signing frames, including any visible people '
-                  'and surroundings, are sent to your configured backend and then '
-                  'to OpenAI for interpretation. No OpenAI API key is stored in the app.',
+                  _controller.islEngine == GestureIslEngine.openVocab
+                      ? 'Keyframes of visible signing are sent to your configured '
+                          'backend for open-vocabulary ISL translation. Results are '
+                          'drafts until you confirm them.'
+                      : 'The offline ISL-CSLTR demo recognises roughly 100 trained '
+                          'sentences only; other signs are held as Uncertain.',
                   style: theme.textTheme.bodySmall,
                 ),
-                if (_controller.islEngine != GestureIslEngine.offline) ...[
+                if (_controller.islEngine == GestureIslEngine.openVocab) ...[
+                  TextField(
+                    decoration: const InputDecoration(
+                      labelText: 'Backend address',
+                      helperText:
+                          'Use HTTPS, or http://127.0.0.1:8001 over USB.',
+                    ),
+                    onChanged: (value) {
+                      _controller.setCloudConnection(
+                        baseUrl: value,
+                        token: _controller.cloudToken,
+                      );
+                      setSheetState(() {});
+                    },
+                  ),
+                  TextField(
+                    decoration: const InputDecoration(
+                      labelText: 'Backend access token',
+                      helperText: 'Local development token, not a Gemini key.',
+                    ),
+                    obscureText: true,
+                    onChanged: (value) {
+                      _controller.setCloudConnection(
+                        baseUrl: _controller.cloudBaseUrl,
+                        token: value,
+                      );
+                      setSheetState(() {});
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton.tonal(
+                    onPressed: () => _controller.finishCloudUtterance(),
+                    child: const Text('Translate current signing window'),
+                  ),
+                ],
+                if (_controller.islEngine == GestureIslEngine.openaiCloud ||
+                    _controller.islEngine == GestureIslEngine.hybrid) ...[
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title:
@@ -2560,16 +2603,29 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   ),
                   StatusPill(label: badgeLabel, tone: badgeTone),
                   StatusPill(
-                    label: 'Engine: ${_controller.islEngine.name}',
+                    label: _controller.islEngine == GestureIslEngine.offline
+                        ? 'Engine: Offline (Limited)'
+                        : 'Engine: Open-Vocab AI',
                     tone: _controller.islEngine == GestureIslEngine.offline
                         ? StatusTone.neutral
                         : StatusTone.info,
                   ),
-                  if (_controller.cloudProcessingActive)
+                  if (_controller.signingDetected)
                     const StatusPill(
-                      label: 'Online · Experimental cloud AI',
-                      tone: StatusTone.warning,
+                      label: 'Signing Detected',
+                      tone: StatusTone.success,
                     ),
+                  if (_controller.translating)
+                    const StatusPill(
+                      label: 'Translating...',
+                      tone: StatusTone.info,
+                    ),
+                  StatusPill(
+                    label: _controller.trackingHealth,
+                    tone: _controller.handCount == 2
+                        ? StatusTone.success
+                        : StatusTone.warning,
+                  ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -2882,8 +2938,19 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
       return;
     }
     _activeVideoService?.cancel();
+    final useOpenVocab =
+        _controller.islEngine != GestureIslEngine.offline;
     final service = RecordedVideoTranslationService(
       translationService: _controller.continuousTranslationService,
+      openVocabService: useOpenVocab
+          ? OpenVocabIslService(
+              baseUrl: _controller.cloudBaseUrl,
+              token: _controller.cloudToken,
+            )
+          : null,
+      keyframeSource: useOpenVocab
+          ? const PlatformVideoKeyframeSource()
+          : null,
     );
     _activeVideoService = service;
     setState(() {
@@ -2933,15 +3000,19 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     'Recorded ISL Video Translation',
                     style: theme.textTheme.titleMedium,
                   ),
-                  const StatusPill(
-                    label: 'On-Device Only · No Upload',
+                  StatusPill(
+                    label: _controller.islEngine == GestureIslEngine.offline
+                        ? 'On-Device Only · No Upload'
+                        : 'Keyframes sent for AI translation',
                     tone: StatusTone.info,
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               Text(
-                'Translate a local ISL video into timestamped English subtitles and export SRT, VTT, or plain text. Selected videos are read locally on this device and are never uploaded.',
+                _controller.islEngine == GestureIslEngine.offline
+                    ? 'Translate a local ISL video into timestamped English subtitles with the limited offline model. The video is read locally and never uploaded.'
+                    : 'Translate a local ISL video into timestamped English subtitles using the same open-vocabulary pipeline as the camera tab. Only sampled keyframes are sent; the raw video is never uploaded.',
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 12),

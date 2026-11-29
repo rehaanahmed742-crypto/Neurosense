@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 
 import 'continuous_translation_service.dart';
 import 'isl_inference_service.dart';
+import 'local_video_keyframe_source.dart';
+import 'open_vocab_isl_service.dart';
 
 /// Timestamped English subtitle segment produced from a local ISL video.
 @immutable
@@ -116,11 +118,17 @@ class RecordedVideoTranslationService {
   RecordedVideoTranslationService({
     required ContinuousIslTranslationService translationService,
     LocalVideoLandmarkSource? videoSource,
+    OpenVocabIslService? openVocabService,
+    LocalVideoKeyframeSource? keyframeSource,
   })  : _translationService = translationService,
-        _videoSource = videoSource;
+        _videoSource = videoSource,
+        _openVocabService = openVocabService,
+        _keyframeSource = keyframeSource;
 
   final ContinuousIslTranslationService _translationService;
   final LocalVideoLandmarkSource? _videoSource;
+  final OpenVocabIslService? _openVocabService;
+  final LocalVideoKeyframeSource? _keyframeSource;
 
   bool _cancelled = false;
 
@@ -141,6 +149,16 @@ class RecordedVideoTranslationService {
     final file = File(trimmed);
     if (!await file.exists()) {
       throw FileSystemException('Selected local video file does not exist', trimmed);
+    }
+
+    // Open-vocabulary mode feeds decoded video keyframes through the exact
+    // same endpoint and gate as camera frames, so accuracy can be benchmarked
+    // on real ISL clips without camera glare or frame-rate mismatch.
+    if (_openVocabService != null && _keyframeSource != null) {
+      return _processOpenVocabVideo(
+        trimmed,
+        onProgress: onProgress,
+      );
     }
 
     final availability = await _translationService.load();
@@ -213,6 +231,68 @@ class RecordedVideoTranslationService {
       modelAvailable: true,
       statusMessage: segments.isEmpty
           ? 'No supported ISL signing segments detected in video.'
+          : null,
+    );
+  }
+
+  Future<RecordedVideoTranslationResult> _processOpenVocabVideo(
+    String trimmed, {
+    void Function(double progress)? onProgress,
+  }) async {
+    final keyframes = await _keyframeSource!.extract(
+      trimmed,
+      fps: 5,
+      maxDimension: 512,
+    );
+    if (_cancelled) throw StateError('Video processing cancelled');
+    if (keyframes.isEmpty) {
+      return RecordedVideoTranslationResult(
+        videoPath: trimmed,
+        segments: const [],
+        modelAvailable: true,
+        statusMessage: 'No decodable frames found in this video.',
+      );
+    }
+
+    const windowSize = 6;
+    const overlap = 2; // ~0.5 s overlap at 5 FPS.
+    final segments = <VideoSubtitleSegment>[];
+    var start = 0;
+    var previous = <String>[];
+    while (start < keyframes.jpegFrames.length) {
+      if (_cancelled) throw StateError('Video processing cancelled');
+      final end = start + windowSize < keyframes.jpegFrames.length
+          ? start + windowSize
+          : keyframes.jpegFrames.length;
+      final result = await _openVocabService!.translate(
+        frames: keyframes.jpegFrames.sublist(start, end),
+        timestampsMs: keyframes.timestampsMs.sublist(start, end),
+        previousEnglish: previous,
+      );
+      if (result.canUpdateDraft(previous)) {
+        final text = result.english.trim();
+        segments.add(
+          VideoSubtitleSegment(
+            index: segments.length + 1,
+            startMs: keyframes.timestampsMs[start],
+            endMs: keyframes.timestampsMs[end - 1] + 200,
+            englishText: text,
+            signTokens: result.glosses,
+          ),
+        );
+        previous = [text];
+      }
+      onProgress?.call(end / keyframes.jpegFrames.length);
+      if (end >= keyframes.jpegFrames.length) break;
+      start = end - overlap;
+    }
+
+    return RecordedVideoTranslationResult(
+      videoPath: trimmed,
+      segments: segments,
+      modelAvailable: true,
+      statusMessage: segments.isEmpty
+          ? 'No clear ISL signing was recognised in this video.'
           : null,
     );
   }

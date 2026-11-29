@@ -38,6 +38,20 @@ class Settings(BaseSettings):
     openai_max_output_tokens: int = 300
     openai_session_duration_seconds: int = 900
 
+    # Open-vocabulary multimodal ISL translation (new default mode).
+    # Gemini Flash is used through a swappable provider abstraction; no SDK is
+    # required, so the model and endpoint can be replaced via configuration.
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    gemini_enabled: bool = True
+    gemini_timeout_seconds: float = 15.0
+    gemini_max_frames: int = 6
+    gemini_max_image_bytes: int = 1_500_000
+    gemini_max_payload_bytes: int = 12_000_000
+    gemini_min_confidence: float = 0.70
+    open_vocab_default: bool = True
+
     # Shared token required for cloud endpoints; empty means disabled.
     neurosense_api_token: str = ""
 
@@ -66,6 +80,10 @@ class Settings(BaseSettings):
             self.openai_enabled and self.openai_api_key and self.neurosense_api_token
             and self.budget_configured and self.pricing_configured
         )
+
+    @property
+    def open_vocab_ready(self) -> bool:
+        return bool(self.gemini_enabled and self.gemini_api_key)
 
 
 settings = Settings()

@@ -25,7 +25,7 @@ if [[ -f "$CRED" ]]; then
     echo "ERROR: credential file mode is $perms, expected 600. Run: chmod 600 '$CRED'" >&2
     exit 1
   fi
-  # The owner-only file holds the OpenAI key and optional development token.
+  # The owner-only file holds the Gemini/OpenAI keys and optional dev token.
   # Never print or echo either value.
   set -a
   # shellcheck disable=SC1090
@@ -33,7 +33,7 @@ if [[ -f "$CRED" ]]; then
   set +a
   echo "Credential configuration: loaded (value hidden)."
 else
-  echo "Credential configuration: absent. Cloud engine will be unavailable; offline engine unaffected."
+  echo "Credential configuration: absent. Open-vocab AI will be unavailable; offline engine unaffected."
 fi
 
 export OPENAI_ENABLED="${OPENAI_ENABLED:-false}"

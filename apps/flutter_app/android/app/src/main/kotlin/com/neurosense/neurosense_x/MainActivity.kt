@@ -30,6 +30,8 @@ class MainActivity : FlutterActivity() {
     private var obstacleAlertHandler: ObstacleAlertChannel? = null
     private var ocrChannel: MethodChannel? = null
     private var ocrHandler: TextOcrChannel? = null
+    private var videoKeyframeChannel: MethodChannel? = null
+    private var videoKeyframeHandler: VideoKeyframeChannel? = null
     private var receiver: BroadcastReceiver? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeVolumeKeyCode: Int? = null
@@ -90,6 +92,14 @@ class MainActivity : FlutterActivity() {
         ocrHandler = ocr
         ocrChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TextOcrChannel.CHANNEL)
         ocrChannel?.setMethodCallHandler(ocr)
+
+        val videoKeyframes = VideoKeyframeChannel()
+        videoKeyframeHandler = videoKeyframes
+        videoKeyframeChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            VideoKeyframeChannel.CHANNEL,
+        )
+        videoKeyframeChannel?.setMethodCallHandler(videoKeyframes)
 
         receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {

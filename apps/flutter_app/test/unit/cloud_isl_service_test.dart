@@ -28,8 +28,8 @@ Map<String, dynamic> _reply({
     };
 
 void main() {
-  test('offline is the default engine and cloud never starts without consent', () async {
-    expect(GestureIslEngine.offline, isNot(GestureIslEngine.openaiCloud));
+  test('legacy cloud never starts without consent', () async {
+    expect(GestureIslEngine.openVocab, isNot(GestureIslEngine.openaiCloud));
     final service = CloudIslService(
       poster: (path, headers, body) async => throw StateError('must not be called'),
     );

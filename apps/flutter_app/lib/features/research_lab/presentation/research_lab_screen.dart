@@ -181,6 +181,10 @@ class ExperimentReport {
     required this.confusionMatrix,
     required this.trainedAt,
     this.secondaryMetricLabel = 'Macro-F1',
+    this.primaryMetricLabel = 'Accuracy',
+    this.classCountLabel = 'classes',
+    this.splitDescription = 'signer-independent',
+    this.evaluationNote,
     this.classCountOverride,
     this.recallAt1,
     this.recallAt5,
@@ -200,6 +204,10 @@ class ExperimentReport {
   final List<List<int>> confusionMatrix;
   final String trainedAt;
   final String secondaryMetricLabel;
+  final String primaryMetricLabel;
+  final String classCountLabel;
+  final String splitDescription;
+  final String? evaluationNote;
   final int? classCountOverride;
   final double? recallAt1;
   final double? recallAt5;
@@ -435,15 +443,15 @@ const List<ModelRegistryEntry> neuroSenseModelRegistry = [
     tone: StatusTone.warning,
     deviceVerification: 'Device-unverified',
     assetSummary:
-        'isl-continuous-translator-v6.json (2.13 MiB · 115-dim -> 142-dim canonical Conv1d+BiGRU+Bahdanau Seq2Seq+CTC, 208 EN / 229 CTC tokens · 74.44% holistic / 68.89% hands-only exact acc · 0.7692 BLEU-4 · 0.4536 gloss WER · 84.62% negation)',
+        'isl-continuous-translator-v6.json (2.13 MiB · 115-dim -> 142-dim canonical Conv1d+BiGRU+Bahdanau Seq2Seq+CTC, 208 EN / 229 CTC tokens)',
     dataset:
         'ISL-CSLTR continuous sentences (100 spoken sentences, 684 clean recordings; 509 train / 85 val / 90 test) + INCLUDE-50 train CTC stream',
     license: 'CC BY 4.0',
     limitations:
-        'CLOSED SET: 100 memorised ISL-CSLTR sentences only — not unrestricted translation. '
-        '68.89% hands-only / 74.44% holistic exact accuracy is recall on held-out takes of those same '
-        'sentences, not unseen language. No doctor/surgeon/nurse/drug/hospital vocabulary. '
-        'OOD rejection is limited to no-sign detection; false-acceptance rate is unmeasured. '
+        'CLOSED SET: 100 ISL-CSLTR sentences; signer independence is unverified. '
+        'Historical scores use held-out takes of the same sentences, and CTC targets '
+        'were derived from English rather than verified ISL glosses. '
+        'Real-world meaning preservation and unknown-sign coverage are unmeasured. '
         'Output is an unverified draft until the signer confirms it; device-unverified.',
   ),
   ModelRegistryEntry(
@@ -608,12 +616,13 @@ final experimentReportsProvider = FutureProvider<List<ExperimentReport>>((ref) a
     ) as Map<String, dynamic>;
     final metrics = raw['metrics'] as Map<String, dynamic>? ?? const {};
     final split = raw['split'] as Map<String, dynamic>? ?? const {};
-    final bleu4 = (metrics['test_hands_only_bleu4'] as num?)?.toDouble() ??
-        (raw['macro_f1'] as num?)?.toDouble() ??
-        0.0;
-    final exactAcc = (metrics['test_hands_only_exact_acc'] as num?)?.toDouble() ??
-        (raw['accuracy'] as num?)?.toDouble() ??
-        0.0;
+    final bleuValue = metrics['test_hands_only_bleu4'];
+    final exactValue = metrics['test_hands_only_exact_acc'];
+    if (bleuValue is! num || exactValue is! num) {
+      throw const FormatException('Continuous report is missing take-split metrics');
+    }
+    final bleu4 = bleuValue.toDouble();
+    final exactAcc = exactValue.toDouble();
     final enVocabSize = (metrics['en_vocab_size'] as num?)?.toInt() ?? 0;
     reports.add(
       ExperimentReport(
@@ -626,8 +635,13 @@ final experimentReportsProvider = FutureProvider<List<ExperimentReport>>((ref) a
             raw['dataset_source'] as String? ?? 'ISL-CSLTR (CC BY 4.0)',
         accuracy: exactAcc,
         macroF1: bleu4,
-        secondaryMetricLabel: 'BLEU-4',
-        classCountOverride: enVocabSize > 0 ? enVocabSize : 100,
+        primaryMetricLabel: 'Take-split exact match',
+        secondaryMetricLabel: 'Take-split BLEU-4',
+        classCountLabel: 'English tokens',
+        splitDescription: 'recording takes; signer independence unverified',
+        evaluationNote: 'Historical take-split results only. CTC targets were derived '
+            'from English; gloss WER and signer-independent accuracy are not verified.',
+        classCountOverride: enVocabSize,
         trainSamples: split['train_samples'] as int? ?? 0,
         valSamples: split['val_samples'] as int? ?? 0,
         testSamples: split['test_samples'] as int? ?? 0,
@@ -689,8 +703,19 @@ class ResearchLabScreen extends ConsumerWidget {
             'version': r.version,
             'input_size': r.inputSize,
             'class_count': r.displayClassCount,
-            'accuracy': r.accuracy,
-            'macro_f1': r.macroF1,
+            'class_count_label': r.classCountLabel,
+            if (r.primaryMetricLabel == 'Accuracy') 'accuracy': r.accuracy,
+            if (r.primaryMetricLabel != 'Accuracy') 'reported_primary_metric': {
+              'label': r.primaryMetricLabel,
+              'value': r.accuracy,
+            },
+            if (r.secondaryMetricLabel == 'Macro-F1') 'macro_f1': r.macroF1,
+            if (r.secondaryMetricLabel != 'Macro-F1') 'reported_secondary_metric': {
+              'label': r.secondaryMetricLabel,
+              'value': r.macroF1,
+            },
+            'split_description': r.splitDescription,
+            if (r.evaluationNote != null) 'evaluation_note': r.evaluationNote,
             if (r.recallAt1 != null) 'recall_at_1': r.recallAt1,
             if (r.recallAt5 != null) 'recall_at_5': r.recallAt5,
             'train_samples': r.trainSamples,
@@ -1035,7 +1060,7 @@ class ResearchLabScreen extends ConsumerWidget {
         children: [
           Text(report.name, style: theme.textTheme.titleLarge),
           Text(
-            '${report.version} · ${report.inputSize} inputs · ${report.displayClassCount} classes',
+            '${report.version} · ${report.inputSize} inputs · ${report.displayClassCount} ${report.classCountLabel}',
             style: theme.textTheme.bodySmall,
           ),
           if (report.trainedAt.isNotEmpty) ...[
@@ -1051,7 +1076,7 @@ class ResearchLabScreen extends ConsumerWidget {
           Row(
             children: [
               Expanded(
-                child: _metric(theme, 'Accuracy', '${(report.accuracy * 100).toStringAsFixed(2)}%'),
+                child: _metric(theme, report.primaryMetricLabel, '${(report.accuracy * 100).toStringAsFixed(2)}%'),
               ),
               Expanded(
                 child: _metric(
@@ -1077,9 +1102,13 @@ class ResearchLabScreen extends ConsumerWidget {
           const SizedBox(height: AppTokens.spaceM),
           Text(
             'Split: ${report.trainSamples} train / ${report.valSamples} validation / '
-            '${report.testSamples} test (signer-independent)',
+            '${report.testSamples} test (${report.splitDescription})',
             style: theme.textTheme.bodyMedium,
           ),
+          if (report.evaluationNote != null) ...[
+            const SizedBox(height: AppTokens.spaceXS),
+            Text(report.evaluationNote!, style: theme.textTheme.bodySmall),
+          ],
           const SizedBox(height: AppTokens.spaceM),
           Text(
             'Source: ${report.datasetSource}',

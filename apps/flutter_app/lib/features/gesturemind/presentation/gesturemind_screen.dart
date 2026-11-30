@@ -600,11 +600,11 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   segments: const [
                     ButtonSegment(
                       value: GestureIslEngine.openVocab,
-                      label: Text('Open-Vocab AI (Recommended)'),
+                      label: Text('Online visual model (Experimental)'),
                     ),
                     ButtonSegment(
                       value: GestureIslEngine.offline,
-                      label: Text('Offline (ISL-CSLTR 100-Sentence Demo)'),
+                      label: Text('Offline ISL-CSLTR model (Experimental)'),
                     ),
                   ],
                   selected: {
@@ -615,6 +615,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                         : GestureIslEngine.offline
                   },
                   onSelectionChanged: (selection) {
+                    _activeVideoService?.cancel();
                     _controller.setIslEngine(selection.first);
                     setSheetState(() {});
                   },
@@ -622,14 +623,26 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                 const SizedBox(height: 8),
                 Text(
                   _controller.islEngine == GestureIslEngine.openVocab
-                      ? 'Keyframes of visible signing are sent to your configured '
-                          'backend for open-vocabulary ISL translation. Results are '
-                          'drafts until you confirm them.'
-                      : 'The offline ISL-CSLTR demo recognises roughly 100 trained '
-                          'sentences only; other signs are held as Uncertain.',
+                      ? 'With session consent, keyframes are sent to your configured '
+                          'backend for experimental interpretation. Review every draft.'
+                      : 'This experimental model was trained on a limited set of '
+                          'sentences. Its real-world accuracy is not established.',
                   style: theme.textTheme.bodySmall,
                 ),
                 if (_controller.islEngine == GestureIslEngine.openVocab) ...[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('I consent to online sign-frame processing'),
+                    subtitle: const Text(
+                      'Allows this session to send signing frames to the configured backend.',
+                    ),
+                    value: _controller.cloudConsent,
+                    onChanged: (value) {
+                      if (!value) _activeVideoService?.cancel();
+                      _controller.setCloudConsent(value);
+                      setSheetState(() {});
+                    },
+                  ),
                   TextField(
                     decoration: const InputDecoration(
                       labelText: 'Backend address',
@@ -2685,7 +2698,8 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     final sub = predState.liveSubtitle;
     final (badgeLabel, badgeTone) = _subtitleStatusBadge(sub);
     final transcript = _controller.conversationTranscript;
-    final hasSpeakable = sub.isSpeakable || transcript.isNotEmpty;
+    final hasSpeakable = sub.isSpeakable ||
+        (!sub.hasText && transcript.any((entry) => entry.confirmed));
     final currentText = sub.englishText.trim();
 
     return Column(
@@ -2710,8 +2724,10 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   StatusPill(label: badgeLabel, tone: badgeTone),
                   StatusPill(
                     label: _controller.islEngine == GestureIslEngine.offline
-                        ? 'Engine: Offline (Limited)'
-                        : 'Engine: Open-Vocab AI',
+                        ? (_controller.continuousTranslationService.isAvailable
+                            ? 'Engine: ${_controller.continuousTranslationService.modelVersion ?? 'ISL-CSLTR'} (Experimental)'
+                            : 'Engine: Offline model unavailable')
+                        : 'Engine: ${sub.modelVersion ?? 'Online visual model'}',
                     tone: _controller.islEngine == GestureIslEngine.offline
                         ? StatusTone.neutral
                         : StatusTone.info,
@@ -2829,7 +2845,9 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                     label: 'Confirm sentence',
                     icon: Icons.check,
                     onPressed:
-                        sub.hasText && sub.status != SubtitleStatus.uncertain
+                        sub.hasText &&
+                                sub.status != SubtitleStatus.uncertain &&
+                                sub.status != SubtitleStatus.confirmed
                             ? () => _controller.confirmCurrentSubtitle()
                             : null,
                   ),
@@ -3048,8 +3066,14 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
     _activeVideoService?.cancel();
     final useOpenVocab =
         _controller.islEngine != GestureIslEngine.offline;
+    if (useOpenVocab && !_controller.cloudConsent) {
+      setState(() => _videoError =
+          'Enable session consent in Translation Engine settings first.');
+      return;
+    }
     final service = RecordedVideoTranslationService(
       translationService: _controller.continuousTranslationService,
+      cloudConsent: () => _controller.cloudConsent,
       openVocabService: useOpenVocab
           ? OpenVocabIslService(
               baseUrl: _controller.cloudBaseUrl,

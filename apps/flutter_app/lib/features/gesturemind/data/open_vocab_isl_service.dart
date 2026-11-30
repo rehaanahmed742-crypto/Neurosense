@@ -208,11 +208,20 @@ class OpenVocabIslService {
     required List<Uint8List> frames,
     required List<int> timestampsMs,
     List<String> previousEnglish = const [],
+    String mimeType = 'image/png',
   }) async {
     if (frames.isEmpty || frames.length != timestampsMs.length) {
       throw const OpenVocabIslException('invalid_frame_sequence');
     }
-    // Keyframes are 512px JPEGs; cap the request at the backend limit.
+    if (mimeType != 'image/png' && mimeType != 'image/jpeg') {
+      throw const OpenVocabIslException('invalid_frame_mime');
+    }
+    for (var i = 0; i < timestampsMs.length; i++) {
+      if (timestampsMs[i] < 0 || (i > 0 && timestampsMs[i] <= timestampsMs[i - 1])) {
+        throw const OpenVocabIslException('invalid_frame_sequence');
+      }
+    }
+    // The live camera supplies PNGs; local video supplies JPEG keyframes.
     if (frames.length > 6) {
       throw const OpenVocabIslException('too_many_frames');
     }
@@ -224,7 +233,7 @@ class OpenVocabIslService {
           for (var i = 0; i < frames.length; i++)
             {
               'data': base64Encode(frames[i]),
-              'mime': 'image/png',
+              'mime': mimeType,
               'timestamp_ms': timestampsMs[i],
             }
         ],

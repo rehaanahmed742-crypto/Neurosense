@@ -5,15 +5,10 @@ Sources:
 - `datasets/raw/isl_csltr_features/dataset_metadata.csv` + `.npy` MediaPipe Holistic
   `(T, 258)` pose+hands recordings (CC BY 4.0, Elakkiya & Natarajan / axijit mirror).
 
-Split protocol:
-- Drops verified corrupted/polarity-inverted recordings (`< 3` active hand frames or
-  explicit filename/label contradiction such as `CAN_I_HELP_YOU_cannot help.npy`).
-- Uses variant/recording-grouped deterministic splitting per sentence:
-  - Recording group index `0` per sentence -> `test` (~100 strictly held-out recordings)
-  - Recording group index `1` per sentence -> `val` (~100 held-out recordings)
-  - Remaining recording groups per sentence -> `train` (~480 recordings)
-  Wait: variant keys come from the recording filename suffix (`MVI_*`, `(1)..(8)`, bare),
-  so test recordings are distinct takes/signers never seen in `train` or `val`.
+The source CSV contains only filenames and English sentences. It does not
+establish signer identity or ISL glosses. A separately verified annotation
+manifest is mandatory; filename suffixes and English words are never used as
+substitutes for signer identity or gloss labels.
 """
 
 from __future__ import annotations
@@ -33,7 +28,6 @@ sys.path.insert(0, str(ROOT / "engines" / "python"))
 
 import numpy as np  # noqa: E402
 
-from neurosense_isl.continuous_pipeline import verify_signer_independent_splits  # noqa: E402
 from neurosense_isl.landmarks import HandObservation  # noqa: E402
 from neurosense_isl.multimodal_features import (  # noqa: E402
     UpperBodyPoseObservation,
@@ -44,83 +38,54 @@ from neurosense_isl.multimodal_features import (  # noqa: E402
 RAW_DIR = ROOT / "datasets" / "raw" / "isl_csltr_features"
 OUT_PATH = ROOT / "datasets" / "processed" / "isl_continuous_sentences.jsonl"
 
-_QUESTION_STARTERS = frozenset({
-    "are",
-    "can",
-    "could",
-    "do",
-    "does",
-    "did",
-    "had",
-    "have",
-    "how",
-    "is",
-    "shall",
-    "what",
-    "when",
-    "where",
-    "which",
-    "who",
-    "why",
-    "will",
-    "would",
-})
-
-
-def normalize_sentence_to_english(raw_sentence: str) -> tuple[str, tuple[str, ...]]:
-    """Normalize uppercase ISL-CSLTR sentence annotation to clean English + glosses."""
-    s = " ".join(raw_sentence.strip().upper().split())
-    replacements = {
-        "I DONT AGREE": "I DO NOT AGREE",
-        "NO NEED TO WORRY DONT WORRY": "NO NEED TO WORRY DO NOT WORRY",
-        "WHICH COLLEGESCHOOL ARE YOU FROM": "WHICH COLLEGE OR SCHOOL ARE YOU FROM",
-        "MY NAME IS XXXXXXXX": "MY NAME IS X",
-        "HE SHE IS MY FRIEND": "HE OR SHE IS MY FRIEND",
-        "I LIKE YOU I LOVE YOU": "I LIKE AND LOVE YOU",
-        "TURN ON LIGHT TURN OFF LIGHT": "TURN ON OR OFF THE LIGHT",
-        "TELL ME TRUTH": "TELL ME THE TRUTH",
-        "WHAT YOU WANT": "WHAT DO YOU WANT",
-        "I AM AGE": "I AM OF AGE",
-        "YOU DO ANYTHING I DO NOT CARE": "YOU DO ANYTHING, I DO NOT CARE",
-        "YOU NEED A MEDICINE TAKE THIS ONE": "YOU NEED MEDICINE, TAKE THIS ONE",
-    }
-    canon = replacements.get(s, s)
-    words = [w.strip(",.?!").lower() for w in canon.split() if w.strip(",.?!")]
-    if not words:
-        return "", ()
-
-    # Build clean capitalized English with appropriate terminal punctuation.
-    pretty = canon.lower().capitalize()
-    # Keep pronoun "I" capitalized cleanly.
-    pretty = re.sub(r"\bi\b", "I", pretty)
-    # Fix small punctuation clarity for compound phrases.
-    if canon == "NO NEED TO WORRY DO NOT WORRY":
-        pretty = "No need to worry, do not worry."
-    elif canon == "I AM FINE THANK YOU SIR":
-        pretty = "I am fine, thank you sir."
-    elif canon == "HI HOW ARE YOU":
-        pretty = "Hi, how are you?"
-    elif canon == "YOU DO ANYTHING, I DO NOT CARE":
-        pretty = "You do anything, I do not care."
-    elif canon == "YOU NEED MEDICINE, TAKE THIS ONE":
-        pretty = "You need medicine, take this one."
-    else:
-        punct = "?" if words[0] in _QUESTION_STARTERS or "how are you" in canon.lower() else "."
-        if not pretty.endswith((".", "?", "!")):
-            pretty += punct
-
-    glosses = tuple(words)
-    return pretty, glosses
-
-
 def global_take_id(filename: str) -> str:
-    """Extract global recording/signer-take identifier for leak-free split assignment."""
+    """Extract a filename take token for diagnostics, not signer identity."""
     stem = Path(filename).stem
     m = re.search(r"(\(\d+\)|MVI_\d+)$", stem, flags=re.IGNORECASE)
     if m:
         tok = m.group(1).lower()
         return "take_mvi" if tok.startswith("mvi_") else f"take_{tok}"
     return "take_bare"
+
+
+def load_verified_annotations(path: Path) -> dict[str, dict]:
+    """Load explicitly supplied signer and gloss annotations for each file.
+
+    The flags and provenance are supplied by the researcher; they cannot prove
+    the annotations correct and must be independently audited before training.
+    """
+    required = {"filename", "signer_id", "recording_id", "split", "glosses_json",
+                "signer_provenance", "gloss_provenance", "signer_id_verified", "glosses_verified"}
+    result: dict[str, dict] = {}
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh)
+        if not reader.fieldnames or not required.issubset(reader.fieldnames):
+            raise ValueError(f"annotation CSV requires {sorted(required)}")
+        for line, row in enumerate(reader, start=2):
+            filename = (row.get("filename") or "").strip()
+            if not filename or filename in result or Path(filename).name != filename:
+                raise ValueError(f"line {line}: invalid or duplicate filename")
+            signer = (row.get("signer_id") or "").strip()
+            recording = (row.get("recording_id") or "").strip()
+            split = (row.get("split") or "").strip()
+            signer_source = (row.get("signer_provenance") or "").strip()
+            gloss_source = (row.get("gloss_provenance") or "").strip()
+            if (not signer or not recording or split not in {"train", "val", "test"}
+                    or not signer_source or not gloss_source
+                    or (row.get("signer_id_verified") or "").strip().lower() != "true"
+                    or (row.get("glosses_verified") or "").strip().lower() != "true"):
+                raise ValueError(f"line {line}: missing verified signer, recording, split or provenance")
+            try:
+                glosses = json.loads(row.get("glosses_json") or "")
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"line {line}: invalid glosses_json") from exc
+            if not isinstance(glosses, list) or not glosses or any(not isinstance(x, str) or not x.strip() for x in glosses):
+                raise ValueError(f"line {line}: glosses_json must be a nonempty string array")
+            result[filename] = {"signer_id": signer, "recording_id": recording, "split": split,
+                                "glosses": [x.strip() for x in glosses],
+                                "signer_provenance": signer_source, "gloss_provenance": gloss_source,
+                                "signer_id_verified": True, "glosses_verified": True}
+    return result
 
 
 def extract_115_sequence(
@@ -193,11 +158,25 @@ def main() -> int:
     parser.add_argument("--raw-dir", type=Path, default=RAW_DIR)
     parser.add_argument("--out", type=Path, default=OUT_PATH)
     parser.add_argument("--max-frames", type=int, default=64)
+    parser.add_argument("--annotations", type=Path, required=True,
+                        help="CSV with independently verified signer, recording, split and gloss metadata")
     args = parser.parse_args()
+    if args.max_frames < 4:
+        print("[error] max-frames must be at least 4", file=sys.stderr)
+        return 2
 
     meta_path = args.raw_dir / "dataset_metadata.csv"
     if not meta_path.is_file():
         print(f"[error] Missing {meta_path}", file=sys.stderr)
+        return 2
+    if args.out.exists():
+        print(f"[output_exists] Refusing to overwrite {args.out}", file=sys.stderr)
+        return 2
+
+    try:
+        annotations = load_verified_annotations(args.annotations)
+    except (OSError, ValueError) as exc:
+        print(f"[invalid_annotations] {exc}", file=sys.stderr)
         return 2
 
     with meta_path.open("r", encoding="utf-8") as fh:
@@ -205,29 +184,49 @@ def main() -> int:
 
     by_english: dict[str, list[tuple[str, str]]] = defaultdict(list)
     dropped_polarity = 0
+    source_filenames: set[str] = set()
     for row in raw_rows:
         fn = row["filename"].strip()
+        if fn in source_filenames:
+            print(f"[duplicate_source_filename] {fn}", file=sys.stderr)
+            return 2
+        source_filenames.add(fn)
         raw_sent = row["sentence"].strip()
         low = fn.lower()
         # Drop verified filename/label contradiction (`CAN_I_HELP_YOU_cannot help.npy`).
         if "cannot" in low and "not" not in raw_sent.lower():
             dropped_polarity += 1
             continue
-        english, glosses = normalize_sentence_to_english(raw_sent)
-        if not english or not glosses:
-            continue
+        english = " ".join(raw_sent.split())
+        if not english or fn not in annotations:
+            print(f"[missing_annotation] {fn}", file=sys.stderr)
+            return 2
         by_english[english].append((fn, raw_sent))
+
+    referenced = {fn for items in by_english.values() for fn, _ in items}
+    if set(annotations) - source_filenames:
+        print("[invalid_annotations] Annotation rows not present in source metadata", file=sys.stderr)
+        return 2
+    for key in ("signer_id", "recording_id"):
+        split_by_id: dict[str, set[str]] = defaultdict(set)
+        for fn in referenced:
+            annotation = annotations[fn]
+            split_by_id[annotation[key]].add(annotation["split"])
+        if any(len(splits) > 1 for splits in split_by_id.values()):
+            print(f"[split_leakage] {key} occurs in multiple splits", file=sys.stderr)
+            return 2
+    if {annotations[fn]["split"] for fn in referenced} != {"train", "val", "test"}:
+        print("[invalid_annotations] All three splits must be present", file=sys.stderr)
+        return 2
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     written = 0
     dropped_short = 0
     split_counts: Counter[str] = Counter()
 
-    records_for_check = []
-    with args.out.open("w", encoding="utf-8") as out_fh:
+    with args.out.open("x", encoding="utf-8") as out_fh:
         for sent_idx, (english, items) in enumerate(sorted(by_english.items())):
             items_sorted = sorted(items, key=lambda x: x[0])
-            _, glosses = normalize_sentence_to_english(items_sorted[0][1])
 
             for rank, (fn, raw_sent) in enumerate(items_sorted):
                 npy_path = args.raw_dir / fn
@@ -239,22 +238,13 @@ def main() -> int:
                     dropped_short += 1
                     continue
 
-                take = global_take_id(fn)
-                if take == "take_(3)":
-                    split = "test"
-                elif take == "take_(4)":
-                    split = "val"
-                else:
-                    split = "train"
-
+                annotation = annotations[fn]
+                split = annotation["split"]
                 rec_id = f"islcsltr_{sent_idx:03d}_{rank:02d}"
-                signer_id = take
                 record = {
                     "record_id": rec_id,
-                    "signer_id": signer_id,
-                    "split": split,
+                    **annotation,
                     "english": english,
-                    "glosses": list(glosses),
                     "frames": frames,
                     "timestamps_ms": timestamps_ms,
                     "boundaries_ms": [[timestamps_ms[0], timestamps_ms[-1]]],
@@ -264,7 +254,6 @@ def main() -> int:
                 out_fh.write(json.dumps(record) + "\n")
                 written += 1
                 split_counts[split] += 1
-                records_for_check.append((rec_id, signer_id, split))
 
     print(
         f"Prepared {written} continuous ISL records -> {args.out} "

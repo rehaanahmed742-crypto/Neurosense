@@ -38,6 +38,49 @@ Map<String, dynamic> response(String english) => {
     };
 
 void main() {
+  test('online video processing refuses requests without session consent', () async {
+    final temp = await Directory.systemTemp.createTemp('isl_video_consent_test');
+    final file = File('${temp.path}/clip.mp4');
+    await file.writeAsBytes([1]);
+    addTearDown(() => temp.delete(recursive: true));
+    var requests = 0;
+    final service = RecordedVideoTranslationService(
+      translationService: ContinuousIslTranslationService(),
+      keyframeSource: FakeKeyframeSource(),
+      openVocabService: OpenVocabIslService(
+        poster: (_, __, ___) async {
+          requests++;
+          return jsonEncode(response('Where is the station?'));
+        },
+      ),
+    );
+    await expectLater(service.processVideo(file.path), throwsStateError);
+    expect(requests, 0);
+  });
+
+  test('revoking video consent prevents later windows from being sent', () async {
+    final temp = await Directory.systemTemp.createTemp('isl_video_revoke_test');
+    final file = File('${temp.path}/clip.mp4');
+    await file.writeAsBytes([1]);
+    addTearDown(() => temp.delete(recursive: true));
+    var consent = true;
+    var requests = 0;
+    final service = RecordedVideoTranslationService(
+      translationService: ContinuousIslTranslationService(),
+      keyframeSource: FakeKeyframeSource(),
+      cloudConsent: () => consent,
+      openVocabService: OpenVocabIslService(
+        poster: (_, __, ___) async {
+          requests++;
+          consent = false;
+          return jsonEncode(response('Where is the station?'));
+        },
+      ),
+    );
+    await expectLater(service.processVideo(file.path), throwsStateError);
+    expect(requests, 1);
+  });
+
   test('recorded video uses the same open-vocab pipeline and dedupes windows',
       () async {
     final temp = await Directory.systemTemp.createTemp('isl_video_test');
@@ -48,10 +91,13 @@ void main() {
     var requests = 0;
     final service = RecordedVideoTranslationService(
       translationService: ContinuousIslTranslationService(),
+      cloudConsent: () => true,
       keyframeSource: FakeKeyframeSource(),
       openVocabService: OpenVocabIslService(
         poster: (path, headers, body) async {
           requests++;
+          final frames = (jsonDecode(body) as Map<String, dynamic>)['frames'] as List<dynamic>;
+          expect((frames.first as Map<String, dynamic>)['mime'], 'image/jpeg');
           return jsonEncode(response('Where is the station?'));
         },
       ),

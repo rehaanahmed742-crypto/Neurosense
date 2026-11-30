@@ -238,6 +238,11 @@ def _evaluate_subset(
             {
                 "record_id": rec.record_id,
                 "signer_id": rec.signer_id,
+                "recording_id": rec.recording_id,
+                "signer_id_verified": rec.signer_id_verified,
+                "signer_provenance": rec.signer_provenance,
+                "glosses_verified": rec.glosses_verified,
+                "gloss_provenance": rec.gloss_provenance,
                 "reference_english": rec.english,
                 "hypothesis_english": hyp_en,
                 "seq_confidence": round(out["seq_confidence"], 4),
@@ -263,6 +268,29 @@ def _evaluate_subset(
 
 
 def train_and_export(args: argparse.Namespace) -> int:
+    records = load_continuous_jsonl(args.dataset)
+    split_report = verify_signer_independent_splits(records)
+    if not split_report["leak_free"]:
+        print(f"[unverified_splits] {split_report}", file=sys.stderr)
+        return 3
+    if split_report["unverified_gloss_count"]:
+        print(f"[unverified_glosses] {split_report['unverified_gloss_count']} records", file=sys.stderr)
+        return 3
+    if args.include50 is not None:
+        print("[unverified_auxiliary_signers] INCLUDE-50 needs a cross-dataset signer audit before use.", file=sys.stderr)
+        return 3
+    if not args.dataset_license or any(r.source_dataset in ("", "unknown") for r in records):
+        print("[missing_provenance] Supply a dataset license and source_dataset for each record.", file=sys.stderr)
+        return 3
+    output_paths = (args.manifest_out, args.asset_out, args.report_out, args.pred_out, args.parity_out)
+    if len({p.resolve() for p in output_paths}) != len(output_paths):
+        print("[output_collision] Output paths must be distinct.", file=sys.stderr)
+        return 3
+    existing_outputs = [p for p in output_paths if p.exists()]
+    if existing_outputs:
+        print(f"[output_exists] Refusing to overwrite artifacts: {existing_outputs}", file=sys.stderr)
+        return 3
+
     import torch
     import torch.nn.functional as F
 
@@ -270,12 +298,7 @@ def train_and_export(args: argparse.Namespace) -> int:
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     rng = random.Random(args.seed)
-
-    records = load_continuous_jsonl(args.dataset)
-    split_report = verify_signer_independent_splits(records)
-    if not split_report["leak_free"]:
-        print(f"[split_leakage] {split_report}", file=sys.stderr)
-        return 3
+    dataset_summary = ", ".join(sorted({r.source_dataset for r in records}))
 
     train_recs = [r for r in records if r.split == "train"]
     val_recs = [r for r in records if r.split == "val"]
@@ -284,10 +307,9 @@ def train_and_export(args: argparse.Namespace) -> int:
         print(f"[error] Need non-empty train/val/test splits: {split_report}", file=sys.stderr)
         return 4
 
-    inc_clips = _load_include50_split_clips(args.include50)
+    inc_clips = {"train": [], "val": [], "test": []}
     print(
-        f"[data] ISL-CSLTR train={len(train_recs)} val={len(val_recs)} test={len(test_recs)} | "
-        f"INCLUDE-50 train={len(inc_clips['train'])} test={len(inc_clips['test'])}",
+        f"[data] {dataset_summary}: train={len(train_recs)} val={len(val_recs)} test={len(test_recs)}",
         flush=True,
     )
 
@@ -476,7 +498,7 @@ def train_and_export(args: argparse.Namespace) -> int:
                 en_vocab=en_vocab,
                 metrics={},
                 dataset_summary="temp",
-                license_tag="CC BY 4.0",
+                license_tag=args.dataset_license,
                 max_frames=args.max_frames,
                 beam_width=args.beam_width,
             )
@@ -511,8 +533,8 @@ def train_and_export(args: argparse.Namespace) -> int:
         ctc_vocab=ctc_vocab,
         en_vocab=en_vocab,
         metrics={},
-        dataset_summary="ISL-CSLTR (100 spoken sentences, CC BY 4.0) + INCLUDE-50 train CTC",
-        license_tag="CC BY 4.0",
+        dataset_summary=dataset_summary,
+        license_tag=args.dataset_license,
         max_frames=args.max_frames,
         beam_width=args.beam_width,
     )
@@ -584,21 +606,19 @@ def train_and_export(args: argparse.Namespace) -> int:
         ctc_vocab=ctc_vocab,
         en_vocab=en_vocab,
         metrics=metrics_payload,
-        dataset_summary=(
-            "ISL-CSLTR continuous sentence landmarks (100 spoken sentences, 684 clean recordings, CC BY 4.0) "
-            "+ INCLUDE-50 train CTC stream regularization (50 words, CC BY 4.0)"
-        ),
-        license_tag="CC BY 4.0",
+        dataset_summary=dataset_summary,
+        license_tag=args.dataset_license,
         max_frames=args.max_frames,
         beam_width=args.beam_width,
     )
 
     for out_path in (args.manifest_out, args.asset_out):
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(final_manifest), encoding="utf-8")
+        with out_path.open("x", encoding="utf-8") as fh:
+            json.dump(final_manifest, fh)
 
     args.pred_out.parent.mkdir(parents=True, exist_ok=True)
-    with args.pred_out.open("w", encoding="utf-8") as fh:
+    with args.pred_out.open("x", encoding="utf-8") as fh:
         for row in test_hands["predictions"]:
             fh.write(json.dumps(row) + "\n")
 
@@ -609,22 +629,20 @@ def train_and_export(args: argparse.Namespace) -> int:
         "model_version": args.model_version,
         "feature_schema": "isl-multimodal-holistic-v1",
         "feature_transform": FEATURE_TRANSFORM_V2,
-        "data_is_synthetic": False,
+        "data_is_synthetic": None,
         "dataset_source": final_manifest["dataset"],
-        "license": "CC BY 4.0",
+        "license": args.dataset_license,
         "trained_at": trained_at,
         "model_bytes": args.asset_out.stat().st_size,
         "split": {
-            "strategy": "global_recording_take_isolation",
+            "strategy": "declared_signer_and_recording_isolation",
             "train_samples": len(train_recs),
             "val_samples": len(val_recs),
             "test_samples": len(test_recs),
-            "test_take": "take_(3)",
-            "val_take": "take_(4)",
         },
         "metrics": metrics_payload,
-        "accuracy": round(test_hands["exact_sentence_accuracy"], 4),
-        "macro_f1": round(test_hands["bleu4"], 4),
+        "accuracy": None,
+        "macro_f1": None,
         "classes": [],
         "confusion_matrix": [],
         "history": {
@@ -633,7 +651,8 @@ def train_and_export(args: argparse.Namespace) -> int:
             "val_holistic_exact_acc": history_val_acc,
         },
     }
-    args.report_out.write_text(json.dumps(report_payload, indent=2), encoding="utf-8")
+    with args.report_out.open("x", encoding="utf-8") as fh:
+        json.dump(report_payload, fh, indent=2)
 
     # Cross-language parity fixture (unseen test recordings: holistic, hands-only, >64 resampled)
     parity_cases = []
@@ -655,7 +674,8 @@ def train_and_export(args: argparse.Namespace) -> int:
             }
         )
     args.parity_out.parent.mkdir(parents=True, exist_ok=True)
-    args.parity_out.write_text(json.dumps({"cases": parity_cases}, indent=2), encoding="utf-8")
+    with args.parity_out.open("x", encoding="utf-8") as fh:
+        json.dump({"cases": parity_cases}, fh, indent=2)
 
     print("=== FINAL CONTINUOUS ISL TEST REPORT ===")
     print(json.dumps(metrics_payload, indent=2))
@@ -666,13 +686,14 @@ def train_and_export(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate & train continuous ISL translator.")
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
-    parser.add_argument("--include50", type=Path, default=INCLUDE50_JSONL)
+    parser.add_argument("--include50", type=Path, default=None)
     parser.add_argument("--manifest-out", type=Path, default=DEFAULT_MANIFEST_OUT)
     parser.add_argument("--asset-out", type=Path, default=DEFAULT_ASSET_OUT)
     parser.add_argument("--report-out", type=Path, default=DEFAULT_REPORT_OUT)
     parser.add_argument("--pred-out", type=Path, default=DEFAULT_PRED_OUT)
     parser.add_argument("--parity-out", type=Path, default=DEFAULT_PARITY_OUT)
     parser.add_argument("--model-version", default="isl-continuous-translator-v1")
+    parser.add_argument("--dataset-license", help="Verified license for the selected dataset")
     parser.add_argument("--train", action="store_true")
     parser.add_argument("--epochs", type=int, default=160)
     parser.add_argument("--batch-size", type=int, default=16)
@@ -700,7 +721,10 @@ def main() -> int:
         records = load_continuous_jsonl(args.dataset)
         split_report = verify_signer_independent_splits(records)
         if not split_report["leak_free"]:
-            print(f"[split_leakage] Signer/record overlap detected: {split_report}", file=sys.stderr)
+            print(f"[unverified_splits] {split_report}", file=sys.stderr)
+            return 3
+        if split_report["unverified_gloss_count"]:
+            print(f"[unverified_glosses] {split_report['unverified_gloss_count']} records", file=sys.stderr)
             return 3
         print(
             f"[validated] {len(records)} continuous ISL records "

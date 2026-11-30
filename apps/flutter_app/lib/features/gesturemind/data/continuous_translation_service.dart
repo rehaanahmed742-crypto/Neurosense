@@ -54,11 +54,7 @@ class LiveSubtitleState {
   final String? statusDetail;
 
   bool get hasText => englishText.trim().isNotEmpty;
-  bool get isSpeakable =>
-      hasText &&
-      (status == SubtitleStatus.finalized ||
-          status == SubtitleStatus.userCorrected ||
-          status == SubtitleStatus.confirmed);
+  bool get isSpeakable => hasText && status == SubtitleStatus.confirmed;
 
   @override
   bool operator ==(Object other) {
@@ -1810,11 +1806,32 @@ class ContinuousNeuralTranslatorBackend implements ContinuousTranslationBackend 
     }
 
     final out = forwardDetailedForTest(active);
+    return selectDecodedResult(
+      out: out,
+      observedTokens: observedTokens,
+      isPartial: isPartial,
+      threshold: threshold,
+      modelVersion: modelVersion,
+    );
+  }
+
+  /// Gloss recognition and English translation are separate model outputs.
+  /// A confident CTC sequence alone is never an English sentence.
+  @visibleForTesting
+  static ContinuousTranslationResult selectDecodedResult({
+    required ContinuousNeuralDebugResult out,
+    required List<String> observedTokens,
+    required bool isPartial,
+    required double threshold,
+    required String modelVersion,
+  }) {
     final mergedTokens = out.ctcTokens.isNotEmpty
         ? out.ctcTokens
         : observedTokens;
 
-    if (out.english.isNotEmpty && out.seqConfidence >= threshold) {
+    if (out.english.isNotEmpty &&
+        out.seqConfidence.isFinite &&
+        out.seqConfidence >= threshold) {
       return ContinuousTranslationResult(
         englishText: out.english,
         signTokens: mergedTokens,
@@ -1826,30 +1843,20 @@ class ContinuousNeuralTranslatorBackend implements ContinuousTranslationBackend 
       );
     }
 
-    if (out.ctcTokens.length >= 2 && out.ctcConfidence >= threshold) {
-      final phrased = detokenizeEnglishTokens(out.ctcTokens);
-      return ContinuousTranslationResult(
-        englishText: phrased,
-        signTokens: out.ctcTokens,
-        confidence: out.ctcConfidence,
-        isUncertain: false,
-        isPartial: isPartial,
-        modelVersion: modelVersion,
-        encMean: out.encMeanFull,
-      );
-    }
-
-    final bestConf = math.max(out.seqConfidence, out.ctcConfidence);
+    final seqConf = out.seqConfidence.isFinite ? out.seqConfidence : 0.0;
+    final ctcConf = out.ctcConfidence.isFinite ? out.ctcConfidence : 0.0;
     return ContinuousTranslationResult(
       englishText: isPartial
           ? TranslationSanityGuard.partialRecognitionMessage
           : TranslationSanityGuard.unsupportedSigningMessage,
       signTokens: mergedTokens,
-      confidence: bestConf,
+      confidence: seqConf,
       isUncertain: true,
       isPartial: isPartial,
       modelVersion: modelVersion,
-      uncertaintyReason: 'below_confidence_threshold',
+      uncertaintyReason: out.ctcTokens.isNotEmpty && ctcConf >= threshold
+          ? 'gloss_only_no_translation'
+          : 'below_confidence_threshold',
     );
   }
 }

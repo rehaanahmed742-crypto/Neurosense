@@ -27,6 +27,7 @@ def evaluate_predictions_jsonl(path: Path) -> dict[str, object]:
     total_edits = 0
     total_ref_tokens = 0
     total_sub = total_del = total_ins = 0
+    gloss_references_verified = True
 
     with path.open("r", encoding="utf-8") as fh:
         for raw in fh:
@@ -36,6 +37,10 @@ def evaluate_predictions_jsonl(path: Path) -> dict[str, object]:
             row = json.loads(stripped)
             ref_sentences.append(str(row["reference_english"]))
             hyp_sentences.append(str(row["hypothesis_english"]))
+            if (row.get("glosses_verified") is not True
+                    or not str(row.get("gloss_provenance") or "").strip()
+                    or not row.get("reference_glosses")):
+                gloss_references_verified = False
             wb = wer_breakdown(row.get("reference_glosses", []), row.get("hypothesis_glosses", []))
             total_edits += wb.substitutions + wb.deletions + wb.insertions
             total_ref_tokens += wb.reference_length
@@ -48,10 +53,12 @@ def evaluate_predictions_jsonl(path: Path) -> dict[str, object]:
 
     return {
         "samples": len(ref_sentences),
-        "gloss_wer": (total_edits / total_ref_tokens) if total_ref_tokens else 0.0,
-        "substitutions": total_sub,
-        "deletions": total_del,
-        "insertions": total_ins,
+        "gloss_wer": (total_edits / total_ref_tokens) if gloss_references_verified and total_ref_tokens else None,
+        "substitutions": total_sub if gloss_references_verified else None,
+        "deletions": total_del if gloss_references_verified else None,
+        "insertions": total_ins if gloss_references_verified else None,
+        "gloss_reference_status": "declared_verified" if gloss_references_verified else "unverified",
+        "signer_independence": "not_checked",
         "bleu4": compute_bleu(ref_sentences, hyp_sentences),
         "chrf": compute_chrf(ref_sentences, hyp_sentences),
         "semantic_preservation": evaluate_semantic_preservation(ref_sentences, hyp_sentences),

@@ -1123,13 +1123,19 @@ void main() {
     controller.finishCurrentUtterance();
     expect(controller.liveSubtitle.status, SubtitleStatus.finalized);
     expect(controller.conversationTranscript, isEmpty);
+    expect(await controller.speakCurrentOrConfirmedTranslation(), isFalse);
     expect(spoken, isEmpty);
 
     controller.editCurrentSubtitle('Please bring me water.');
     expect(controller.liveSubtitle.status, SubtitleStatus.userCorrected);
+    expect(await controller.speakCurrentOrConfirmedTranslation(), isFalse);
     controller.confirmCurrentSubtitle(speak: true);
     await Future<void>.delayed(Duration.zero);
     expect(spoken, ['Please bring me water.']);
+    final turnsAfterConfirm = controller.bridgeTurns.length;
+    controller.confirmCurrentSubtitle();
+    expect(controller.bridgeTurns.length, turnsAfterConfirm);
+    expect(controller.conversationTranscript, hasLength(1));
 
     // Duplicate speak within cooldown is suppressed; after cooldown allowed.
     expect(await controller.speakCurrentOrConfirmedTranslation(), isFalse);
@@ -1160,6 +1166,37 @@ void main() {
     controller.setShowRawSignTokens(true);
     expect(controller.showRawSignTokens, isTrue);
 
+    controller.dispose();
+  });
+
+  test('online camera processing requires explicit session consent', () async {
+    final controller = GestureMindController(
+      continuousTranslationService: ContinuousIslTranslationService(
+        backend: _TestContinuousBackend(),
+      ),
+      initialMode: GestureRecognitionMode.islConversation,
+      cameraPermission: () async => true,
+      cameraEnumerator: () async => [frontCamera],
+      cameraFactory: (_) => FakeCameraSession(frontCamera),
+      landmarkerFactory: () async => FakeHandLandmarkerSession(),
+      poseLandmarkerFactory: () async => FakePoseLandmarkerSession(),
+    );
+    expect(controller.islEngine, GestureIslEngine.offline);
+    await controller.start();
+    controller.setIslEngine(GestureIslEngine.openVocab);
+    expect(controller.cloudProcessingActive, isFalse);
+    expect(await controller.finishCloudUtterance(), isFalse);
+    controller.processConversationInferenceForTest(
+      hands: [HandObservation.fromMediaPipe(uprightHand(), 'Right')],
+      timestampMs: 100,
+      observedTokens: const ['NEED', 'WATER'],
+    );
+    controller.finishCurrentUtterance();
+    expect(controller.liveSubtitle.hasText, isFalse);
+    controller.setCloudConsent(true);
+    expect(controller.cloudProcessingActive, isTrue);
+    controller.setCloudConsent(false);
+    expect(controller.cloudProcessingActive, isFalse);
     controller.dispose();
   });
 

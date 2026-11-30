@@ -126,5 +126,25 @@ void main() {
         throwsA(isA<OpenVocabIslException>()),
       );
     });
+
+    test('rejects out-of-order or repeated frame timestamps', () async {
+      var requests = 0;
+      final service = OpenVocabIslService(
+        poster: (_, __, ___) async {
+          requests++;
+          return jsonEncode(response());
+        },
+      );
+      for (final timestamps in [<int>[200, 100], <int>[100, 100]]) {
+        await expectLater(
+          service.translate(
+            frames: [Uint8List.fromList([1]), Uint8List.fromList([2])],
+            timestampsMs: timestamps,
+          ),
+          throwsA(isA<OpenVocabIslException>()),
+        );
+      }
+      expect(requests, 0);
+    });
   });
 }

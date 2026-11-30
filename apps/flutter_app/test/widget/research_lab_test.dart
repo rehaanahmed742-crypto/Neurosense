@@ -254,9 +254,20 @@ void main() {
     expect(aslProto.recallAt5, closeTo(0.442105, 1e-4));
 
     final islContinuous = reports.firstWhere((r) => r.version == 'isl-continuous-translator-v6');
-    expect(islContinuous.secondaryMetricLabel, 'BLEU-4');
+    expect(islContinuous.secondaryMetricLabel, 'Take-split BLEU-4');
+    expect(islContinuous.primaryMetricLabel, 'Take-split exact match');
+    expect(islContinuous.splitDescription, contains('signer independence unverified'));
+    expect(islContinuous.classCountLabel, 'English tokens');
+    expect(islContinuous.evaluationNote, contains('derived from English'));
     expect(islContinuous.accuracy, greaterThan(0.60));
     expect(islContinuous.macroF1, greaterThan(0.65));
+    final diagnostic = jsonDecode(ResearchLabScreen.buildDiagnosticJson(
+      reports: [islContinuous], bundledModels: const [], systemStatus: null,
+    )) as Map<String, dynamic>;
+    final report = (diagnostic['experiment_reports'] as List).single as Map<String, dynamic>;
+    expect(report.containsKey('accuracy'), isFalse);
+    expect(report.containsKey('macro_f1'), isFalse);
+    expect(report['split_description'], contains('signer independence unverified'));
   });
 
   test('neuroSenseModelRegistry reflects trained and bundled isl-continuous-translator-v6 metrics', () {
@@ -265,6 +276,8 @@ void main() {
     );
     expect(continuous.deploymentStatus, 'Trained & Experimental');
     expect(continuous.module, contains('Live ISL'));
-    expect(continuous.assetSummary, contains('74.44%'));
+    expect(continuous.limitations, contains('signer independence is unverified'));
+    expect(continuous.limitations, contains('derived from English'));
+    expect(continuous.assetSummary, isNot(contains('gloss WER')));
   });
 }

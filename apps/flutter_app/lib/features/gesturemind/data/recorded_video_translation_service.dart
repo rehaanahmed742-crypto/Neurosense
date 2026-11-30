@@ -113,27 +113,37 @@ abstract class LocalVideoLandmarkSource {
   });
 }
 
-/// Processes local ISL video files strictly on-device without uploading video.
+/// Processes local video on-device, or sends keyframes only with consent.
 class RecordedVideoTranslationService {
   RecordedVideoTranslationService({
     required ContinuousIslTranslationService translationService,
     LocalVideoLandmarkSource? videoSource,
     OpenVocabIslService? openVocabService,
     LocalVideoKeyframeSource? keyframeSource,
+    bool Function()? cloudConsent,
   })  : _translationService = translationService,
         _videoSource = videoSource,
         _openVocabService = openVocabService,
-        _keyframeSource = keyframeSource;
+        _keyframeSource = keyframeSource,
+        _cloudConsent = cloudConsent;
 
   final ContinuousIslTranslationService _translationService;
   final LocalVideoLandmarkSource? _videoSource;
   final OpenVocabIslService? _openVocabService;
   final LocalVideoKeyframeSource? _keyframeSource;
+  final bool Function()? _cloudConsent;
 
   bool _cancelled = false;
 
   void cancel() {
     _cancelled = true;
+    _openVocabService?.reset();
+  }
+
+  void _requireCloudConsent() {
+    if (!(_cloudConsent?.call() ?? false)) {
+      throw StateError('Online video interpretation requires session consent');
+    }
   }
 
   Future<RecordedVideoTranslationResult> processVideo(
@@ -155,6 +165,7 @@ class RecordedVideoTranslationService {
     // same endpoint and gate as camera frames, so accuracy can be benchmarked
     // on real ISL clips without camera glare or frame-rate mismatch.
     if (_openVocabService != null && _keyframeSource != null) {
+      _requireCloudConsent();
       return _processOpenVocabVideo(
         trimmed,
         onProgress: onProgress,
@@ -245,6 +256,7 @@ class RecordedVideoTranslationService {
       maxDimension: 512,
     );
     if (_cancelled) throw StateError('Video processing cancelled');
+    _requireCloudConsent();
     if (keyframes.isEmpty) {
       return RecordedVideoTranslationResult(
         videoPath: trimmed,
@@ -261,6 +273,7 @@ class RecordedVideoTranslationService {
     var previous = <String>[];
     while (start < keyframes.jpegFrames.length) {
       if (_cancelled) throw StateError('Video processing cancelled');
+      _requireCloudConsent();
       final end = start + windowSize < keyframes.jpegFrames.length
           ? start + windowSize
           : keyframes.jpegFrames.length;
@@ -268,7 +281,10 @@ class RecordedVideoTranslationService {
         frames: keyframes.jpegFrames.sublist(start, end),
         timestampsMs: keyframes.timestampsMs.sublist(start, end),
         previousEnglish: previous,
+        mimeType: 'image/jpeg',
       );
+      if (_cancelled) throw StateError('Video processing cancelled');
+      _requireCloudConsent();
       if (result.canUpdateDraft(previous)) {
         final text = result.english.trim();
         segments.add(

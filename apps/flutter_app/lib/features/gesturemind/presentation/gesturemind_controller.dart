@@ -559,9 +559,8 @@ class GestureMindController extends ChangeNotifier {
   bool autoSpeakConfirmedTranslation = false;
   bool experimentalSequenceAssist = false;
 
-  /// Open-vocabulary multimodal AI is the default engine. The offline
-  /// ISL-CSLTR model stays available as an explicit limited fallback.
-  GestureIslEngine islEngine = GestureIslEngine.openVocab;
+  /// The limited on-device model is the default; online processing needs consent.
+  GestureIslEngine islEngine = GestureIslEngine.offline;
   bool cloudConsent = false;
   String cloudBaseUrl = 'http://127.0.0.1:8001';
   String cloudToken = '';
@@ -917,10 +916,12 @@ class GestureMindController extends ChangeNotifier {
 
   LiveSubtitleState _idleOrUnavailableSubtitle() {
     if (islEngine == GestureIslEngine.openVocab) {
-      return const LiveSubtitleState(
+      return LiveSubtitleState(
         status: SubtitleStatus.idle,
         provenance: TranslationProvenance.cloudInterpretation,
-        statusDetail: 'Open-vocabulary AI ready — waiting for visible signing.',
+        statusDetail: cloudConsent
+            ? 'Online interpretation ready — waiting for visible signing.'
+            : 'Online interpretation requires consent in settings.',
       );
     }
     if (_continuousTranslationService.isAvailable) {
@@ -1280,6 +1281,10 @@ class GestureMindController extends ChangeNotifier {
   /// Manually finishes the active continuous utterance (accessible fallback).
   void finishCurrentUtterance() {
     if (_disposed) return;
+    if (islEngine != GestureIslEngine.offline) {
+      if (cloudProcessingActive) unawaited(finishCloudUtterance());
+      return;
+    }
     final hasContinuousBackend = _continuousTranslationService.isAvailable;
     final finalized = _continuousSegmenter.finishUtterance(
       timestampMs: _lastIslTimestamp > 0 ? _lastIslTimestamp : 0,
@@ -1422,7 +1427,9 @@ class GestureMindController extends ChangeNotifier {
   void confirmCurrentSubtitle({bool speak = false, double rate = 1.0}) {
     if (_disposed) return;
     final sub = liveSubtitle;
-    if (!sub.hasText || sub.status == SubtitleStatus.uncertain) return;
+    if (!sub.hasText ||
+        sub.status == SubtitleStatus.uncertain ||
+        sub.status == SubtitleStatus.confirmed) return;
     final provenance = sub.status == SubtitleStatus.userCorrected
         ? TranslationProvenance.userCorrected
         : TranslationProvenance.userConfirmed;
@@ -1477,6 +1484,11 @@ class GestureMindController extends ChangeNotifier {
       cancelCloudInterpretation();
     }
     _continuousGeneration++;
+    _continuousSegmenter.reset();
+    _multimodalBuffer.reset();
+    _lastBimanualForMotion = null;
+    _lastPartialTranslateAt = null;
+    signingPhase = ContinuousSigningPhase.idle;
     islEngine = engine;
     if (engine == GestureIslEngine.offline) {
       cancelCloudInterpretation();
@@ -1488,6 +1500,7 @@ class GestureMindController extends ChangeNotifier {
     } else {
       cloudStatus = 'cloud_engine_selected_consent_required';
     }
+    if (isConversationMode) liveSubtitle = _idleOrUnavailableSubtitle();
     _safeNotifyListeners();
   }
 
@@ -1499,6 +1512,9 @@ class GestureMindController extends ChangeNotifier {
     } else {
       _continuousGeneration++;
       cloudStatus = 'consent_granted';
+    }
+    if (isConversationMode && !liveSubtitle.hasText) {
+      liveSubtitle = _idleOrUnavailableSubtitle();
     }
     _safeNotifyListeners();
   }
@@ -1535,8 +1551,8 @@ class GestureMindController extends ChangeNotifier {
   bool get cloudProcessingActive =>
       status == GestureMindStatus.running &&
       isConversationMode &&
-      (_openVocabActive ||
-          (islEngine != GestureIslEngine.offline && cloudConsent));
+      islEngine != GestureIslEngine.offline &&
+      cloudConsent;
 
   /// Captures at most one downsampled frame per interval for cloud processing.
   /// Camera rendering is never blocked by this path.
@@ -1885,6 +1901,8 @@ class GestureMindController extends ChangeNotifier {
     if (liveSubtitle.isSpeakable) {
       return _speakGuardedSubtitle(liveSubtitle.englishText, rate: rate);
     }
+    // Do not speak an older message while a newer, unconfirmed draft is shown.
+    if (liveSubtitle.hasText) return false;
     // Only user-confirmed/edited entries may be spoken from history.
     // An unverified continuous-model draft is never spoken implicitly.
     for (final entry in _conversationTranscript.reversed) {
@@ -2849,7 +2867,7 @@ class GestureMindController extends ChangeNotifier {
 
     // Online modes must never replace an AI draft with a forced closed-set
     // prediction from the offline model.
-    if (cloudProcessingActive) return;
+    if (islEngine != GestureIslEngine.offline) return;
 
     if (seg.didFinalize) {
       if (autoFinalizeUtterances) {
@@ -3141,7 +3159,8 @@ class GestureMindController extends ChangeNotifier {
     if (_isSignLanguageMode) {
       if (isConversationMode) {
         final seq = _multimodalBuffer.sequence();
-        if (_continuousTranslationService.isAvailable &&
+        if (islEngine == GestureIslEngine.offline &&
+            _continuousTranslationService.isAvailable &&
             seq.validFrameCount >= 4) {
           final isPartial = liveSubtitle.status == SubtitleStatus.partial ||
               signingPhase != ContinuousSigningPhase.finalizedUtterance;

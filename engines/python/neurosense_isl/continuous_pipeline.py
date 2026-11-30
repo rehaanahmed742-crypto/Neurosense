@@ -41,6 +41,11 @@ class ContinuousSignRecord:
     timestamps_ms: tuple[int, ...]
     boundaries_ms: tuple[tuple[int, int], ...] = ()
     source_dataset: str = "unknown"
+    recording_id: str = ""
+    signer_id_verified: bool = False
+    signer_provenance: str = ""
+    glosses_verified: bool = False
+    gloss_provenance: str = ""
 
 
 @dataclass(frozen=True)
@@ -212,7 +217,7 @@ def compute_chrf(
 def evaluate_semantic_preservation(
     references: Sequence[str],
     hypotheses: Sequence[str],
-) -> dict[str, float]:
+) -> dict[str, float | None]:
     """Measure negation and number preservation across translated sentences."""
     if len(references) != len(hypotheses):
         raise ValueError("references and hypotheses must match length")
@@ -244,9 +249,9 @@ def evaluate_semantic_preservation(
 
     return {
         "negation_cases": float(neg_ref),
-        "negation_preservation_rate": (neg_preserved / neg_ref) if neg_ref else 1.0,
+        "negation_preservation_rate": (neg_preserved / neg_ref) if neg_ref else None,
         "number_tokens": float(num_ref),
-        "number_preservation_rate": (num_preserved / num_ref) if num_ref else 1.0,
+        "number_preservation_rate": (num_preserved / num_ref) if num_ref else None,
     }
 
 
@@ -300,8 +305,8 @@ def load_continuous_jsonl(
             if not stripped:
                 continue
             row = json.loads(stripped)
-            record_id = str(row["record_id"])
-            signer_id = str(row["signer_id"])
+            record_id = str(row.get("record_id") or "")
+            signer_id = str(row.get("signer_id") or "")
             split = str(row["split"])
             if split not in {"train", "val", "test"}:
                 raise ValueError(f"line {line_no}: invalid split '{split}'")
@@ -343,21 +348,43 @@ def load_continuous_jsonl(
                     timestamps_ms=timestamps,
                     boundaries_ms=boundaries,
                     source_dataset=str(row.get("source_dataset", "unknown")),
+                    recording_id=str(row.get("recording_id") or "").strip(),
+                    signer_id_verified=row.get("signer_id_verified") is True,
+                    signer_provenance=str(row.get("signer_provenance") or "").strip(),
+                    glosses_verified=row.get("glosses_verified") is True,
+                    gloss_provenance=str(row.get("gloss_provenance") or "").strip(),
                 )
             )
     return records
 
 
 def verify_signer_independent_splits(records: Iterable[ContinuousSignRecord]) -> dict[str, Any]:
-    """Verify zero record_id and zero signer_id overlap between train/val/test."""
+    """Check supplied provenance and split IDs; source claims require human audit."""
     signers_by_split: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
     ids_by_split: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
+    recordings_by_split: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
     counts = {"train": 0, "val": 0, "test": 0}
+    seen_ids: set[str] = set()
+    duplicate_ids: set[str] = set()
+    unverified_signers: list[str] = []
+    unverified_glosses: list[str] = []
+    missing_recordings: list[str] = []
 
     for rec in records:
         counts[rec.split] += 1
         signers_by_split[rec.split].add(rec.signer_id)
         ids_by_split[rec.split].add(rec.record_id)
+        recordings_by_split[rec.split].add(rec.recording_id)
+        if not rec.record_id.strip() or rec.record_id in seen_ids:
+            duplicate_ids.add(rec.record_id)
+        seen_ids.add(rec.record_id)
+        if not rec.signer_id.strip() or not rec.signer_id_verified or not rec.signer_provenance:
+            unverified_signers.append(rec.record_id)
+        if not rec.recording_id:
+            missing_recordings.append(rec.record_id)
+        if (not rec.glosses or any(not gloss.strip() for gloss in rec.glosses)
+                or not rec.glosses_verified or not rec.gloss_provenance):
+            unverified_glosses.append(rec.record_id)
 
     signer_overlap = {
         "train_val": sorted(signers_by_split["train"] & signers_by_split["val"]),
@@ -369,10 +396,22 @@ def verify_signer_independent_splits(records: Iterable[ContinuousSignRecord]) ->
         "train_test": sorted(ids_by_split["train"] & ids_by_split["test"]),
         "val_test": sorted(ids_by_split["val"] & ids_by_split["test"]),
     }
-    leak_free = not any(signer_overlap.values()) and not any(record_overlap.values())
+    recording_overlap = {
+        "train_val": sorted((recordings_by_split["train"] & recordings_by_split["val"]) - {""}),
+        "train_test": sorted((recordings_by_split["train"] & recordings_by_split["test"]) - {""}),
+        "val_test": sorted((recordings_by_split["val"] & recordings_by_split["test"]) - {""}),
+    }
+    leak_free = (all(counts.values()) and not any(signer_overlap.values())
+                 and not any(record_overlap.values()) and not any(recording_overlap.values())
+                 and not duplicate_ids and not unverified_signers and not missing_recordings)
     return {
         "counts": counts,
         "signer_overlap": signer_overlap,
         "record_overlap": record_overlap,
+        "recording_overlap": recording_overlap,
+        "duplicate_record_ids": sorted(duplicate_ids),
+        "unverified_signer_count": len(unverified_signers),
+        "missing_recording_count": len(missing_recordings),
+        "unverified_gloss_count": len(unverified_glosses),
         "leak_free": leak_free,
     }

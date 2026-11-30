@@ -1,3 +1,13 @@
+# GestureMind performance status
+
+No camera FPS, landmark FPS, end-to-end latency, Android memory, battery use or physical-device measurements were performed. The build snapshot has ordered landmark buffers, asynchronous worker code, session generation checks, local/online services and recorded-video UI; these are implementation observations, not performance guarantees.
+
+Measure on the owner's approved devices with the same inputs and consent settings, recording camera FPS, landmark processing FPS, model latency percentiles, subtitle latency and peak memory. The snapshot's recorded-video offline service requires an injected landmark source; without one it reports no decoder, so video translation must not be claimed as functional end to end without further integration.
+
+---
+
+## Previous project report (preserved)
+
 # GestureMind Performance & Camera Layout Report
 
 **Repository:** `/run/media/irfan/0ADF-7DAE/neurosense-x`  

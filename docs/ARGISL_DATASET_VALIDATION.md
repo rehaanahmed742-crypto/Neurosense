@@ -1,0 +1,11 @@
+# Dataset validation status
+
+No authorized FDMSE-ISL corpus was available for validation. Actual local counts, per-class distribution, file integrity, signer IDs, views, durations and official split mapping remain unknown.
+
+The `research/argisl/argisl/manifest.py` utility accepts an explicitly supplied CSV and verifies required fields, path containment, missing files, duplicate sample IDs/paths, signer and utterance split leakage, inconsistent multi-view labels/signers, evaluation classes absent from training, and optionally file hashes and first-frame video readability. It reports class, split and view counts. The caller must verify the source IDs, grouping, label annotations and completeness; the tool does not establish these facts automatically. First-frame decoding is not a full corruption scan. No data is modified or downloaded.
+
+Seven artificial software-fixture tests for manifest and temporal behavior passed; they are not data validation or accuracy measurements. The CSV is a staging contract, not a claimed match for the official metadata schema.
+
+The existing continuous feature file has 684 rows: 509 train, 85 validation and 90 test. All 684 lack declared verified signer provenance, recording-group provenance and verified gloss provenance. The original source CSV contains only `filename,sentence`; the old preparation script used filename take suffixes as signer IDs and derived gloss tokens from English. The new gate refuses to treat this as signer-independent or as verified gloss data. A separate verified annotation CSV is required for new preparation; existing files remain untouched.
+
+The continuous preparation script expects an annotation CSV with `filename`, `signer_id`, `recording_id`, `split`, `glosses_json`, `signer_provenance`, `gloss_provenance`, `signer_id_verified`, and `glosses_verified`. `glosses_json` must be a JSON string array; the two verification columns must explicitly say `true`. Signer and recording IDs must be independently established from authorized source evidence, not guessed from take names. Rows for the same signer or recording cannot cross splits. The flags record the researcher's claim and are not independent verification. Keep the annotation evidence and its access controls outside public Git.

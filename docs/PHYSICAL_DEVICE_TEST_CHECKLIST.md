@@ -1,3 +1,13 @@
+# Physical-device checklist — deferred
+
+Physical-device testing and the final APK build require project-owner approval. Nothing here has been run on a physical device.
+
+After approval: verify app permissions and lifecycle; two hands, face and upper-body framing; live preview and no-sign states; different signing speeds and pauses; unknown-sign handling; confirm/edit/reject/copy/speech and no duplicate messages; consent on/off, mid-request revocation and offline behavior; authorized video decoding and cancellation; memory/latency/battery; rotation and background/foreground recovery; and rollback to the previous model. Evaluate meaning with authorized real samples and independent ISL references, not by visual plausibility alone.
+
+---
+
+## Previous project report (preserved)
+
 # NeuroSense X — Physical-Device Acceptance Test Checklist
 
 **Status:** Pending owner verification on physical Android hardware (no device attached during automated verification).

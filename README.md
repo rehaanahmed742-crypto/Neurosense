@@ -10,6 +10,44 @@ one shared Flutter application plus a small, transparent neural-network engine.
 
 ---
 
+## What it does
+
+NeuroSense X is a single, accessibility-first Flutter app that runs on-device
+(Android / Linux / Windows / macOS) with an optional FastAPI backend. It brings
+several assistive modules into one coherent, screen-reader-friendly experience:
+
+- **GestureMind** — on-device hand-gesture and sign-language recognition
+  (Indian Sign Language alphabet/words, ASL communication words, and an
+  experimental two-way Deaf ↔ speaking conversation bridge with live captions).
+- **MindPicture 2.0** — offline open-vocabulary object recognition, book/document
+  OCR (read-aloud), color and luminance naming, medicine/banknote/price reading,
+  and "find my item" guidance for blind and low-vision users.
+- **SafePath 2.0** — continuous on-device obstacle/depth scanning with haptic and
+  audible alerts, plus shake-to-open and voice-triggered navigation.
+- **BioSense 2.0 & Sound Radar** — environmental sound detection (doorbell,
+  fire alarm, siren, baby cry, glass break, etc.) and animal/living-object
+  awareness with visual alert banners.
+- **Accessibility core** — 8-locale multilingual TTS, audio ducking, an ICE /
+  "I cannot speak" quick card, caregiver SOS, and a large-button Simple/Care mode.
+
+All processing is **local-first and privacy-conscious**: the camera and
+microphone are never activated silently, data stays on-device unless you
+configure a backend, and outputs are labelled as uncertain rather than invented.
+See [Privacy](docs/privacy/PRIVACY.md) for details.
+
+> This project is **research-oriented**. Several models are experimental and
+> device-unverified; see [Known limitations](docs/KNOWN_LIMITATIONS.md).
+
+---
+
+## Download
+
+Pre-built Android release APKs are published on the
+[**GitHub Releases**](https://github.com/rehaanahmed742-crypto/Neurosense/releases)
+page (split per ABI — install the `arm64-v8a` build for most modern phones).
+
+---
+
 ## Repository map
 
 ```
@@ -55,3 +93,25 @@ The Python, C++, JavaScript, FastAPI backend, and Flutter accessibility app are 
 ## Development status
 
 Implemented & automated-verified across all suites (90 Python, 8 FastAPI integration, 2 C++, 3 JS, 283 Flutter tests); physical-device validation on Android hardware remains owner-verified. See [docs/DEVELOPMENT_EXECUTION_STATUS.md](docs/DEVELOPMENT_EXECUTION_STATUS.md) for verified metrics and asset inventory.
+
+## License
+
+The NeuroSense X source code is released under the **Apache License 2.0** — see
+[LICENSE](LICENSE).
+
+Bundled and integrated third-party models, datasets, fonts, and SDKs carry their
+own licenses, and **some are non-commercial** (e.g. ESC‑50 `CC BY-NC 3.0`,
+Microsoft ASL Citizen `MSRLA`). These model weights are git-ignored here and are
+**not** covered by the Apache‑2.0 grant. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full per-component
+attribution and [`docs/MODEL_REGISTRY.md`](docs/MODEL_REGISTRY.md) for model
+details.
+
+## Disclaimer
+
+NeuroSense X is an assistive information tool under active research. It does not
+restore eyesight or hearing, does not translate animal language, does not read
+thoughts, and does not guarantee physical safety. It is **not** a substitute for
+a white cane, guide dog, or other established mobility aid, nor for professional
+medical, legal, or safety advice. Model outputs can be wrong or uncertain and are
+labelled as such.

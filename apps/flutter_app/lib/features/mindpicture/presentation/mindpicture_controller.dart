@@ -269,7 +269,9 @@ class MindPictureController extends ChangeNotifier {
         lower == 'what is in front of me' ||
         lower == 'describe' ||
         lower == 'describe everything' ||
-        lower == 'identify everything';
+        lower == 'identify everything' ||
+        lower == 'identify all' ||
+        lower == 'what can you see';
     if (describeRequest) {
       findTargetLabel = null;
       findTargetLastSeenNote = null;
@@ -280,7 +282,24 @@ class MindPictureController extends ChangeNotifier {
       return;
     }
 
-    findTargetLabel = trimmed;
+    // Normalize natural queries like "identify chair", "find a bottle", "where is my phone".
+    var normalizedTarget = trimmed;
+    final prefixes = [
+      'identify ', 'find ', 'where is ', 'where are ', 'look for ',
+      'search for ', 'can you see ', 'do you see ', 'is there ', 'is there a ',
+      'is there an ', 'spot ', 'locate ', 'detect ',
+    ];
+    final lowerNorm = normalizedTarget.toLowerCase();
+    for (final p in prefixes) {
+      if (lowerNorm.startsWith(p)) {
+        normalizedTarget = normalizedTarget.substring(p.length).trim();
+        break;
+      }
+    }
+    normalizedTarget = normalizedTarget.replaceAll(RegExp(r'^(a|an|the|my)\s+', caseSensitive: false), '').trim();
+    if (normalizedTarget.isEmpty) normalizedTarget = trimmed;
+
+    findTargetLabel = normalizedTarget;
     findTargetLastSeenNote = null;
     findTargetSpottedNow = false;
     findTargetDirectionCue = null;
@@ -296,8 +315,8 @@ class MindPictureController extends ChangeNotifier {
     } else {
       final visible = _visibleLabelSummary();
       final hint = visible.isEmpty
-          ? 'I do not see $trimmed right now. Keep scanning and I will alert you when I spot it.'
-          : 'I do not see $trimmed right now. I can currently see $visible. Keep scanning and I will alert you when I spot it.';
+          ? 'I do not see $normalizedTarget right now. Keep scanning and I will alert you when I spot it.'
+          : 'I do not see $normalizedTarget right now. I can currently see $visible. Keep scanning and I will alert you when I spot it.';
       await AppVoice.speakNow(hint);
     }
 

@@ -655,7 +655,7 @@ class _MindPictureScreenState extends ConsumerState<MindPictureScreen> {
                 size: 20,
                 color: theme.colorScheme.primary,
               ),
-              Text('Find my item', style: theme.textTheme.titleMedium),
+              Text('Ask or find anything', style: theme.textTheme.titleMedium),
               if (target != null)
                 StatusPill(
                   label: spotted ? 'Spotted' : 'Searching: $target',
@@ -663,11 +663,43 @@ class _MindPictureScreenState extends ConsumerState<MindPictureScreen> {
                 ),
             ],
           ),
+          const SizedBox(height: AppTokens.spaceXS),
+          Text(
+            'Type what you want to identify (e.g. chair, bottle, person, keys). '
+            'You can also type "describe everything" to hear all visible objects.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: AppTokens.spaceS),
+          TextField(
+            key: const ValueKey('mindpicture_find_input'),
+            controller: _findController,
+            textInputAction: TextInputAction.search,
+            onSubmitted: _submitFindTarget,
+            decoration: InputDecoration(
+              labelText: 'What should I identify?',
+              hintText: 'e.g. chair, bottle, phone, person, keys',
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(
+                tooltip: 'Identify / find',
+                icon: const Icon(Icons.search),
+                onPressed: () => _submitFindTarget(_findController.text),
+              ),
+            ),
+          ),
           const SizedBox(height: AppTokens.spaceS),
           Wrap(
             spacing: AppTokens.spaceXS,
             runSpacing: AppTokens.spaceXS,
             children: [
+              ActionChip(
+                key: const ValueKey('mindpicture_describe_all'),
+                avatar: const Icon(Icons.record_voice_over_outlined, size: 16),
+                label: const Text('Describe everything'),
+                onPressed: () async {
+                  await AppVoice.speakNow(_controller.voiceDescription(),
+                      rate: _currentSpeechRate());
+                },
+              ),
               for (final item in personalItems)
                 ChoiceChip(
                   label: Text(item.label),
@@ -681,17 +713,6 @@ class _MindPictureScreenState extends ConsumerState<MindPictureScreen> {
                     }
                   },
                 ),
-              ActionChip(
-                key: const ValueKey('mindpicture_find_toggle'),
-                avatar: const Icon(Icons.edit_outlined, size: 16),
-                label: Text(target == null ? 'Find item' : 'Change item'),
-                onPressed: () {
-                  if (target != null && _findController.text.isEmpty) {
-                    _findController.text = target;
-                  }
-                  setState(() => _showFindInput = !_showFindInput);
-                },
-              ),
               if (target != null)
                 ActionChip(
                   key: const ValueKey('mindpicture_find_clear'),
@@ -701,25 +722,6 @@ class _MindPictureScreenState extends ConsumerState<MindPictureScreen> {
                 ),
             ],
           ),
-          if (_showFindInput) ...[
-            const SizedBox(height: AppTokens.spaceS),
-            TextField(
-              key: const ValueKey('mindpicture_find_input'),
-              controller: _findController,
-              textInputAction: TextInputAction.search,
-              onSubmitted: _submitFindTarget,
-              decoration: InputDecoration(
-                labelText: 'Find item',
-                hintText: 'e.g. House keys, Glasses, Wallet',
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  tooltip: 'Start finding item',
-                  icon: const Icon(Icons.search),
-                  onPressed: () => _submitFindTarget(_findController.text),
-                ),
-              ),
-            ),
-          ],
           if (target != null && (spotted || lastSeen != null)) ...[
             const SizedBox(height: AppTokens.spaceS),
             Semantics(

@@ -237,7 +237,7 @@ class GesturePredictionState {
     this.activeSignModelAvailable = false,
     this.islModelAvailability = IslModelAvailability.unknown,
     this.islModelVersion,
-    this.confidenceThreshold = 0.6,
+    this.confidenceThreshold = 0.45,
     this.liveSubtitle = const LiveSubtitleState(),
     this.signingPhase = ContinuousSigningPhase.idle,
   });
@@ -311,7 +311,7 @@ class GestureMindController extends ChangeNotifier {
     Future<HandLandmarkerSession> Function()? landmarkerFactory,
     Future<PoseLandmarkerSession> Function()? poseLandmarkerFactory,
     DateTime Function()? clock,
-    this.confidenceThreshold = 0.6,
+    this.confidenceThreshold = 0.45,
     IslInferenceService? islService,
     IslInferenceService? islTemporalService,
     IslInferenceService? aslService,
@@ -367,7 +367,12 @@ class GestureMindController extends ChangeNotifier {
           maxFrames: 240,
           featureDim: MultimodalSignFeatureExtractor.featureDim,
         ),
-        _signStabilizer = signStabilizer ?? TemporalSignStabilizer(),
+        _signStabilizer = signStabilizer ??
+            TemporalSignStabilizer(
+              windowSize: 5,
+              requiredConsensus: 2,
+              noSignResetCount: 3,
+            ),
         _bimanualExtractor =
             bimanualExtractor ?? const BimanualFeatureExtractor(),
         _multimodalExtractor =

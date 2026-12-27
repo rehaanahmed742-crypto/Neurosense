@@ -259,6 +259,27 @@ class MindPictureController extends ChangeNotifier {
       return;
     }
 
+    // Natural "describe/identify everything" requests.
+    final lower = trimmed.toLowerCase();
+    final describeRequest = lower == 'everything' ||
+        lower == 'all' ||
+        lower == 'surroundings' ||
+        lower == 'what do you see' ||
+        lower == 'what is around me' ||
+        lower == 'what is in front of me' ||
+        lower == 'describe' ||
+        lower == 'describe everything' ||
+        lower == 'identify everything';
+    if (describeRequest) {
+      findTargetLabel = null;
+      findTargetLastSeenNote = null;
+      findTargetSpottedNow = false;
+      findTargetDirectionCue = null;
+      notifyListeners();
+      await AppVoice.speakNow(voiceDescription());
+      return;
+    }
+
     findTargetLabel = trimmed;
     findTargetLastSeenNote = null;
     findTargetSpottedNow = false;
@@ -268,6 +289,17 @@ class MindPictureController extends ChangeNotifier {
 
     _evaluateFindTarget();
     notifyListeners();
+
+    // Give immediate spoken feedback so the blind user knows the result.
+    if (findTargetSpottedNow && findTargetDirectionCue != null) {
+      await AppVoice.speakNow(findTargetDirectionCue!);
+    } else {
+      final visible = _visibleLabelSummary();
+      final hint = visible.isEmpty
+          ? 'I do not see $trimmed right now. Keep scanning and I will alert you when I spot it.'
+          : 'I do not see $trimmed right now. I can currently see $visible. Keep scanning and I will alert you when I spot it.';
+      await AppVoice.speakNow(hint);
+    }
 
     final lastObservation = await _findLatestObservation(trimmed);
     if (_disposed || token != _findTargetToken) return;
@@ -282,6 +314,21 @@ class MindPictureController extends ChangeNotifier {
           'Not spotted in camera yet. No saved location in VisualMemory.';
     }
     notifyListeners();
+  }
+
+  String _visibleLabelSummary() {
+    final labels = <String>[];
+    final seen = <String>{};
+    for (final d in detections) {
+      final n = _normalizeLabel(d.label);
+      if (n.isEmpty || !seen.add(n)) continue;
+      labels.add(d.label);
+      if (labels.length >= 6) break;
+    }
+    if (labels.isEmpty) return '';
+    if (labels.length == 1) return labels.first;
+    if (labels.length == 2) return '${labels[0]} and ${labels[1]}';
+    return '${labels.sublist(0, labels.length - 1).join(', ')}, and ${labels.last}';
   }
 
   Future<Observation?> _findLatestObservation(String target) async {
@@ -1618,10 +1665,10 @@ class MindPictureController extends ChangeNotifier {
       if (textActive) {
         return 'Reading text: ${latestOcr!.cleanSpeechText}';
       }
-      return 'No supported objects were detected.';
+      return 'No objects detected yet. Point the camera around or ask me to find a specific item.';
     }
     final phrases = <String>[
-      for (final object in detections.take(8))
+      for (final object in detections.take(12))
         if (_isBoxedDetection(object))
           '${_indefiniteArticle(object.label)} ${_positionPhrase(object.horizontalPosition(imageWidth))}'
         else if (_matchForDetection(object)?.isPersonal ?? false)
@@ -1634,9 +1681,10 @@ class MindPictureController extends ChangeNotifier {
       2 => '${phrases[0]} and ${phrases[1]}',
       _ => '${phrases.sublist(0, phrases.length - 1).join(', ')}, and ${phrases.last}',
     };
-    final objectsSummary = detections.length > 8
-        ? 'Detected $joined, plus ${detections.length - 8} more.'
-        : 'Detected $joined.';
+    final countPrefix = detections.length > 1 ? 'I can see ${detections.length} things. ' : '';
+    final objectsSummary = detections.length > 12
+        ? '${countPrefix}Detected $joined, plus ${detections.length - 12} more.'
+        : '${countPrefix}Detected $joined.';
     if (textActive) {
       return '$objectsSummary Visible text: ${latestOcr!.cleanSpeechText}';
     }
@@ -1691,15 +1739,16 @@ class MindPictureController extends ChangeNotifier {
       return 'No objects were detected.$lightSuffix$crosswalkSuffix';
     }
     final names = <String>[
-      for (final object in detections.take(8))
+      for (final object in detections.take(12))
         if (_isBoxedDetection(object))
           '${object.label}, ${(object.score * 100).toStringAsFixed(0)} percent, '
               '${object.horizontalPosition(imageWidth)}'
         else
           '${object.label}, ${(object.score * 100).toStringAsFixed(0)} percent, in view',
     ];
+    final countPrefix = detections.length > 1 ? 'I can see ${detections.length} things. ' : '';
     final base =
-        'Detected: ${names.join('; ')}. Positions are approximate image positions, '
+        '${countPrefix}Detected: ${names.join('; ')}. Positions are approximate image positions, '
         'not distances.';
     final textPart =
         textActive ? ' Visible text: ${latestOcr!.cleanSpeechText}' : '';

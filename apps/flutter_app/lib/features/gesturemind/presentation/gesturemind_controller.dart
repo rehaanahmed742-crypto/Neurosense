@@ -720,7 +720,7 @@ class GestureMindController extends ChangeNotifier {
     return buffer.toString();
   }
 
-  static const _thresholds = [0.5, 0.6, 0.7, 0.8];
+  static const _thresholds = [0.35, 0.45, 0.6, 0.75];
 
   static Future<bool> _defaultCameraPermission() async =>
       (await Permission.camera.request()).isGranted;

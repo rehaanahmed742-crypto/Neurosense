@@ -475,7 +475,7 @@ class _GestureMindScreenState extends ConsumerState<GestureMindScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final value in const [0.5, 0.6, 0.7, 0.8])
+                    for (final value in const [0.35, 0.45, 0.6, 0.75])
                       ChoiceChip(
                         label: Text('${(value * 100).toStringAsFixed(0)}%'),
                         selected:

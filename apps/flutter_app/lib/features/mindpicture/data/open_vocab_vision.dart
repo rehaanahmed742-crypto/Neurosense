@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
@@ -364,6 +365,98 @@ class OpenVocabIndex {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Loads and merges multiple vocab index shards.
+  ///
+  /// This supports "lakhs of objects" scale by allowing the large text-embedding
+  /// index to be split into multiple JSON assets/files (generated from Colab).
+  /// Missing/malformed shards are skipped safely.
+  static Future<OpenVocabIndex?> loadMergedAssets({
+    List<String> assetPaths = const [defaultAssetPath],
+    Future<String?> Function(String path)? assetLoader,
+  }) async {
+    final indexes = <OpenVocabIndex>[];
+    for (final path in assetPaths) {
+      final idx = await loadAsset(assetPath: path, assetLoader: assetLoader);
+      if (idx != null && !idx.isEmpty) indexes.add(idx);
+    }
+    if (indexes.isEmpty) return null;
+    if (indexes.length == 1) return indexes.first;
+    return merge(indexes);
+  }
+
+  /// Merges multiple indexes (same embedding dim) into one.
+  static OpenVocabIndex merge(List<OpenVocabIndex> indexes) {
+    if (indexes.isEmpty) return OpenVocabIndex.empty();
+    final dim = indexes.first.embeddingDim;
+    final labels = <String>[];
+    final vecs = <double>[];
+    final seen = <String>{};
+    for (final idx in indexes) {
+      if (idx.embeddingDim != dim) continue;
+      for (var i = 0; i < idx.labels.length; i++) {
+        final label = idx.labels[i].trim();
+        if (label.isEmpty) continue;
+        final key = label.toLowerCase();
+        if (!seen.add(key)) continue;
+        labels.add(label);
+        final off = i * dim;
+        for (var d = 0; d < dim; d++) {
+          vecs.add(idx._unitEmbeddings[off + d]);
+        }
+      }
+    }
+    return OpenVocabIndex(
+      labels: labels,
+      embeddingDim: dim,
+      unitEmbeddings: Float32List.fromList(vecs),
+    );
+  }
+
+  /// Default loader: loads bundled asset(s) + optional on-device Colab export.
+  /// Supports "lakhs of objects" by merging shard files when present.
+  static Future<OpenVocabIndex?> loadDefault() async {
+    const candidates = <String>[
+      defaultAssetPath,
+      'assets/models/mindpicture_vocab_index_v1_part1.json',
+      'assets/models/mindpicture_vocab_index_v1_part2.json',
+      'assets/models/mindpicture_vocab_index_v1_part3.json',
+      'assets/models/mindpicture_vocab_index_v1_part4.json',
+      'assets/models/mindpicture_vocab_index_v2.json',
+      'assets/models/mindpicture_vocab_index_large.json',
+    ];
+    final merged = await loadMergedAssets(assetPaths: candidates);
+    // Optional large index exported by Colab and placed on device storage.
+    final external = await loadFromFilePaths(const [
+      '/sdcard/Download/mindpicture_vocab_index_large.json',
+      '/sdcard/Download/mindpicture_vocab_index_v1.json',
+      '/storage/emulated/0/Download/mindpicture_vocab_index_large.json',
+    ]);
+    if (merged == null) return external;
+    if (external == null) return merged;
+    return merge([merged, external]);
+  }
+
+  /// Attempts to load extra vocab index shards from common on-device paths
+  /// (e.g. downloaded Colab-generated index). Safe no-op when absent.
+  static Future<OpenVocabIndex?> loadFromFilePaths(List<String> paths) async {
+    final indexes = <OpenVocabIndex>[];
+    for (final path in paths) {
+      try {
+        final file = File(path);
+        if (!await file.exists()) continue;
+        final raw = await file.readAsString();
+        if (raw.trim().isEmpty) continue;
+        final idx = fromJsonString(raw);
+        if (!idx.isEmpty) indexes.add(idx);
+      } catch (_) {
+        // ignore malformed/missing optional file
+      }
+    }
+    if (indexes.isEmpty) return null;
+    if (indexes.length == 1) return indexes.first;
+    return merge(indexes);
   }
 
   static Future<String?> _defaultAssetLoader(String path) async {

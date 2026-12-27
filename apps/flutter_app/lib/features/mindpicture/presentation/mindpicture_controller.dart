@@ -72,7 +72,7 @@ class MindPictureController extends ChangeNotifier {
                 : null),
         _openVocabInjected = openVocab != null,
         _vocabIndex = vocabIndex,
-        _vocabLoader = vocabLoader ?? OpenVocabIndex.loadAsset,
+        _vocabLoader = vocabLoader ?? OpenVocabIndex.loadDefault,
         _vocabLoaderInjected = vocabLoader != null,
         _personalMemory = personalMemory ?? PreferencesPersonalObjectStore(),
         _personalMemoryInjected = personalMemory != null,
